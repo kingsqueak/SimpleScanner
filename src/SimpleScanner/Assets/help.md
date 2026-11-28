@@ -1,12 +1,14 @@
 # Getting started
 
-SimpleScanner is a communications scanner for SDRplay RSP receivers. It receives AM, narrow FM and broadcast FM, decodes five digital voice modes, keeps your channels in groups, scans them quickly, and can run several radios at once.
+SimpleScanner is a communications scanner for SDRplay RSP receivers. It receives AM, narrow FM and broadcast FM, decodes five digital voice modes, keeps your channels in groups, scans them quickly, follows P25 trunked systems (Phase 1 and Phase 2), and can run several radios at once.
 
 ## What you need
 
 - An SDRplay RSP receiver and an antenna (see **Hardware**).
 - The SDRplay API, version 3. It is SDRplay's own software and is not part of SimpleScanner: download its installer from sdrplay.com/api and run it before the first start.
 - For the RadioReference browser only: your own radioreference.com account with a Premium subscription (see **RadioReference**).
+
+> **The RSPduo is not properly supported yet.** It may open and stream on its first tuner, but it has not been made to work properly in SimpleScanner. Until it is, use another RSP model.
 
 ## The first start
 
@@ -160,7 +162,7 @@ A trunked radio system shares a few frequencies among many talkgroups. One frequ
 
 - P25 trunked systems whose sites have an FDMA (Phase 1) control channel, as nearly all P25 sites do. Simulcast sites (several transmitters on one frequency) are received too.
 - Phase 1 voice calls, from ordinary (C4FM) and simulcast transmitters.
-- Phase 2 voice calls (TDMA: two calls share a frequency, each in its own time slot). The radio goes to the call's frequency and plays its slot. This has been checked on generated test signals, not yet on a real Phase 2 system: reports are welcome.
+- Phase 2 voice calls (TDMA: two calls share a frequency, each in its own time slot). The radio goes to the call's frequency and plays its slot.
 - Phase 2 speech uses the AMBE+2 codec. A build made without it shows Phase 2 calls and logs them as "no voice codec", silent.
 
 ## What it does not follow
@@ -349,7 +351,9 @@ SimpleScanner works SDRplay RSP receivers through SDRplay's API version 3. It do
 - **RSP1A** and **RSP1B**: one antenna socket; bias T and the MW/FM broadcast notch are supported.
 - **RSP1**: one antenna socket. It has no bias T and no notch filter.
 - **RSP2** and **RSP2pro**: received on Antenna A; the app does not switch to Antenna B or the Hi-Z port. Bias T is on Antenna B, so it is of no use here; the MW/FM broadcast notch is supported.
-- **RSPduo**: used as one receiver, on its first tuner only. Bias T and the notch are not offered.
+- **RSPduo**: not properly supported yet (see the note below). Opened as one receiver, on its first tuner only; bias T and the notch are not offered.
+
+> **The RSPduo is not properly supported yet.** It may open and stream on its first tuner, but it has not been made to work properly in SimpleScanner. Until it is, use another RSP model.
 
 ## What has been tried
 

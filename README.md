@@ -2,7 +2,10 @@
 
 A desktop communications scanner for the SDRplay RSP series of receivers, for Windows, macOS and Linux
 (.NET 10, Avalonia). Early days: an analogue receiver with a fast scan, the first five
-digital voice modes, and several radios at once.
+digital voice modes, several radios at once, and P25 trunked systems (Phase 1 and Phase 2).
+
+> **Note:** the SDRplay **RSPduo is not properly supported yet.** It may open on its first tuner,
+> but it has not been made to work properly. Use another RSP model for now.
 
 <p align="center">
   <img src="docs/screenshots/main-window.png" width="850"
@@ -97,8 +100,7 @@ to a ticked talkgroup, and comes back after it.
 
 - What it follows: P25 trunked systems whose sites have an FDMA (Phase 1) control channel,
   simulcast sites included; Phase 1 voice calls; and Phase 2 (TDMA) voice calls, each on its time
-  slot. Phase 2 voice has been checked on generated test signals and not yet on a real system:
-  reports are welcome. Phase 2 speech uses the AMBE+2 codec; without it the calls are shown, silent.
+  slot. Phase 2 speech uses the AMBE+2 codec; without it the calls are shown, silent.
 - What it does not: sites with a TDMA control channel, encrypted calls (logged, not followed),
   calls from one radio to another, patches and regroups as such, and trunked systems that are not
   P25 (DMR Tier III, Motorola Type II, EDACS, NXDN trunking and the others).
@@ -192,6 +194,7 @@ lives in the same library, so a build without the library has no D-STAR speech e
 
 - An SDRplay RSPdx or RSPdx-R2 (other single-tuner RSPs stream too). Several can be used at once;
   an RSPdx and an RSP1 together are what has been tried
+- Not the RSPduo, for now: it is not properly supported yet
 - The SDRplay API 3.x, from <https://www.sdrplay.com/api/>. It is not included.
 
 ## Installing

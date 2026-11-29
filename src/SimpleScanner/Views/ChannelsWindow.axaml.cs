@@ -102,9 +102,13 @@ public partial class ChannelsWindow : Window
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "RadioReference frequency downloads",
+                Title = "A SimpleScanner export, or RadioReference frequency downloads",
                 AllowMultiple = true,
-                FileTypeFilter = [new FilePickerFileType("CSV files") { Patterns = ["*.csv"] }, FilePickerFileTypes.All],
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("SimpleScanner exports and CSV files") { Patterns = ["*.json", "*.csv"] },
+                    FilePickerFileTypes.All,
+                ],
             });
             foreach (var file in files)
             {
@@ -116,6 +120,35 @@ public partial class ChannelsWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             vm.Status = ex.Message;
+        }
+    }
+
+    private async void OnExportClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        try
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export the stored channels and trunked systems",
+                SuggestedFileName = ChannelsFile.SuggestedName(),
+                DefaultExtension = "json",
+                ShowOverwritePrompt = true,
+                FileTypeChoices = [new FilePickerFileType("SimpleScanner export") { Patterns = ["*.json"] }],
+            });
+            if (file is null) return;
+            string text = vm.ExportText();
+            await using var stream = await file.OpenWriteAsync();
+            // A file written over is cut to the new length.
+            stream.SetLength(0);
+            await using var writer = new StreamWriter(stream);
+            await writer.WriteAsync(text);
+            await writer.FlushAsync();
+            vm.Exported(file.Name);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            vm.Status = $"Not exported: {ex.Message}";
         }
     }
 }

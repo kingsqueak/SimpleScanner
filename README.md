@@ -50,6 +50,11 @@ P25 dispatch channel, with the NAC, talkgroup and radio ID decoded.
 - Import of RadioReference frequency downloads (the CSV file of a county or an agency), and a
   channel editor: filter the list, edit any field, put channels in groups, and a groups editor
   to make, rename and delete groups (a group made there stays, empty, until channels are put in it)
+- Export and import of everything stored (the channel editor's **Export…** and **Import…**): the
+  channels, the groups and the trunked systems with their talkgroup ticks, in one JSON file, for a
+  backup or another computer. Import adds to what is stored or replaces it (what was there is first
+  written aside). Export and import with the same version of SimpleScanner: a file from another
+  version is read with a warning, and a newer layout is refused
 - A duplicate checker in the channel editor: lists the channels stored more than once (same
   frequency and name, with or without the description, or the same frequency alone), set by set
   with every field, to edit them apart or select the extras and delete them

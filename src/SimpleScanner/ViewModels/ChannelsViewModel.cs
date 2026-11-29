@@ -235,6 +235,15 @@ public sealed record PendingImport(string FileName, List<MemoryChannel> Channels
     }
 }
 
+/// <summary>An exported file that has been read and waits for the user to add it to the stored channels or put it in their place.</summary>
+public sealed record PendingFile(string FileName, ChannelsFile File)
+{
+    public string Summary => $"{FileName}: {File.Summary()}";
+    /// <summary>Set when the file was written by another version of the program.</summary>
+    public string? Warning { get; init; }
+    public bool HasWarning => Warning is not null;
+}
+
 /// <summary>
 /// The channel editor: every stored channel in a list that can be filtered, the fields of the
 /// selected one, the groups the selected ones are in, and the import of RadioReference files.
@@ -246,6 +255,7 @@ public sealed partial class ChannelsViewModel : ObservableObject
     public static IReadOnlyList<string> DuplicateChoices { get; } =
         ["Off", "Same frequency and name", "Same frequency, name and description", "Same frequency"];
     private readonly MemoryStore _store;
+    private readonly Trunk.TrunkStore? _trunks;
     private List<ChannelRow> _selection = [];
     private readonly Queue<PendingImport> _queue = new();
     private bool _dirty, _loading;
@@ -285,6 +295,7 @@ public sealed partial class ChannelsViewModel : ObservableObject
     [ObservableProperty] private string _newGroup = "";
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private PendingImport? _pending;
+    [ObservableProperty] private PendingFile? _pendingFile;
     [ObservableProperty] private string _importGroup = "";
     /// <summary>A real group is chosen in the filter, so it can be renamed or deleted.</summary>
     [ObservableProperty] private bool _isGroupChosen;
@@ -330,9 +341,10 @@ public sealed partial class ChannelsViewModel : ObservableObject
         return (hz, name, description);
     }
 
-    public ChannelsViewModel(MemoryStore store, IReadOnlyDictionary<string, double>? columnWidths = null)
+    public ChannelsViewModel(MemoryStore store, IReadOnlyDictionary<string, double>? columnWidths = null, Trunk.TrunkStore? trunks = null)
     {
         _store = store;
+        _trunks = trunks;
         foreach (var head in Heads)
             if (head.Width.IsAbsolute && columnWidths is not null && columnWidths.TryGetValue(head.Key, out double w) && double.IsFinite(w))
                 head.Width = new GridLength(Math.Clamp(w, ColumnHead.Narrowest, 2000));
@@ -725,9 +737,15 @@ public sealed partial class ChannelsViewModel : ObservableObject
 
     // ---- import -----------------------------------------------------------------------------
 
-    /// <summary>A file the user chose. It is read at once and then waits for a group name.</summary>
+    /// <summary>A file the user chose. It is read at once; a RadioReference download then waits for a group name,
+    /// an exported file for the user to add it or put it in place of what is stored.</summary>
     public void OfferImport(string fileName, string text)
     {
+        if (ChannelsFile.LooksLikeOne(text))
+        {
+            OfferFile(fileName, text);
+            return;
+        }
         try
         {
             var channels = RadioReferenceCsv.Parse(text);
@@ -780,4 +798,85 @@ public sealed partial class ChannelsViewModel : ObservableObject
 
     [RelayCommand]
     private void CancelImport() => NextImport();
+
+    // ---- export, and import of an exported file -----------------------------------------------
+
+    /// <summary>Everything stored (channels, groups, trunked systems) as an export file's text. Edits not yet written are written first.</summary>
+    public string ExportText()
+    {
+        Flush();
+        return ChannelsFile.Export(_store, _trunks);
+    }
+
+    /// <summary>Say that the export was written.</summary>
+    public void Exported(string fileName)
+    {
+        int systems = _trunks?.Systems.Count ?? 0;
+        Status = $"Exported to {fileName}: {_store.Channels.Count} channels, {_store.KeptGroups.Count} groups made by name, " +
+                 $"{systems} trunked system{(systems == 1 ? "" : "s")}";
+    }
+
+    private void OfferFile(string fileName, string text)
+    {
+        if (PendingFile is not null)
+        {
+            Status = $"{fileName}: one exported file at a time; add or leave out {PendingFile.FileName} first";
+            return;
+        }
+        try
+        {
+            var file = ChannelsFile.Parse(text);
+            PendingFile = new PendingFile(fileName, file) { Warning = file.VersionWarning() };
+        }
+        catch (FormatException e)
+        {
+            Status = $"{fileName}: {e.Message}";
+        }
+    }
+
+    /// <summary>Add the waiting file's channels, groups and trunked systems to those stored.</summary>
+    [RelayCommand]
+    private void AddFile() => TakeFile(replace: false);
+
+    /// <summary>Put the waiting file's channels, groups and trunked systems in place of those stored, after
+    /// writing what is stored now to a file beside the database.</summary>
+    [RelayCommand]
+    private void ReplaceWithFile() => TakeFile(replace: true);
+
+    [RelayCommand]
+    private void CancelFile() => PendingFile = null;
+
+    /// <summary>Where the stored channels are written before a file replaces them.</summary>
+    public string? LastBackup { get; private set; }
+
+    private void TakeFile(bool replace)
+    {
+        if (PendingFile is not { } pending) return;
+        Flush();
+        string? backup = null;
+        if (replace)
+        {
+            try
+            {
+                string folder = Path.GetDirectoryName(Path.GetFullPath(_store.FilePath))!;
+                Directory.CreateDirectory(folder);
+                backup = Path.Combine(folder, $"Before import {DateTime.Now:yyyy-MM-dd HHmmss}.json");
+                File.WriteAllText(backup, ChannelsFile.Export(_store, _trunks));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Nothing is replaced without a copy of what was there.
+                Status = $"Not replaced: what is stored now could not be written aside first ({e.Message})";
+                return;
+            }
+            LastBackup = backup;
+        }
+        var result = pending.File.Import(_store, _trunks, replace);
+        PendingFile = null;
+        _dirty = true;
+        Flush();
+        SetSelection([]);
+        Reload();
+        Status = $"{pending.FileName}: {result}" + (backup is null ? "" : $". What was stored before is in \"{backup}\"");
+    }
 }

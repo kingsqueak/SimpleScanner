@@ -245,7 +245,7 @@ public partial class MainWindow : Window
             _channels.Activate();
             return;
         }
-        var vm = new ChannelsViewModel(main.Store, main.ChannelColumns);
+        var vm = new ChannelsViewModel(main.Store, main.ChannelColumns, main.Trunks);
         vm.Edited += main.MemoriesEdited;
         vm.GroupRenamed += main.GroupRenamed;
         main.Reloaded += vm.StoreReloaded;

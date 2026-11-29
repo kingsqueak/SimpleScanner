@@ -11,8 +11,10 @@
   <DockPanel Margin="12">
     <!-- Filter, and the import button -->
     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-      <Button DockPanel.Dock="Right" Classes="seg" Content="Import RadioReference CSV…" Click="OnImportClick" Margin="6,0,0,0"
-              ToolTip.Tip="Load one or more frequency downloads from radioreference.com (a county's or an agency's CSV file)" />
+      <Button DockPanel.Dock="Right" Classes="seg" Content="Export…" Click="OnExportClick" Margin="6,0,0,0"
+              ToolTip.Tip="Write every stored channel, the groups and the stored trunked systems (with their talkgroup ticks) to one file: a backup, or to take them to another computer. Import it with the same version of SimpleScanner." />
+      <Button DockPanel.Dock="Right" Classes="seg" Content="Import…" Click="OnImportClick" Margin="6,0,0,0"
+              ToolTip.Tip="Load a file made with Export, or one or more frequency downloads from radioreference.com (a county's or an agency's CSV file)" />
       <Button DockPanel.Dock="Right" Classes="seg" Content="RadioReference online…" Click="OnOnlineClick" Margin="6,0,0,0"
               ToolTip.Tip="Browse radioreference.com by place and load the categories you tick. Needs your own RadioReference account with a Premium subscription." />
       <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Classes="label" Margin="12,0,0,0" />
@@ -101,6 +103,23 @@
         <TextBlock DockPanel.Dock="Right" Text="into group" Classes="label" Margin="12,0,0,0" />
         <TextBlock Text="{Binding Pending.Summary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
       </DockPanel>
+    </Border>
+
+    <!-- An exported file that has been read and waits to be added or to replace what is stored -->
+    <Border DockPanel.Dock="Top" Background="{DynamicResource PanelBg}" CornerRadius="8" Padding="10" Margin="0,0,0,8"
+            IsVisible="{Binding PendingFile, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <StackPanel Spacing="6">
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Classes="seg" Content="Leave out" Command="{Binding CancelFileCommand}" Margin="6,0,0,0" />
+          <Button DockPanel.Dock="Right" Classes="seg" Content="Replace stored" Command="{Binding ReplaceWithFileCommand}" Margin="6,0,0,0"
+                  ToolTip.Tip="The stored channels and groups become the file's; each trunked system in the file replaces the stored one, and those not in the file are removed. What is stored now is first written to a file beside the database." />
+          <Button DockPanel.Dock="Right" Classes="seg lit" Content="Add to stored" Command="{Binding AddFileCommand}" Margin="6,0,0,0"
+                  ToolTip.Tip="Add the file's channels, groups and trunked systems to those stored. A channel or system already stored is kept as it is." />
+          <TextBlock Text="{Binding PendingFile.Summary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </DockPanel>
+        <TextBlock Text="{Binding PendingFile.Warning}" IsVisible="{Binding PendingFile.HasWarning, FallbackValue=False}"
+                   Foreground="{DynamicResource WarnText}" TextWrapping="Wrap" />
+      </StackPanel>
     </Border>
 
     <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" Foreground="{DynamicResource WarnText}" FontSize="12"

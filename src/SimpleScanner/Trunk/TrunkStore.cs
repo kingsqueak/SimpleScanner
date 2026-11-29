@@ -53,8 +53,9 @@ public sealed class TrunkStore
     /// frequencies, those no longer listed go, and a talkgroup stored before keeps its tick. A new
     /// talkgroup takes the tick it comes with. The ids of what is passed in are not used.
     /// </summary>
+    /// <param name="takeTicks">Every talkgroup takes the tick it comes with, stored before or not (an import of an exported file).</param>
     /// <returns>The system's id here, or null when the database could not be written.</returns>
-    public long? Upsert(TrunkSystem system, IEnumerable<TrunkSite> sites, IEnumerable<TrunkTalkgroup> talkgroups)
+    public long? Upsert(TrunkSystem system, IEnumerable<TrunkSite> sites, IEnumerable<TrunkTalkgroup> talkgroups, bool takeTicks = false)
     {
         try
         {
@@ -135,13 +136,13 @@ public sealed class TrunkStore
             var keptGroups = new HashSet<long>();
             using (var tg = db.CreateCommand())
             {
-                // The tick ("listen") is set only when the talkgroup is new.
+                // The tick ("listen") is set only when the talkgroup is new, unless the ticks are taken.
                 tg.CommandText = """
                     INSERT INTO trunk_talkgroups (system_id, dec, alpha, descr, mode, enc, tag, category, listen)
                         VALUES ($system, $dec, $alpha, $descr, $mode, $enc, $tag, $category, $listen)
                     ON CONFLICT(system_id, dec) DO UPDATE SET alpha = excluded.alpha, descr = excluded.descr, mode = excluded.mode,
                         enc = excluded.enc, tag = excluded.tag, category = excluded.category
-                    """;
+                    """ + (takeTicks ? ", listen = excluded.listen" : "");
                 string[] names = ["$system", "$dec", "$alpha", "$descr", "$mode", "$enc", "$tag", "$category", "$listen"];
                 var p = names.Select(n => tg.Parameters.Add(n, SqliteType.Text)).ToArray();
                 foreach (var t in talkgroups)

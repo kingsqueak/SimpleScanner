@@ -28,7 +28,7 @@ SimpleScanner is a communications scanner for SDRplay RSP receivers. It receives
 
 ## Then fill it with channels
 
-- Open the **Channel editor** (at the right end of the tab row) and load the frequencies for your area: **Import RadioReference CSV…** for a downloaded file, or **RadioReference online…** to browse by place. **RadioReference** explains both.
+- Open the **Channel editor** (at the right end of the tab row) and load the frequencies for your area: **Import…** for a downloaded CSV file, or **RadioReference online…** to browse by place. **RadioReference** explains both.
 - Or tune to something by hand and keep it with **Store**.
 - Tick the groups you want on the **Groups** tab and press **Scan**.
 
@@ -129,6 +129,18 @@ A stored channel is a frequency with a name and what is known about it. Channels
 - Double-click a channel to tune the radio to it.
 - **Groups ▾** is the groups editor: every group you made, with how many channels are in it. Pick one to show its channels, rename it or delete it. **New group** makes an empty group, which stays until you delete it; to fill it, select channels and tick it at the right. Deleting a group leaves its channels stored.
 - **Duplicates** lists the channels stored more than once, set by set. Choose what counts as the same channel; **Select the extras** selects all but the fullest of each set, ready for Delete. Nothing is deleted until you press Delete.
+
+## Export and import
+
+**Export…** in the channel editor writes everything you have stored to one file (JSON): every channel with all its fields, its groups, Scan tick and tone filter; the groups you made by name, empty ones too; and the stored trunked systems with their sites, frequencies and talkgroups, ticks included. Use it as a backup, or to take your channels to another computer. Settings, the RadioReference sign-in and what was fetched from RadioReference are not in it.
+
+**Import…** takes such a file (or RadioReference CSV downloads; it tells them apart). It shows what the file holds and asks what to do with it:
+
+- **Add to stored** adds the file's channels, groups and trunked systems to yours. A channel you already have (the same imported row, or the same frequency, name and description) is kept as it is, with your edits, and joins the groups it is in in the file. A trunked system you already have is left as it is. Into an empty list every channel goes in as it is.
+- **Replace stored** makes your channels and groups the file's; each trunked system in the file replaces yours, with the file's ticks, and a system not in the file is removed. What was stored before is first written to a file named "Before import" and the date, in the SimpleScanner folder (see **Files and privacy**), so it can be imported back.
+- **Leave out** passes the file by.
+
+> Export and import with the same version of SimpleScanner. A file from another version is still read, and the editor says so in a warning, but anything one version has and the other has not (a field added since) is left out or left empty. A file written by a newer version in a layout this one does not know is refused: update first.
 
 ## What is not used yet
 
@@ -255,7 +267,7 @@ Digital voice is recognised by itself on any narrow FM channel. Nothing has to b
 
 RadioReference (radioreference.com) keeps a database of who uses which frequency. SimpleScanner can take frequencies from it in two ways, both reached from the **Channel editor**:
 
-- **Import RadioReference CSV…** reads a file you downloaded from the website yourself.
+- **Import…** reads a CSV file you downloaded from the website yourself.
 - **RadioReference online…** asks RadioReference's web service directly and lets you browse by place.
 
 Both end the same way: stored channels in a group you name, which you can then edit, regroup and scan. They can be mixed, and a channel is not stored twice.
@@ -265,7 +277,7 @@ Both end the same way: stored channels in a group you name, which you can then e
 This is the simple way, and the one to use if you have no Premium subscription to hand or no connection where you are.
 
 - Sign in at radioreference.com in your web browser, go to the frequency page of a county or an agency, and download it as CSV. RadioReference offers the download to its Premium subscribers.
-- In the channel editor press **Import RadioReference CSV…** and choose the file. Several files can be chosen at once.
+- In the channel editor press **Import…** and choose the file. Several files can be chosen at once.
 - For each file the editor shows what it found and asks for a group name. A county or town name is the usual choice. Press **Import**, or **Leave out** to pass the file by.
 
 What to know about it:
@@ -413,7 +425,7 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 
 - Settings and the database of stored channels are in a folder called SimpleScanner: `~/Library/Application Support/SimpleScanner` on macOS, `%LOCALAPPDATA%\SimpleScanner` on Windows, `~/.local/share/SimpleScanner` on Linux. The database (simplescanner.db) also holds what was fetched from RadioReference. Uninstalling the app leaves the folder.
 - With **Remember user name and password** ticked, the RadioReference user name is kept in the settings and the password where your system keeps passwords: the login keychain on macOS, the Credential Manager on Windows. On Linux it is in the file radioreference.login in the same folder, readable only by you and not encrypted. **Sign out** removes it.
-- To move your channels to another computer, close the app and copy that folder.
+- To move your channels to another computer, use **Export…** and **Import…** in the channel editor (see **Export and import**), with the same version of SimpleScanner on both. Or close the app and copy that folder.
 - The app talks to the network for RadioReference online, only when you use it, and once at each start to ask GitHub which SimpleScanner release is the latest. That asks for the release's number and nothing else is sent; nothing is downloaded or installed.
 
 # About

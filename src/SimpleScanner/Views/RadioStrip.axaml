@@ -65,15 +65,20 @@
 
       <!-- What it is on: the channel, whose it is, its particulars, and what a digital signal says -->
       <StackPanel Grid.Column="2" VerticalAlignment="Center">
-        <TextBlock Text="{Binding BandName}" Foreground="{DynamicResource LcdText}" FontSize="15" TextTrimming="CharacterEllipsis" />
-        <TextBlock Text="{Binding DetailText}" Foreground="{DynamicResource LcdText}" FontSize="12" TextTrimming="CharacterEllipsis" MinHeight="15" />
-        <TextBlock Text="{Binding InfoText}" Foreground="{DynamicResource LcdDim}" FontSize="11" TextTrimming="CharacterEllipsis" MinHeight="14" />
+        <TextBlock Text="{Binding BandName}" Foreground="{DynamicResource LcdText}" FontSize="15" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding BandName}" />
+        <TextBlock Text="{Binding DetailText}" Foreground="{DynamicResource LcdText}" FontSize="12" TextTrimming="CharacterEllipsis" MinHeight="15"
+                   ToolTip.Tip="{Binding DetailText}" />
+        <TextBlock Text="{Binding InfoText}" Foreground="{DynamicResource LcdDim}" FontSize="11" TextTrimming="CharacterEllipsis" MinHeight="14"
+                   ToolTip.Tip="{Binding InfoText}" />
         <TextBlock Text="{Binding DigitalText}" Foreground="{DynamicResource LcdOpen}" FontSize="12" FontWeight="SemiBold"
                    TextTrimming="CharacterEllipsis" MinHeight="15" />
       </StackPanel>
 
-      <!-- Its state, and under that the two buttons that belong to the channel its scan has stopped on -->
-      <StackPanel Grid.Column="3" Spacing="7" VerticalAlignment="Center">
+      <!-- Its state, and under that the buttons that work this radio and the channel its scan has stopped on. In the small
+           window, laid out at 640 and scaled, the buttons go down on the level line instead (RadioStrip.Compact): beside
+           the state they left the channel's name and description almost no width. -->
+      <StackPanel x:Name="Side" Grid.Column="3" Spacing="7" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
           <TextBlock Classes="flag" Text="OVERLOAD" Foreground="{DynamicResource LcdWarn}" IsVisible="{Binding Overloaded}" />
           <TextBlock Classes="flag" Text="ENCRYPTED" Foreground="{DynamicResource LcdWarn}" IsVisible="{Binding IsEncrypted}" />
@@ -88,7 +93,7 @@
             <TextBlock Text="RX" Foreground="{DynamicResource LcdDim}" FontSize="12" FontWeight="Bold" />
           </Border>
         </StackPanel>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <StackPanel x:Name="Buttons" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
           <!-- The window's own Scan, for this radio: it selects the radio as well -->
           <Button Classes="seg" Classes.lit="{Binding IsScanning}" Content="{Binding ScanText}" MinWidth="46"
                   Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).ToggleScanOfCommand}" CommandParameter="{Binding}"
@@ -106,7 +111,8 @@
       </StackPanel>
 
       <StackPanel Grid.Row="1" Grid.ColumnSpan="4">
-      <DockPanel>
+      <!-- The level. In the small window the radio's buttons go at its right (see RadioStrip.Compact). -->
+      <DockPanel x:Name="LevelLine">
         <TextBlock DockPanel.Dock="Right" Text="{Binding LevelText}" Foreground="{DynamicResource LcdText}" FontSize="11"
                    Width="52" TextAlignment="Right" VerticalAlignment="Center" />
         <c:LevelBar Height="8" Value="{Binding Level}" Marker="{Binding SquelchDb}" ShowMarker="{Binding SquelchOn}"

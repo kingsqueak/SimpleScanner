@@ -201,9 +201,9 @@
               <StackPanel Grid.Row="1" Grid.Column="4" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="4"
                           HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button Classes="seg small" Content="Skip" Command="{Binding SkipCommand}"
-                        ToolTip.Tip="Let go of this row's channel and pass it by for a while; the other rows carry on" />
-                <Button Classes="seg small" Content="Avoid" Command="{Binding AvoidCommand}"
-                        ToolTip.Tip="Let go of this row's channel and keep it out of the scan for the time set in Avoid for, on Settings" />
+                        ToolTip.Tip="Let go of this row's channel and pass it by for a while (in trunk mode: leave this row's call); the other rows carry on" />
+                <Button Classes="seg small" Content="Avoid" Command="{Binding AvoidCommand}" ToolTip.ShowOnDisabled="True"
+                        ToolTip.Tip="Let go of this row's channel and keep it out of the scan for the time set in Avoid for, on Settings. Not used in trunk mode: untick the talkgroup on Trunk instead." />
               </StackPanel>
             </Grid>
           </DataTemplate>

@@ -38,7 +38,7 @@
 //                                      helper should hand over to a new one that carries on (as in the app)
 //   rsp-bench helpers [seconds] [squelch dB] radio=<a>:<from MHz>-<to MHz> radio=<b>:<from>-<to> ...
 //                                      each radio in a helper program of its own, as the app runs a second radio
-//   rsp-bench trunk <system name or id> <site number> [seconds] [--all] [--iq <file>]
+//   rsp-bench trunk <system name or id> <site number> [seconds] [--all] [--multi] [--iq <file>]
 //                                      trunk mode on a stored P25 site (the database honours SIMPLESCANNER_DATA): every
 //                                      change of state and every call, with a line every 5 s; the ticked talkgroups are
 //                                      followed (talkgroups not stored too), or with --all every one. --iq records the
@@ -87,12 +87,13 @@ if (args.Length >= 1 && args[0] == "trunk")
 {
     var inv = CultureInfo.InvariantCulture;
     bool all = args.Contains("--all");
+    bool multiTrunk = args.Contains("--multi");
     int iqAt = Array.IndexOf(args, "--iq");
     string? iqPath = iqAt >= 0 && iqAt + 1 < args.Length ? args[iqAt + 1] : null;
-    var rest = args.Where((a, k) => a != "--all" && (iqAt < 0 || (k != iqAt && k != iqAt + 1))).ToArray();
+    var rest = args.Where((a, k) => a != "--all" && a != "--multi" && (iqAt < 0 || (k != iqAt && k != iqAt + 1))).ToArray();
     if (rest.Length < 3 || (iqAt >= 0 && iqPath is null) || !int.TryParse(rest[2], out int siteNumber))
     {
-        Console.WriteLine("usage: rsp-bench trunk <system name or id> <site number> [seconds] [--all] [--iq <file>]");
+        Console.WriteLine("usage: rsp-bench trunk <system name or id> <site number> [seconds] [--all] [--multi] [--iq <file>]");
         return;
     }
     int seconds = rest.Length > 3 ? int.Parse(rest[3]) : 60;
@@ -122,6 +123,8 @@ if (args.Length >= 1 && args[0] == "trunk")
     if (iq is not null) rx.TrunkControlTap = iq.Write;
     rx.Start();
     Thread.Sleep(1500);                      // let the gain settle
+    // --multi: up to four calls at once (Multi Monitor), each in a lane, its seat.
+    rx.MultiMonitor = multiTrunk;
     rx.StartTrunk(def, filter);
     if (rx.Trunk is null)
     {
@@ -135,6 +138,7 @@ if (args.Length >= 1 && args[0] == "trunk")
     long seen = 0;
     double next = 5;
     bool following = false;
+    string? lanesWere = null;
     double controlHz = def.ControlHz[0];
     while (sw.Elapsed.TotalSeconds < seconds)
     {
@@ -149,7 +153,13 @@ if (args.Length >= 1 && args[0] == "trunk")
                 + (t.Site is { } st ? $"  RFSS {t.Rfss} site {st}" : "") + (t.MatchesSite == false ? "  NOT THIS SITE" : ""));
             was = t.State;
         }
-        if (t.Active is { } a && !following)
+        if (t.Lanes is { } lanes)
+        {
+            string now = string.Join(" | ", lanes.Select(c => c is null ? "-" : $"{Name(c.Talkgroup)} {c.Hz / 1e6:F4}"));
+            if (now != lanesWere) Console.WriteLine($"{at}  lanes: {now}");
+            lanesWere = now;
+        }
+        else if (t.Active is { } a && !following)
             Console.WriteLine($"{at}  following {Name(a.Talkgroup)}  on {a.Hz / 1e6:F5} MHz{(a.Source != 0 ? $"  ID {a.Source}" : "")}{(a.Flags.HasFlag(TrunkCallFlags.Hop) ? "  (hop)" : "")}");
         following = t.Active is not null;
         foreach (var c in t.Calls.Where(c => c.Seq > seen))

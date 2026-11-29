@@ -44,34 +44,53 @@ public readonly record struct TrunkVoice(bool InCall, bool Encrypted, int Source
 /// channel (or slot) the voice channel moves there. Voice that goes without its end being sent, while the control channel
 /// still repeats the grant (a fade of a weak signal), is waited for <see cref="VoiceLostSeconds"/> before the hang time
 /// starts, so a brief fade neither ends the call nor shows as one.
+///
+/// Several calls at once (<see cref="SetLanes"/>, for Multi Monitor): each call followed has a lane of its own (0 to 3, one
+/// for each of the receiver's slots and seats), and a new grant takes the lowest free lane. A conversation keeps its lane from
+/// one transmission to the next: its hang time is <see cref="LaneHangSeconds"/>, and a grant of its talkgroup in that time
+/// comes back to it. With every lane taken, the lane longest in its hang time gives way; with every lane in a call, the grant
+/// is logged as busy. A lane in its hang time whose channel is granted to another talkgroup is over at once. A call outside
+/// the span (<see cref="Reachable"/>) is followed only when no other lane holds one, since the radio must leave the control
+/// channel to reach it; its hang time is then the short <see cref="HangSeconds"/>.
 /// </summary>
 public sealed class TrunkController
 {
     public const double HuntDwellSeconds = 0.8, LostSeconds = 3, VoiceLostSeconds = 1, HangSeconds = 1;
+    /// <summary>The most lanes (calls at once).</summary>
+    public const int MostLanes = 4;
+
+    // One call followed, and what is known of it.
+    private sealed class Lane
+    {
+        public TrunkGrant? Grant;
+        public bool Hanging;
+        public TrunkCallFlags Flags;
+        public int Source;
+        public double CallStart, LastVoice, HangStart;
+        public bool InCallSeen, NoVoiceCodec;
+        // When the control channel last repeated the grant (since it was followed); whether its voice was in a call at the last step.
+        public double GrantRepeat = double.NegativeInfinity;
+        public bool VoiceLive;
+        // Changed whenever the receiver must put its slot somewhere else: a new call, the call moved, or ended.
+        public int Version;
+    }
 
     private readonly TrunkSiteDef _def;
     private readonly DateTime _origin;
     private readonly List<TrunkCall> _calls = [];
+    private readonly List<Lane> _lanes = [new()];
     private TrunkFilter _filter;
     private long _seq;
     private int _huntIndex;
     private double _now, _dwellStart, _lastBlock;
     private double _rateStart;
     private int _rateCount;
+    // Hunt, Lost, Control (on the control channel, whatever the lanes are doing) or Off.
+    private TrunkState _state;
 
-    // The call followed.
-    private TrunkGrant? _grant;
-    private TrunkCallFlags _flags;
-    private int _source;
-    private double _callStart, _lastVoice, _hangStart;
-    private bool _inCallSeen, _noVoiceCodec;
-    // When the control channel last repeated the grant of the call followed (since it was followed); whether its voice was
-    // in a call at the last step.
-    private double _grantRepeat = double.NegativeInfinity;
-    private bool _voiceLive;
-    // The call last finished, and until when a grant of it is the same call. Back from a hop the control channel's repeats of a
+    // Calls last finished, and until when a grant of one is the same call. Back from a hop the control channel's repeats of a
     // call still going (one skipped, say) look new, because none were heard for a while: they are not followed again.
-    private (int Talkgroup, double Hz, double Until) _last = (0, 0, double.NegativeInfinity);
+    private readonly List<(int Talkgroup, double Hz, double Until)> _last = [];
 
     /// <param name="origin">The time of day the clock's zero stands for: what the calls' start times are counted from.</param>
     public TrunkController(TrunkSiteDef def, TrunkFilter filter, DateTime origin)
@@ -85,7 +104,27 @@ public sealed class TrunkController
     public TrunkSiteState Site { get; } = new();
     public TrunkSiteDef Def => _def;
     public TrunkFilter Filter => _filter;
-    public TrunkState State { get; private set; }
+
+    /// <summary>
+    /// What the engine is doing: on the control channel, <see cref="TrunkState.Call"/> while any lane is in a call,
+    /// <see cref="TrunkState.Hang"/> while lanes are held and all are in their hang time.
+    /// </summary>
+    public TrunkState State
+    {
+        get
+        {
+            if (_state != TrunkState.Control) return _state;
+            var state = TrunkState.Control;
+            foreach (var l in _lanes)
+            {
+                if (l.Grant is null) continue;
+                if (!l.Hanging) return TrunkState.Call;
+                state = TrunkState.Hang;
+            }
+            return state;
+        }
+    }
+
     /// <summary>The control frequency watched, or while hunting the one being tried.</summary>
     public double ControlHz { get; private set; }
     /// <summary>Control channel messages (those whose CRC held) a second, over the last second or so.</summary>
@@ -93,66 +132,150 @@ public sealed class TrunkController
     /// <summary>The last <see cref="TrunkStatus.MostCalls"/> finished calls, oldest first.</summary>
     public IReadOnlyList<TrunkCall> Calls => _calls;
 
-    /// <summary>The call being followed (in a call or its hang time), as of the last step; null for none.</summary>
-    public TrunkCall? Active => _grant is { } g
-        ? new TrunkCall(0, g.Talkgroup, _source, g.Hz, g.Slot, g.Tdma ? 2 : 1, _flags, Time(_callStart), _now - _callStart, TrunkOutcome.Following)
-        : null;
+    /// <summary>How many calls may be followed at once: 1, or up to <see cref="MostLanes"/>.</summary>
+    public int Lanes => _lanes.Count;
+    /// <summary>With several lanes: how long a conversation keeps its lane after its voice has gone. One lane: <see cref="HangSeconds"/>.</summary>
+    public double LaneHangSeconds { get; set; } = HangSeconds;
+    /// <summary>
+    /// With several lanes: whether a voice frequency can be received with the radio where it is for the site (null: any can).
+    /// One that cannot is followed only when no other lane holds a call.
+    /// </summary>
+    public Func<double, bool>? Reachable { get; set; }
+
+    /// <summary>The call being followed (in a call or its hang time), as of the last step: the lowest lane in a call, else the lowest held; null for none.</summary>
+    public TrunkCall? Active
+    {
+        get
+        {
+            int best = -1;
+            for (int k = 0; k < _lanes.Count; k++)
+            {
+                var l = _lanes[k];
+                if (l.Grant is null) continue;
+                if (!l.Hanging) return LaneCall(k);
+                if (best < 0) best = k;
+            }
+            return best >= 0 ? LaneCall(best) : null;
+        }
+    }
+
+    /// <summary>The call lane <paramref name="lane"/> follows (in a call or its hang time), or null.</summary>
+    public TrunkCall? LaneCall(int lane)
+    {
+        if (lane < 0 || lane >= _lanes.Count || _lanes[lane] is not { Grant: { } g } l) return null;
+        return new TrunkCall(0, g.Talkgroup, l.Source, g.Hz, g.Slot, g.Tdma ? 2 : 1, l.Flags, Time(l.CallStart), _now - l.CallStart,
+            TrunkOutcome.Following);
+    }
+
+    /// <summary>Whether lane <paramref name="lane"/> is in its hang time (false for a lane in a call, or empty).</summary>
+    public bool LaneHanging(int lane) => lane >= 0 && lane < _lanes.Count && _lanes[lane] is { Grant: not null, Hanging: true };
+
+    /// <summary>Changes whenever the lane's voice channel must be put somewhere else: a call taken, moved or ended.</summary>
+    public int LaneVersion(int lane) => lane >= 0 && lane < _lanes.Count ? _lanes[lane].Version : -1;
+
+    /// <summary>
+    /// Follow up to this many calls at once (1 to <see cref="MostLanes"/>). Fewer than before: the calls of the lanes taken
+    /// away are logged and left.
+    /// </summary>
+    public TrunkAction SetLanes(int lanes)
+    {
+        lanes = Math.Clamp(lanes, 1, MostLanes);
+        var action = TrunkAction.None;
+        while (_lanes.Count > lanes)
+        {
+            var l = _lanes[^1];
+            if (l.Grant is not null) action = EndCall(l, _now, null);
+            _lanes.RemoveAt(_lanes.Count - 1);
+        }
+        while (_lanes.Count < lanes) _lanes.Add(new Lane());
+        return action;
+    }
 
     /// <summary>Start on the site: everything heard before is forgotten, and the first control frequency is tried.</summary>
     public TrunkAction Start(double now)
     {
         _now = now;
         Site.Seed(_def);
-        _grant = null;
-        State = TrunkState.Hunt;
+        foreach (var l in _lanes) Clear(l);
+        _state = TrunkState.Hunt;
         _rateStart = now;
         _rateCount = 0;
         BlocksPerSecond = 0;
         return HuntAt(0, now);
     }
 
-    /// <summary>Trunk mode is over. A call being followed is logged.</summary>
+    /// <summary>Trunk mode is over. The calls being followed are logged.</summary>
     public void Stop()
     {
-        if (_grant is not null) FinishCall(_now, null);
-        State = TrunkState.Off;
+        foreach (var l in _lanes)
+            if (l.Grant is not null) FinishCall(l, _now, null);
+        _state = TrunkState.Off;
     }
 
     /// <summary>The ticks have changed. A call being followed whose talkgroup is no longer wanted is left.</summary>
     public TrunkAction SetFilter(TrunkFilter filter)
     {
         _filter = filter;
-        if (_grant is { } g && State is TrunkState.Call or TrunkState.Hang && !filter.Wants(g.Talkgroup))
-        {
-            _flags |= TrunkCallFlags.Skipped;
-            return EndCall(_now, null);
-        }
-        return TrunkAction.None;
+        var action = TrunkAction.None;
+        if (_state != TrunkState.Control) return action;
+        foreach (var l in _lanes)
+            if (l.Grant is { } g && !filter.Wants(g.Talkgroup))
+            {
+                l.Flags |= TrunkCallFlags.Skipped;
+                action = EndCall(l, _now, null);
+            }
+        return action;
     }
 
-    /// <summary>Leave the call being followed, at once and without the hang time.</summary>
+    /// <summary>Leave every call being followed, at once and without the hang time.</summary>
     public TrunkAction Skip()
     {
-        if (State is not (TrunkState.Call or TrunkState.Hang)) return TrunkAction.None;
-        _flags |= TrunkCallFlags.Skipped;
-        return EndCall(_now, null);
+        var action = TrunkAction.None;
+        for (int k = 0; k < _lanes.Count; k++)
+            if (SkipLane(k) != TrunkAction.None) action = TrunkAction.WatchControl;
+        return action;
+    }
+
+    /// <summary>Leave the call lane <paramref name="lane"/> follows, at once and without the hang time; the others carry on.</summary>
+    public TrunkAction SkipLane(int lane)
+    {
+        if (_state != TrunkState.Control || lane < 0 || lane >= _lanes.Count || _lanes[lane] is not { Grant: not null } l) return TrunkAction.None;
+        l.Flags |= TrunkCallFlags.Skipped;
+        return EndCall(l, _now, null);
+    }
+
+    /// <summary>
+    /// The radio could not reach lane <paramref name="lane"/>'s voice channel (another lane holds the span): its call is left
+    /// and logged as busy.
+    /// </summary>
+    public TrunkAction Drop(int lane)
+    {
+        if (lane < 0 || lane >= _lanes.Count || _lanes[lane] is not { Grant: not null } l) return TrunkAction.None;
+        return EndCall(l, _now, TrunkOutcome.Busy);
     }
 
     /// <summary>
     /// The radio had to be retuned to reach the call's voice channel, which was outside its span: the call is marked so (and
     /// the control channel is not heard until it is over).
     /// </summary>
-    public void MarkHop() => _flags |= TrunkCallFlags.Hop;
+    public void MarkHop(int lane = 0)
+    {
+        if (lane >= 0 && lane < _lanes.Count) _lanes[lane].Flags |= TrunkCallFlags.Hop;
+    }
+
+    /// <summary>One step, with one lane: as <see cref="Step(double, IReadOnlyList{P25Tsbk}, bool, ReadOnlySpan{TrunkVoice})"/>.</summary>
+    public TrunkAction Step(double now, IReadOnlyList<P25Tsbk> tsbks, bool controlHeard, TrunkVoice voice) =>
+        Step(now, tsbks, controlHeard, new ReadOnlySpan<TrunkVoice>(in voice));
 
     /// <summary>
     /// One step: the control channel's messages since the last (empty when it was not heard: <paramref name="controlHeard"/>
-    /// false while the radio is away on a voice channel outside its span) and what the voice channel says (meaningful in
-    /// <see cref="TrunkState.Call"/> and <see cref="TrunkState.Hang"/>).
+    /// false while the radio is away on a voice channel outside its span) and what each lane's voice channel says (meaningful
+    /// for a lane holding a call; a lane past the end of <paramref name="voices"/> hears nothing).
     /// </summary>
-    public TrunkAction Step(double now, IReadOnlyList<P25Tsbk> tsbks, bool controlHeard, TrunkVoice voice)
+    public TrunkAction Step(double now, IReadOnlyList<P25Tsbk> tsbks, bool controlHeard, ReadOnlySpan<TrunkVoice> voices)
     {
         _now = now;
-        if (State == TrunkState.Off) return TrunkAction.None;
+        if (_state == TrunkState.Off) return TrunkAction.None;
         int good = 0;
         for (int k = 0; k < tsbks.Count; k++)
         {
@@ -160,7 +283,8 @@ public sealed class TrunkController
             if (!t.CrcOk) continue;
             Site.OnTsbk(t, now);
             good++;
-            if (_grant is { } followed && Repeats(t, followed)) _grantRepeat = now;
+            foreach (var l in _lanes)
+                if (l.Grant is { } followed && Repeats(t, followed)) l.GrantRepeat = now;
         }
         _rateCount += good;
         if (now - _rateStart >= 1)
@@ -172,7 +296,7 @@ public sealed class TrunkController
         if (good > 0) _lastBlock = now;
 
         var action = TrunkAction.None;
-        switch (State)
+        switch (_state)
         {
             case TrunkState.Hunt:
             case TrunkState.Lost:
@@ -185,32 +309,42 @@ public sealed class TrunkController
                 if (good > 0)
                 {
                     // Found: the receiver now centres the radio for the site.
-                    State = TrunkState.Control;
+                    _state = TrunkState.Control;
                     action = TrunkAction.WatchControl;
                     break;
                 }
                 return now - _dwellStart >= HuntDwellSeconds ? HuntAt(_huntIndex + 1, now) : TrunkAction.None;
             case TrunkState.Control:
-                if (controlHeard && now - _lastBlock >= LostSeconds)
+                if (!AnyHeld() && controlHeard && now - _lastBlock >= LostSeconds)
                 {
-                    State = TrunkState.Lost;
+                    _state = TrunkState.Lost;
                     return HuntAt(_huntIndex + 1, now);
                 }
-                break;
-            case TrunkState.Call:
-                action = CallStep(now, voice);
-                break;
-            case TrunkState.Hang:
-                action = HangStep(now, voice);
+                for (int k = 0; k < _lanes.Count; k++)
+                {
+                    var l = _lanes[k];
+                    if (l.Grant is null) continue;
+                    var voice = k < voices.Length ? voices[k] : default;
+                    action = Combine(action, l.Hanging ? HangStep(l, now, voice) : CallStep(l, now, voice));
+                }
                 break;
         }
-        if (good > 0 && State is TrunkState.Control or TrunkState.Call or TrunkState.Hang)
+        if (good > 0 && _state == TrunkState.Control)
             foreach (var g in Site.TakeGrants(now))
-            {
-                var a = Offer(g, now);
-                if (a != TrunkAction.None) action = a;
-            }
+                action = Combine(action, Offer(g, now));
         return action;
+    }
+
+    // Two things to do in one step: watching the control channel (which may move the radio) comes first; the receiver puts
+    // every lane where it belongs after either.
+    private static TrunkAction Combine(TrunkAction a, TrunkAction b) =>
+        a == TrunkAction.WatchControl || b == TrunkAction.WatchControl ? TrunkAction.WatchControl : a != TrunkAction.None ? a : b;
+
+    private bool AnyHeld()
+    {
+        foreach (var l in _lanes)
+            if (l.Grant is not null) return true;
+        return false;
     }
 
     private TrunkAction HuntAt(int index, double now)
@@ -224,49 +358,52 @@ public sealed class TrunkController
         return TrunkAction.WatchControl;
     }
 
-    private TrunkAction CallStep(double now, TrunkVoice voice)
+    private TrunkAction CallStep(Lane l, double now, TrunkVoice voice)
     {
-        Heard(voice);
-        if (Stale(voice)) return EndCall(now, null);
-        _voiceLive = voice.InCall;
+        Heard(l, voice);
+        if (Stale(l, voice)) return EndCall(l, now, null);
+        l.VoiceLive = voice.InCall;
         if (voice.InCall)
         {
-            if (voice.Encrypted && _filter.SkipEncrypted) return EndCall(now, TrunkOutcome.Encrypted);
-            _lastVoice = now;
-            _inCallSeen = true;
+            if (voice.Encrypted && _filter.SkipEncrypted) return EndCall(l, now, TrunkOutcome.Encrypted);
+            l.LastVoice = now;
+            l.InCallSeen = true;
             return TrunkAction.None;
         }
         // Gone without its end, while the control channel still says the call is on that channel: a fade, waited out.
-        if (_inCallSeen && !voice.Ended && Vouched(now) && now - _lastVoice < VoiceLostSeconds) return TrunkAction.None;
+        if (l.InCallSeen && !voice.Ended && Vouched(l, now) && now - l.LastVoice < VoiceLostSeconds) return TrunkAction.None;
         // Its end was sent, or its voice has gone (or never came): a moment for the reply.
-        if (_inCallSeen || now - _lastVoice >= VoiceLostSeconds)
+        if (l.InCallSeen || now - l.LastVoice >= VoiceLostSeconds)
         {
-            State = TrunkState.Hang;
-            _hangStart = now;
+            l.Hanging = true;
+            l.HangStart = now;
         }
         return TrunkAction.None;
     }
 
-    private TrunkAction HangStep(double now, TrunkVoice voice)
+    private TrunkAction HangStep(Lane l, double now, TrunkVoice voice)
     {
-        Heard(voice);
-        if (Stale(voice)) return EndCall(now, null);
-        _voiceLive = voice.InCall;
+        Heard(l, voice);
+        if (Stale(l, voice)) return EndCall(l, now, null);
+        l.VoiceLive = voice.InCall;
         if (voice.InCall)
         {
             // The reply, on the same channel.
-            if (voice.Encrypted && _filter.SkipEncrypted) return EndCall(now, TrunkOutcome.Encrypted);
-            State = TrunkState.Call;
-            _lastVoice = now;
-            _inCallSeen = true;
+            if (voice.Encrypted && _filter.SkipEncrypted) return EndCall(l, now, TrunkOutcome.Encrypted);
+            l.Hanging = false;
+            l.LastVoice = now;
+            l.InCallSeen = true;
             return TrunkAction.None;
         }
-        return now - _hangStart >= HangSeconds ? EndCall(now, null) : TrunkAction.None;
+        return now - l.HangStart >= HangFor(l) ? EndCall(l, now, null) : TrunkAction.None;
     }
+
+    // A call reached by a hop keeps the radio off the control channel: it is not held long.
+    private double HangFor(Lane l) => _lanes.Count > 1 && !l.Flags.HasFlag(TrunkCallFlags.Hop) ? LaneHangSeconds : HangSeconds;
 
     // The control channel has repeated the grant of the call followed within the last moment (a grant update, say): the call
     // is still on that channel.
-    private bool Vouched(double now) => now - _grantRepeat <= TrunkSiteState.RepeatSeconds;
+    private static bool Vouched(Lane l, double now) => now - l.GrantRepeat <= TrunkSiteState.RepeatSeconds;
 
     // A message granting the call followed again, on its channel (either call of an update's two).
     private static bool Repeats(P25Tsbk t, TrunkGrant g) =>
@@ -274,90 +411,136 @@ public sealed class TrunkController
         && ((t.Channel == g.Channel && t.Talkgroup == g.Talkgroup) || (t.Opcode == 0x02 && t.Channel2 == g.Channel && t.Talkgroup2 == g.Talkgroup));
 
     // A Phase 2 slot carrying another talkgroup than the one granted: someone else's call now.
-    private bool Stale(TrunkVoice voice) => _grant is { Tdma: true } g && voice.Talkgroup != 0 && voice.Talkgroup != g.Talkgroup;
+    private static bool Stale(Lane l, TrunkVoice voice) => l.Grant is { Tdma: true } g && voice.Talkgroup != 0 && voice.Talkgroup != g.Talkgroup;
 
-    private void Heard(TrunkVoice voice)
+    private static void Heard(Lane l, TrunkVoice voice)
     {
-        if (voice.Speaking) _flags |= TrunkCallFlags.Voice;
-        if (voice.InCall && voice.NoVoiceCodec) _noVoiceCodec = true;
-        if (voice.InCall && voice.Encrypted) _flags |= TrunkCallFlags.Encrypted;
-        if (_source == 0 && voice.Source != 0) _source = voice.Source;
+        if (voice.Speaking) l.Flags |= TrunkCallFlags.Voice;
+        if (voice.InCall && voice.NoVoiceCodec) l.NoVoiceCodec = true;
+        if (voice.InCall && voice.Encrypted) l.Flags |= TrunkCallFlags.Encrypted;
+        if (l.Source == 0 && voice.Source != 0) l.Source = voice.Source;
     }
 
     // A grant from the control channel: followed, or logged with why not.
     private TrunkAction Offer(TrunkGrant g, double now)
     {
+        var action = TrunkAction.None;
         var flags = (g.Emergency ? TrunkCallFlags.Emergency : 0) | (g.Encrypted ? TrunkCallFlags.Encrypted : 0) | (g.Unit ? TrunkCallFlags.Unit : 0);
         TrunkOutcome? why = g.Unit || !_filter.Wants(g.Talkgroup) ? TrunkOutcome.NotTicked
             : g.Encrypted && _filter.SkipEncrypted ? TrunkOutcome.Encrypted
             : null;
-        if (why is null && State is TrunkState.Call or TrunkState.Hang && _grant is { } followed && followed.Talkgroup == g.Talkgroup
-            && followed.Unit == g.Unit)
-            return Again(g, flags, now);
-        if (why is null && State == TrunkState.Call) why = TrunkOutcome.Busy;      // another talkgroup's: a call missed
-        if (why is null && g.Talkgroup == _last.Talkgroup && g.Hz == _last.Hz && now < _last.Until) return TrunkAction.None;
+        if (why is null)
+            foreach (var l in _lanes)
+                if (l.Grant is { } followed && followed.Talkgroup == g.Talkgroup && followed.Unit == g.Unit) return Again(l, g, flags, now);
+        // With several lanes: one in its hang time whose channel now carries another call is over.
+        if (_lanes.Count > 1)
+            foreach (var l in _lanes)
+                if (l is { Hanging: true, Grant: { } held } && held.Channel == g.Channel && (held.Talkgroup != g.Talkgroup || held.Unit != g.Unit))
+                    action = EndCall(l, now, null);
+        Lane? lane = null;
+        if (why is null)
+        {
+            lane = Free();
+            if (lane is null) why = TrunkOutcome.Busy;          // every lane in a call: a call missed
+        }
+        if (why is null && Recent(g, now)) return action;
+        // Out of the span, with another lane holding a call: the radio cannot leave for it.
+        if (why is null && Reachable is { } reachable && !reachable(g.Hz))
+            foreach (var l in _lanes)
+                if (l != lane && l.Grant is not null) why = TrunkOutcome.Busy;
         if (why is { } outcome)
         {
             Log(new TrunkCall(0, g.Talkgroup, g.Source, g.Hz, g.Slot, g.Tdma ? 2 : 1, flags, Time(now), 0, outcome));
-            return TrunkAction.None;
+            return action;
         }
-        // In the hang time of the last call: that one is over.
-        if (_grant is not null) FinishCall(now, null);
-        _grant = g;
-        _flags = flags;
-        _source = g.Source;
-        _callStart = _lastVoice = now;
-        _inCallSeen = _noVoiceCodec = _voiceLive = false;
-        _grantRepeat = double.NegativeInfinity;
-        State = TrunkState.Call;
-        return TrunkAction.Follow;
+        // A lane in its hang time gives way: that call is over.
+        if (lane!.Grant is not null) FinishCall(lane, now, null);
+        Clear(lane);
+        lane.Grant = g;
+        lane.Flags = flags;
+        lane.Source = g.Source;
+        lane.CallStart = lane.LastVoice = now;
+        lane.Version++;
+        return Combine(action, TrunkAction.Follow);
+    }
+
+    // The lowest free lane; else the one longest in its hang time; else none.
+    private Lane? Free()
+    {
+        Lane? hanging = null;
+        foreach (var l in _lanes)
+        {
+            if (l.Grant is null) return l;
+            if (l.Hanging && (hanging is null || l.HangStart < hanging.HangStart)) hanging = l;
+        }
+        return hanging;
+    }
+
+    private bool Recent(TrunkGrant g, double now)
+    {
+        _last.RemoveAll(c => now >= c.Until);
+        foreach (var c in _last)
+            if (c.Talkgroup == g.Talkgroup && c.Hz == g.Hz) return true;
+        return false;
     }
 
     // The talkgroup followed granted again, in the call or its hang time: the same conversation, its next transmission.
-    private TrunkAction Again(TrunkGrant g, TrunkCallFlags flags, double now)
+    private TrunkAction Again(Lane l, TrunkGrant g, TrunkCallFlags flags, double now)
     {
-        bool here = g.Channel == _grant!.Channel;
+        bool here = g.Channel == l.Grant!.Channel;
         // On another channel while its voice is still heard here: as before, it stays (its end will come).
-        if (!here && State == TrunkState.Call && _voiceLive) return TrunkAction.None;
-        _flags |= flags;
-        if (g.Source != 0) _source = g.Source;
+        if (!here && !l.Hanging && l.VoiceLive) return TrunkAction.None;
+        l.Flags |= flags;
+        if (g.Source != 0) l.Source = g.Source;
         if (here)
         {
             // On its channel: the voice channel is left as it is (a reset would clip the start of what is said).
-            _grantRepeat = now;
-            if (State == TrunkState.Hang)
+            l.GrantRepeat = now;
+            if (l.Hanging)
             {
-                State = TrunkState.Call;
-                _lastVoice = now;
-                _inCallSeen = false;
+                l.Hanging = false;
+                l.LastVoice = now;
+                l.InCallSeen = false;
             }
             return TrunkAction.None;
         }
         // Moved to another channel or slot: followed there, still the one call.
-        _grant = g;
-        _grantRepeat = double.NegativeInfinity;
-        _lastVoice = now;
-        _inCallSeen = _voiceLive = false;
-        State = TrunkState.Call;
+        l.Grant = g;
+        l.GrantRepeat = double.NegativeInfinity;
+        l.LastVoice = now;
+        l.InCallSeen = l.VoiceLive = false;
+        l.Hanging = false;
+        l.Version++;
         return TrunkAction.Follow;
     }
 
-    private TrunkAction EndCall(double now, TrunkOutcome? outcome)
+    private TrunkAction EndCall(Lane l, double now, TrunkOutcome? outcome)
     {
-        FinishCall(now, outcome);
-        State = TrunkState.Control;
+        FinishCall(l, now, outcome);
         _lastBlock = now;          // the control channel may not have been heard while away: it has its full time again
         return TrunkAction.WatchControl;
     }
 
-    private void FinishCall(double now, TrunkOutcome? outcome)
+    private void FinishCall(Lane l, double now, TrunkOutcome? outcome)
     {
-        if (_grant is not { } g) return;
-        double end = (_flags & TrunkCallFlags.Skipped) != 0 ? now : _lastVoice;
-        Log(new TrunkCall(0, g.Talkgroup, _source, g.Hz, g.Slot, g.Tdma ? 2 : 1, _flags, Time(_callStart), Math.Max(0, end - _callStart),
-            outcome ?? ((_flags & TrunkCallFlags.Voice) != 0 ? TrunkOutcome.Heard : _noVoiceCodec ? TrunkOutcome.Phase2 : TrunkOutcome.Lost)));
-        _last = (g.Talkgroup, g.Hz, now + TrunkSiteState.RepeatSeconds);
-        _grant = null;
+        if (l.Grant is not { } g) return;
+        double end = (l.Flags & TrunkCallFlags.Skipped) != 0 ? now : l.LastVoice;
+        Log(new TrunkCall(0, g.Talkgroup, l.Source, g.Hz, g.Slot, g.Tdma ? 2 : 1, l.Flags, Time(l.CallStart), Math.Max(0, end - l.CallStart),
+            outcome ?? ((l.Flags & TrunkCallFlags.Voice) != 0 ? TrunkOutcome.Heard : l.NoVoiceCodec ? TrunkOutcome.Phase2 : TrunkOutcome.Lost)));
+        _last.RemoveAll(c => c.Talkgroup == g.Talkgroup);
+        _last.Add((g.Talkgroup, g.Hz, now + TrunkSiteState.RepeatSeconds));
+        Clear(l);
+        l.Version++;
+    }
+
+    private static void Clear(Lane l)
+    {
+        l.Grant = null;
+        l.Hanging = false;
+        l.Flags = 0;
+        l.Source = 0;
+        l.InCallSeen = l.NoVoiceCodec = l.VoiceLive = false;
+        l.GrantRepeat = double.NegativeInfinity;
     }
 
     private void Log(TrunkCall call)

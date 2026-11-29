@@ -28,11 +28,14 @@ public sealed partial class Receiver
     private TrunkChannel? _trunkChannel;
     private ComplexSamplesHandler? _trunkTap;
     private double _trunkClock, _trunkLevel = -140;
-    // The first slot holds the call's voice channel; the radio has been retuned away from the site to reach it.
-    private bool _trunkVoice, _trunkAway;
+    // The radio has been retuned away from the site to reach a call's voice channel outside its span.
+    private bool _trunkAway;
     private int _trunkHops;
     // The site's centre for a control frequency, worked out once (for that frequency and span).
     private double _trunkCenterFor = double.NaN, _trunkCenterSpan, _trunkCenter;
+    // What each lane's voice channel says, for a step; and the lane's version its slot was last put on.
+    private readonly TrunkVoice[] _trunkVoices = new TrunkVoice[TrunkController.MostLanes];
+    private readonly int[] _laneSeen = new int[TrunkController.MostLanes];
 
     /// <summary>The trunk engine as it stands, or null outside trunk mode.</summary>
     public TrunkStatus? Trunk
@@ -77,7 +80,8 @@ public sealed partial class Receiver
 
     /// <summary>
     /// Follow this site: find its control channel and follow the calls the filter wants. The radio must be running, and the
-    /// digital voice library there. Ends a scan, and trunk mode on another site.
+    /// digital voice library there. Ends a scan, and trunk mode on another site. With <see cref="MultiMonitor"/> on, up to
+    /// four calls are followed at once, each in a slot and seat of its own.
     /// </summary>
     public void StartTrunk(TrunkSiteDef site, TrunkFilter filter)
     {
@@ -95,16 +99,14 @@ public sealed partial class Receiver
             EndTrunkLocked();
             if (IsRunning && !_disposed && _trunkChannel is { Decoder: not null } && site.ControlHz.Count > 0)
             {
-                var slot = _slots[0];
-                ConfigureLocked(slot, Mode.Nfm, BandPlan.NfmNarrow);
-                slot.DigitalVoice.DigitalOnly = true;
-                slot.DigitalVoice.P25Only = true;
                 _trunk = new TrunkController(site, filter, DateTime.UtcNow);
+                TrunkLanesLocked();
                 _trunkClock = 0;
                 _trunkHops = 0;
                 _trunkLevel = -140;
-                _trunkVoice = _trunkAway = false;
+                _trunkAway = false;
                 _trunkCenterFor = double.NaN;
+                Array.Clear(_laneSeen);
                 ApplyTrunkLocked(_trunk.Start(0));
             }
         }
@@ -124,37 +126,103 @@ public sealed partial class Receiver
             if (_trunk is not null) ApplyTrunkLocked(_trunk.SetFilter(filter));
     }
 
+    // As many lanes as there are slots for: four with Multi Monitor on, else one. Each lane's slot is made ready for a
+    // trunked voice channel; slots no longer used are let go and made ordinary again.
+    private void TrunkLanesLocked()
+    {
+        var trunk = _trunk!;
+        var slots = _slots;
+        int lanes = _multi && slots.Length >= TrunkController.MostLanes ? TrunkController.MostLanes : 1;
+        for (int k = 0; k < slots.Length; k++)
+        {
+            if (k < lanes)
+            {
+                ConfigureLocked(slots[k], Mode.Nfm, BandPlan.NfmNarrow);
+                slots[k].DigitalVoice.DigitalOnly = true;
+                slots[k].DigitalVoice.P25Only = true;
+            }
+            else if (slots[k].DigitalVoice.DigitalOnly)
+            {
+                ReleaseLocked(slots[k]);
+                OrdinaryLocked(slots[k]);
+            }
+        }
+        // With several lanes a slot has a seat only while it holds a call; one lane's first slot always has the centre.
+        if (lanes > 1 && slots[0].State != SlotState.Listen) slots[0].Sound.Leave();
+        else if (lanes == 1 && slots[0].State != SlotState.Leaving) TakeCentreLocked(slots[0]);
+        var action = trunk.SetLanes(lanes);
+        trunk.LaneHangSeconds = MultiHangSeconds;
+        trunk.Reachable = lanes > 1 ? ReachableLocked : null;
+        ApplyTrunkLocked(action);
+    }
+
+    private static void OrdinaryLocked(MonitorSlot slot)
+    {
+        slot.DigitalVoice.DigitalOnly = false;
+        slot.DigitalVoice.P25Only = false;
+        slot.DigitalVoice.Expect(null);
+    }
+
     private void EndTrunkLocked()
     {
         if (_trunk is null) return;
         _trunk.Stop();
         _trunk = null;
-        _trunkVoice = _trunkAway = false;
-        var slot = _slots[0];
-        slot.DigitalVoice.DigitalOnly = false;
-        slot.DigitalVoice.P25Only = false;
-        slot.DigitalVoice.Expect(null);
+        _trunkAway = false;
+        var slots = _slots;
+        // The receiver stays on a call it was following: the lowest slot holding one becomes the first, so its sound goes on.
+        if (slots[0].State != SlotState.Listen)
+            for (int k = 1; k < slots.Length; k++)
+                if (slots[k].State == SlotState.Listen)
+                {
+                    (slots[0], slots[k]) = (slots[k], slots[0]);
+                    break;
+                }
+        for (int k = 1; k < slots.Length; k++)
+        {
+            OrdinaryLocked(slots[k]);
+            ReleaseLocked(slots[k]);
+        }
+        var slot = slots[0];
+        OrdinaryLocked(slot);
         slot.State = SlotState.Free;
         slot.ResetSquelch();
         slot.ResetDigital();
         TakeCentreLocked(slot);
     }
 
-    // Skip in trunk mode: leave the call being followed.
+    // Skip in trunk mode: leave every call being followed.
     private void TrunkSkipLocked()
     {
         if (_trunk is not null) ApplyTrunkLocked(_trunk.Skip());
     }
 
+    // A slot holds a call's voice channel.
+    private bool TrunkVoiceLocked
+    {
+        get
+        {
+            foreach (var s in _slots)
+                if (s.State == SlotState.Listen) return true;
+            return false;
+        }
+    }
+
     // What the display shows: in trunk mode between calls, what the control channel says of itself.
-    private IDigitalStatus? ShownDigital => _trunk is not null && !_trunkVoice ? _trunkChannel?.Status : Main.DigitalVoice.Status;
+    private IDigitalStatus? ShownDigital => _trunk is not null && !TrunkVoiceLocked ? _trunkChannel?.Status : Main.DigitalVoice.Status;
 
     private TrunkStatus? TrunkStatusLocked()
     {
         if (_trunk is not { } t) return null;
         var s = t.Site;
+        TrunkCall?[]? lanes = null;
+        if (t.Lanes > 1)
+        {
+            lanes = new TrunkCall?[t.Lanes];
+            for (int k = 0; k < lanes.Length; k++) lanes[k] = t.LaneCall(k);
+        }
         return new TrunkStatus(t.State, t.Def.SystemId, t.Def.SiteId, t.ControlHz, _trunkLevel, s.Nac, s.SystemId, s.Wacn, s.Rfss, s.Site,
-            s.MatchesSite, t.BlocksPerSecond, s.Messages, _trunkHops, t.Active, [.. t.Calls], s.Neighbours(TrunkStatus.MostNeighbours));
+            s.MatchesSite, t.BlocksPerSecond, s.Messages, _trunkHops, t.Active, [.. t.Calls], s.Neighbours(TrunkStatus.MostNeighbours), lanes);
     }
 
     // Once a block in trunk mode, before the slots: the control channel (when the radio holds it), then a step of the engine.
@@ -163,6 +231,7 @@ public sealed partial class Receiver
         var trunk = _trunk!;
         var control = _trunkChannel!;
         _trunkClock += seconds;
+        trunk.LaneHangSeconds = MultiHangSeconds;
         bool heard = !_trunkAway;
         IReadOnlyList<P25Tsbk> tsbks = [];
         if (heard)
@@ -172,34 +241,95 @@ public sealed partial class Receiver
             double level = control.Channel.LevelDbfs - _source.GainDb + LevelOffsetDb;
             _trunkLevel = level > _trunkLevel ? level : _trunkLevel + 0.1 * (level - _trunkLevel);
             // Between calls the meter shows the control channel.
-            if (!_trunkVoice) Volatile.Write(ref _level, _trunkLevel);
+            if (!TrunkVoiceLocked) Volatile.Write(ref _level, _trunkLevel);
         }
-        var voice = default(TrunkVoice);
-        if (_trunkVoice)
-        {
-            var slot = _slots[0];
-            var p25 = slot.DigitalVoice.Status as P25Status;
-            voice = new TrunkVoice(p25 is { InCall: true, ControlChannel: false }, p25 is { Encrypted: true }, p25?.Source ?? 0,
-                slot.DigitalVoice.Speaking,
-                // Only a call on the slot names its talkgroup here: the last HANGTIME of the one before may still be on the air
-                p25 is { Phase: 2, InCall: true } ? p25.Talkgroup : 0, p25 is { Phase: 2, VoiceAvailable: false },
-                // Its end sent: a Phase 1 terminator; on a Phase 2 slot (heard, so its MAC said so) any end of the call
-                p25 is { InCall: false, ControlChannel: false } && (p25.Phase == 2 || p25.Ended));
-        }
-        ApplyTrunkLocked(trunk.Step(_trunkClock, tsbks, heard, voice));
+        var slots = _slots;
+        int lanes = trunk.Lanes;
+        for (int k = 0; k < lanes; k++)
+            _trunkVoices[k] = k < slots.Length && slots[k].State == SlotState.Listen ? VoiceOf(slots[k]) : default;
+        ApplyTrunkLocked(trunk.Step(_trunkClock, tsbks, heard, _trunkVoices.AsSpan(0, lanes)));
     }
 
+    // What a slot's voice channel says, for the engine.
+    private static TrunkVoice VoiceOf(MonitorSlot slot)
+    {
+        var p25 = slot.DigitalVoice.Status as P25Status;
+        return new TrunkVoice(p25 is { InCall: true, ControlChannel: false }, p25 is { Encrypted: true }, p25?.Source ?? 0,
+            slot.DigitalVoice.Speaking,
+            // Only a call on the slot names its talkgroup here: the last HANGTIME of the one before may still be on the air
+            p25 is { Phase: 2, InCall: true } ? p25.Talkgroup : 0, p25 is { Phase: 2, VoiceAvailable: false },
+            // Its end sent: a Phase 1 terminator; on a Phase 2 slot (heard, so its MAC said so) any end of the call
+            p25 is { InCall: false, ControlChannel: false } && (p25.Phase == 2 || p25.Ended));
+    }
+
+    // After the engine has had its say: lanes whose call is over let their slots go, the control channel is watched if it
+    // asks for that, then each lane's slot is put on its call where that is new or has moved.
     private void ApplyTrunkLocked(TrunkAction action)
     {
-        switch (action)
+        var trunk = _trunk;
+        if (trunk is null) return;
+        var slots = _slots;
+        for (int k = 0; k < slots.Length && k < _laneSeen.Length; k++)
         {
-            case TrunkAction.WatchControl:
-                WatchControlLocked();
-                break;
-            case TrunkAction.Follow:
-                FollowLocked();
-                break;
+            if (trunk.LaneCall(k) is not null) continue;
+            if (slots[k].State == SlotState.Listen) ReleaseLaneLocked(k);
+            _laneSeen[k] = trunk.LaneVersion(k);
         }
+        if (action == TrunkAction.WatchControl) WatchControlLocked();
+        for (int k = 0; k < trunk.Lanes && k < slots.Length; k++)
+        {
+            if (trunk.LaneCall(k) is not { } call) continue;
+            int version = trunk.LaneVersion(k);
+            if (version == _laneSeen[k] && slots[k].State == SlotState.Listen) continue;
+            _laneSeen[k] = version;
+            FollowLocked(k, call);
+        }
+    }
+
+    // A lane's call is over: its slot lets the voice channel go. With one lane the first slot simply stops being worked (and
+    // waits on the control frequency); with several it fades out like a Multi Monitor slot.
+    private void ReleaseLaneLocked(int lane)
+    {
+        var slot = _slots[lane];
+        slot.ResetDigital();
+        slot.DigitalVoice.Expect(null);
+        if (lane > 0 || _trunk is { Lanes: > 1 }) ReleaseLocked(slot);
+        else
+        {
+            slot.State = SlotState.Free;
+            slot.SquelchOpen = false;
+        }
+    }
+
+    // The site's centre: the radio placed to hold the control channel and as many voice frequencies as fit.
+    private double SiteCentreLocked()
+    {
+        var trunk = _trunk!;
+        double hz = trunk.ControlHz, usable = _source.UsableBandwidthHz;
+        if (hz != _trunkCenterFor || usable != _trunkCenterSpan)
+        {
+            _trunkCenter = ScanPlan.CenterFor(hz, trunk.Def.VoiceHz, BandPlan.NfmNarrow, usable, out _);
+            _trunkCenterFor = hz;
+            _trunkCenterSpan = usable;
+        }
+        return _trunkCenter;
+    }
+
+    // With several lanes: a voice frequency can be received with the radio on the site's centre.
+    private bool ReachableLocked(double hz) => ScanPlan.Fits(hz - SiteCentreLocked(), BandPlan.NfmNarrow, _source.UsableBandwidthHz);
+
+    // The radio to a new centre: the slots holding calls keep their frequencies (their filters move), one fading out is cut.
+    private void RetuneTrunkLocked(double center)
+    {
+        _flushUntilRetuned = true;
+        _source.Tune(center);
+        CutLeavingLocked();
+        foreach (var s in _slots)
+            if (s.State == SlotState.Listen)
+            {
+                s.OffsetHz = s.FrequencyHz - center;
+                s.Channel.SetOffset(s.OffsetHz);
+            }
     }
 
     // The control channel, to try or to watch. While hunting the radio moves only when the frequency is outside its span; on
@@ -208,56 +338,70 @@ public sealed partial class Receiver
     {
         var trunk = _trunk!;
         var slot = _slots[0];
-        double hz = trunk.ControlHz, bw = slot.Channel.BandwidthHz, usable = _source.UsableBandwidthHz, center = _source.CenterHz;
-        if (_trunkVoice)
-        {
-            _trunkVoice = false;
-            slot.SquelchOpen = false;
-            slot.ResetDigital();
-            slot.DigitalVoice.Expect(null);
-        }
+        double hz = trunk.ControlHz, bw = BandPlan.NfmNarrow, usable = _source.UsableBandwidthHz, center = _source.CenterHz;
         bool hunting = trunk.State is TrunkState.Hunt or TrunkState.Lost;
         if (_trunkAway || !ScanPlan.Fits(hz - center, bw, usable) || !hunting)
         {
-            if (hz != _trunkCenterFor || usable != _trunkCenterSpan)
+            double site = SiteCentreLocked();
+            if (Math.Abs(site - center) > 1)
             {
-                _trunkCenter = ScanPlan.CenterFor(hz, trunk.Def.VoiceHz, bw, usable, out _);
-                _trunkCenterFor = hz;
-                _trunkCenterSpan = usable;
-            }
-            if (Math.Abs(_trunkCenter - center) > 1)
-            {
-                _flushUntilRetuned = true;
-                _source.Tune(_trunkCenter);
-                center = _trunkCenter;
+                RetuneTrunkLocked(site);
+                center = site;
             }
         }
         // Back from a hop: what the decoder had of the control channel is from before it.
         if (_trunkAway) _trunkChannel!.Decoder?.SignalLost();
         _trunkAway = false;
         _trunkChannel!.Tune(hz, hz - center);
-        // The first slot waits on the control frequency, unworked, so that the display shows it.
+        // The first slot, when it holds no call, waits on the control frequency, unworked, so that the display shows it.
+        if (slot.State is SlotState.Listen or SlotState.Leaving) return;
         slot.FrequencyHz = hz;
         slot.OffsetHz = hz - center;
         slot.Channel.SetOffset(slot.OffsetHz);
         slot.Blocked = BandPlan.IsBlocked(hz, bw);
     }
 
-    // The call the engine follows now, in the first slot: in the span, only its filter moves; outside it, the radio hops there.
-    private void FollowLocked()
+    // A lane's call, in its slot: in the span only the slot's filter moves; outside it the radio hops there, which it may only
+    // when no other lane holds a call (the engine sees to that).
+    private void FollowLocked(int lane, TrunkCall call)
     {
         var trunk = _trunk!;
-        if (trunk.Active is not { } call) return;
-        var slot = _slots[0];
-        double hz = call.Hz, bw = slot.Channel.BandwidthHz, offset = hz - _source.CenterHz;
-        if (!ScanPlan.Fits(offset, bw, _source.UsableBandwidthHz))
+        var slots = _slots;
+        var slot = slots[lane];
+        double hz = call.Hz, bw = slot.Channel.BandwidthHz, usable = _source.UsableBandwidthHz, offset = hz - _source.CenterHz;
+        if (!ScanPlan.Fits(offset, bw, usable))
         {
-            offset = ScanPlan.SingleOffsetFor(hz);
-            _flushUntilRetuned = true;
-            _source.Tune(hz - offset);
-            _trunkAway = true;
-            _trunkHops++;
-            trunk.MarkHop();
+            bool others = false;
+            for (int k = 0; k < slots.Length; k++)
+                if (k != lane && slots[k].State == SlotState.Listen) others = true;
+            double site = SiteCentreLocked();
+            if (others)
+            {
+                // The radio cannot leave the others for it.
+                trunk.Drop(lane);
+                _laneSeen[lane] = trunk.LaneVersion(lane);
+                if (slot.State == SlotState.Listen) ReleaseLaneLocked(lane);
+                return;
+            }
+            if (ScanPlan.Fits(hz - site, bw, usable))
+            {
+                // Away on a hop, and the call has moved back into the site's span: back to the site, the control channel with it.
+                RetuneTrunkLocked(site);
+                if (_trunkAway) _trunkChannel!.Decoder?.SignalLost();
+                _trunkAway = false;
+                _trunkChannel!.Tune(trunk.ControlHz, trunk.ControlHz - site);
+                offset = hz - site;
+            }
+            else
+            {
+                offset = ScanPlan.SingleOffsetFor(hz);
+                _flushUntilRetuned = true;
+                _source.Tune(hz - offset);
+                CutLeavingLocked();
+                _trunkAway = true;
+                _trunkHops++;
+                trunk.MarkHop(lane);
+            }
         }
         slot.FrequencyHz = hz;
         slot.OffsetHz = offset;
@@ -266,7 +410,10 @@ public sealed partial class Receiver
         slot.ResetSquelch();
         slot.ResetDigital();
         slot.DigitalVoice.Expect(call.Phase == 2 ? Phase2Params(trunk, call) : null);
-        _trunkVoice = true;
+        slot.State = SlotState.Listen;
+        // One lane plays in the centre; with several each has its seat (and the one alone glides to the centre).
+        if (trunk.Lanes == 1) TakeCentreLocked(slot);
+        else if (!slot.Sound.Holding || slot.Sound.Seat != lane) slot.Sound.Take(lane);
     }
 
     // A Phase 2 call's slot and talkgroup, and the system's identity for its scrambling: as the control channel said it, else

@@ -400,8 +400,8 @@ public class TrunkTests
         Assert.False(rx.Scanning);
         Assert.NotNull(rx.Trunk);
         Assert.True(Wait(() => rx.Trunk?.State == TrunkState.Control, 3));
-        // Multi Monitor has nothing to do with it: one channel.
-        Assert.Single(rx.Slots, s => s.Holding);
+        // With Multi Monitor on, a row only for each call followed: none yet.
+        Assert.DoesNotContain(rx.Slots, s => s.Holding);
 
         rx.StartScan(list);
         Assert.Null(rx.Trunk);
@@ -543,5 +543,54 @@ public class TrunkTests
         center = ScanPlan.CenterFor(851_000_000, [851_500_000, 852_000_000], bw, usable, out held);
         Assert.Equal(2, held);
         Assert.True(Math.Abs(center - 851_500_000) >= bw / 2 + ScanPlan.DcGuardHz);
+    }
+
+    /// <summary>
+    /// Multi Monitor in trunk mode: the script grants 1234 on 851.5125 and 6006 on 851.3875, both in the span, and both voice
+    /// channels carry speech. Both calls are followed at once, each in a slot of its own (its seat), with no retune; Skip on a
+    /// row leaves that call only; Multi off goes back to one call.
+    /// </summary>
+    [Fact]
+    public void WithMultiMonitorTwoCallsAreFollowedAtOnceEachInItsSeat()
+    {
+        const double SecondHz = 851_387_500;
+        var (source, _, rx) = Radio();
+        using var _rx = rx;
+        source.Add(InsideHz, 0.05, deviation: Disc("p25_call_24k.raw"));
+        source.Add(SecondHz, 0.05, deviation: Disc("p25_call_24k.raw"));
+        rx.MultiMonitor = true;
+        rx.StartTrunk(Site(ControlHz), Ticked(1234, 6006));
+        Assert.True(Wait(() => rx.Trunk?.Lanes?.Count(c => c is not null) == 2, 4),
+            $"not both followed: {string.Join(", ", rx.Trunk?.Lanes?.Select(c => c?.Talkgroup.ToString() ?? "-") ?? [])}");
+        int tunes = source.Tunes;
+        var lanes = rx.Trunk!.Lanes!;
+        Assert.Equal(4, lanes.Length);
+        var held = rx.Slots.Where(s => s.Holding).ToList();
+        Assert.Equal(2, held.Count);
+        Assert.Equal(new[] { InsideHz, SecondHz }.Order(), held.Select(s => s.FrequencyHz).Order());
+        // Each call's slot is its lane's, and so its seat.
+        foreach (var slot in held) Assert.Equal(slot.FrequencyHz, lanes[slot.Seat]!.Hz);
+        Assert.True(Wait(() => rx.Trunk?.Lanes?.Count(c => c is not null && c.Flags.HasFlag(TrunkCallFlags.Voice)) == 2, 4),
+            "speech was not decoded on both");
+        Assert.True(SpeechRms(rx, 0.5) > 0.02, "no speech on the audio output");
+        Assert.Equal(tunes, source.Tunes);
+        Assert.Equal(0, rx.Trunk!.Hops);
+        long messages = rx.Trunk.Messages;
+        Assert.True(Wait(() => rx.Trunk?.Messages > messages + 10, 2), "the control channel was not read during the calls");
+
+        // A row's Skip: that call is left, the other goes on.
+        int seat = rx.Slots.First(s => s.Holding && s.FrequencyHz == InsideHz).Seat;
+        rx.SkipSlot(seat);
+        Assert.False(rx.Slots[seat].Holding);
+        Assert.Contains(rx.Slots, s => s.Holding && s.FrequencyHz == SecondHz);
+        Assert.True(Logged(rx, 1234)?.Flags.HasFlag(TrunkCallFlags.Skipped));
+        Assert.Null(rx.AvoidSlot(seat));
+
+        // Multi off: one call at a time again, trunk mode carries on.
+        rx.MultiMonitor = false;
+        Assert.NotNull(rx.Trunk);
+        Assert.Null(rx.Trunk!.Lanes);
+        rx.StopTrunk();
+        Assert.Null(rx.Trunk);
     }
 }

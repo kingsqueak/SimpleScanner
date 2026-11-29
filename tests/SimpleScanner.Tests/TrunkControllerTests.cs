@@ -327,4 +327,171 @@ public class TrunkControllerTests
         Assert.InRange(rig.C.BlocksPerSecond, 140, 160);
         Assert.Equal(300, rig.C.Site.Messages);
     }
+
+    // ---- several calls at once (Multi Monitor) ----------------------------------------------------------------------------
+
+    // Four lanes and an 8 s hang time; every talkgroup followed but 400. A grant of talkgroup n is on channel n & 0xFF.
+    private sealed class Lanes
+    {
+        public readonly TrunkController C = new(Def, new TrunkFilter([], [400]), new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc));
+        public readonly TrunkVoice[] V = new TrunkVoice[TrunkController.MostLanes];
+        private double _now;
+
+        public Lanes(Func<double, bool>? reachable = null)
+        {
+            C.SetLanes(TrunkController.MostLanes);
+            C.LaneHangSeconds = 8;
+            C.Reachable = reachable;
+            C.Start(0);
+            Step([Rfss(1), Iden, IdenTdma]);
+            Assert.Equal(TrunkState.Control, C.State);
+        }
+
+        public TrunkAction Step(P25Tsbk[]? tsbks = null)
+        {
+            _now += TrunkControllerTests.Step;
+            return C.Step(_now, tsbks ?? [], true, V);
+        }
+
+        public void For(double seconds)
+        {
+            for (int k = 0; k < (int)Math.Round(seconds / TrunkControllerTests.Step); k++) Step();
+        }
+
+        public TrunkAction Grant(params int[] tgs) => Step([.. tgs.Select(tg => TrunkControllerTests.Grant(0x1000 | (tg & 0xFF), tg))]);
+        public int LaneOf(int tg) => Enumerable.Range(0, C.Lanes).FirstOrDefault(k => C.LaneCall(k)?.Talkgroup == tg, -1);
+        public void Talk(int lane) => V[lane] = new TrunkVoice(true, false, 0, true);
+        public void Over(int lane) => V[lane] = new TrunkVoice(false, false, 0, false, Ended: true);
+        public TrunkCall? Logged(int tg) => C.Calls.LastOrDefault(c => c.Talkgroup == tg);
+    }
+
+    private static double HzOf(int channel) => 851_006_250 + (channel & 0xFFF) * 6250.0;
+
+    [Fact]
+    public void FourCallsAreFollowedAtOnceEachInALaneAndAFifthIsBusy()
+    {
+        var r = new Lanes();
+        Assert.Equal(TrunkAction.Follow, r.Grant(100, 200, 300, 500));
+        Assert.Equal([0, 1, 2, 3], new[] { 100, 200, 300, 500 }.Select(r.LaneOf));
+        Assert.Equal(HzOf(200), r.C.LaneCall(1)!.Hz);
+        for (int k = 0; k < 4; k++) r.Talk(k);
+        r.For(0.5);
+        Assert.Equal(TrunkState.Call, r.C.State);
+        Assert.Equal(100, r.C.Active!.Talkgroup);
+        r.Grant(600);
+        Assert.Equal(-1, r.LaneOf(600));
+        Assert.Equal(TrunkOutcome.Busy, r.Logged(600)?.Outcome);
+        Assert.Equal(4, Enumerable.Range(0, 4).Count(k => r.C.LaneCall(k) is not null));
+    }
+
+    [Fact]
+    public void AConversationKeepsItsLaneThroughItsHangTimeAndTheOthersCarryOn()
+    {
+        var r = new Lanes();
+        r.Grant(100, 200);
+        r.Talk(0);
+        r.Talk(1);
+        r.For(0.5);
+        r.Over(0);
+        r.For(3);
+        // Waiting for the reply, in its lane, much longer than the one-call hang time.
+        Assert.True(r.C.LaneHanging(0));
+        Assert.Equal(100, r.C.LaneCall(0)?.Talkgroup);
+        Assert.Equal(TrunkState.Call, r.C.State);
+        int version = r.C.LaneVersion(0);
+        // The reply is granted on another channel: the same lane follows it there.
+        Assert.Equal(TrunkAction.Follow, r.Step([Grant(0x1000 | 101, 100)]));
+        Assert.Equal(0, r.LaneOf(100));
+        Assert.Equal(HzOf(101), r.C.LaneCall(0)!.Hz);
+        Assert.NotEqual(version, r.C.LaneVersion(0));
+        Assert.False(r.C.LaneHanging(0));
+        r.Talk(0);
+        r.For(0.5);
+        r.Over(0);
+        r.For(8.1);
+        Assert.Equal(-1, r.LaneOf(100));
+        Assert.Equal(TrunkOutcome.Heard, r.Logged(100)?.Outcome);
+        Assert.Single(r.C.Calls, c => c.Talkgroup == 100);
+        Assert.Equal(1, r.LaneOf(200));
+        Assert.Equal(200, r.C.Active!.Talkgroup);
+    }
+
+    [Fact]
+    public void WithEveryLaneTakenTheOneLongestInItsHangTimeGivesWay()
+    {
+        var r = new Lanes();
+        r.Grant(100, 200, 300, 500);
+        for (int k = 0; k < 4; k++) r.Talk(k);
+        r.For(0.5);
+        r.Over(2);
+        r.For(1);
+        r.Over(0);
+        r.For(1);
+        r.Grant(600);
+        Assert.Equal(2, r.LaneOf(600));
+        Assert.Equal(TrunkOutcome.Heard, r.Logged(300)?.Outcome);
+        Assert.Equal(0, r.LaneOf(100));
+        Assert.True(r.C.LaneHanging(0));
+    }
+
+    [Fact]
+    public void ALaneInItsHangTimeIsOverWhenItsChannelIsGrantedToAnotherTalkgroup()
+    {
+        var r = new Lanes();
+        r.Grant(100, 200);
+        r.Talk(0);
+        r.Talk(1);
+        r.For(0.5);
+        r.Over(0);
+        r.For(1);
+        Assert.Equal(TrunkAction.WatchControl, r.Step([Grant(0x1000 | 100, 400)]));
+        Assert.Equal(-1, r.LaneOf(100));
+        Assert.Equal(TrunkOutcome.Heard, r.Logged(100)?.Outcome);
+        Assert.Equal(TrunkOutcome.NotTicked, r.Logged(400)?.Outcome);
+        Assert.Equal(1, r.LaneOf(200));
+    }
+
+    [Fact]
+    public void ACallOutsideTheSpanIsFollowedOnlyWhenNoOtherLaneHoldsOne()
+    {
+        var r = new Lanes(hz => hz != HzOf(88));
+        r.Grant(100);
+        r.Talk(0);
+        r.For(0.2);
+        r.Grant(600);                               // channel 88
+        Assert.Equal(TrunkOutcome.Busy, r.Logged(600)?.Outcome);
+        Assert.Equal(-1, r.LaneOf(600));
+        r.C.SkipLane(0);
+        r.V[0] = default;
+        r.For(0.2);
+        r.Grant(856);                               // channel 88 too, now with no other call
+        Assert.Equal(0, r.LaneOf(856));
+        // Reached by a hop: the short hang time, so that the control channel is soon heard again.
+        r.C.MarkHop(0);
+        r.Talk(0);
+        r.For(0.3);
+        r.Over(0);
+        r.For(1.2);
+        Assert.Equal(-1, r.LaneOf(856));
+        Assert.True(r.Logged(856)!.Flags.HasFlag(TrunkCallFlags.Hop));
+    }
+
+    [Fact]
+    public void ALaneSkippedLeavesTheOthersAndFewerLanesEndTheRest()
+    {
+        var r = new Lanes();
+        r.Grant(100, 200, 300);
+        r.Talk(0);
+        r.Talk(1);
+        r.Talk(2);
+        r.For(0.3);
+        Assert.Equal(TrunkAction.WatchControl, r.C.SkipLane(1));
+        Assert.Equal((0, -1, 2), (r.LaneOf(100), r.LaneOf(200), r.LaneOf(300)));
+        Assert.True(r.Logged(200)!.Flags.HasFlag(TrunkCallFlags.Skipped));
+        r.C.SetLanes(1);
+        Assert.Equal(1, r.C.Lanes);
+        Assert.Equal(100, r.C.Active?.Talkgroup);
+        Assert.Equal(TrunkOutcome.Heard, r.Logged(300)?.Outcome);
+        Assert.Null(r.C.LaneCall(2));
+    }
 }

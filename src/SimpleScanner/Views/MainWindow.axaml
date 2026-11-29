@@ -25,8 +25,7 @@
               Command="{Binding ToggleScanCommand}" MinWidth="82"
               ToolTip.Tip="Scan the ticked channels of the groups shown" />
       <Button Classes="seg" Classes.lit="{Binding Radio.MultiLit}" Content="Multi" Command="{Binding Radio.ToggleMultiMonitorCommand}"
-              IsEnabled="{Binding !Radio.IsTrunking}" ToolTip.ShowOnDisabled="True"
-              ToolTip.Tip="Multi Monitor: with it on, a scan that finds several active channels in the stretch of band it is looking at plays up to four at once, each in its own place between the speakers. Not used in trunk mode; it is back as it was when trunk mode ends." />
+              ToolTip.Tip="Multi Monitor: with it on, a scan that finds several active channels in the stretch of band it is looking at plays up to four at once, each in its own place between the speakers. In trunk mode it follows up to four calls at once in the same way." />
       <Button Classes="seg" Classes.lit="{Binding Radio.IsTrunking}" Content="Trunk" Command="{Binding Radio.ToggleTrunkCommand}"
               ToolTip.Tip="Trunk mode: follow the calls of the trunked site chosen on Trunk, in the full window. It stops a scan, and Scan stops it." />
       <Button Classes="seg" Content="Skip" Command="{Binding Radio.SkipChannelCommand}"
@@ -141,8 +140,7 @@
                       ToolTip.Tip="Leave the channel the scan has stopped on and keep it out of the scan for the time set in Avoid for, on Settings. Closing the app clears every avoid. In Multi Monitor each row of the display has its own Avoid. Not used in trunk mode: untick the talkgroup on Trunk instead." />
               <Button Grid.Column="3" Classes="seg big" Classes.lit="{Binding Radio.MultiLit}" Content="Multi"
                       Command="{Binding Radio.ToggleMultiMonitorCommand}" HorizontalAlignment="Stretch" MinWidth="0" Padding="6,0"
-                      IsEnabled="{Binding !Radio.IsTrunking}" ToolTip.ShowOnDisabled="True"
-                      ToolTip.Tip="Multi Monitor: with it on, a scan that finds several active channels in the stretch of band it is looking at plays up to four at once, each in its own place between the speakers. Not used in trunk mode; it is back as it was when trunk mode ends." />
+                      ToolTip.Tip="Multi Monitor: with it on, a scan that finds several active channels in the stretch of band it is looking at plays up to four at once, each in its own place between the speakers. In trunk mode it follows up to four calls at once in the same way." />
               <Button Grid.Column="4" Classes="seg big" Classes.lit="{Binding Radio.IsTrunking}" Content="Trunk"
                       Click="OnTrunk" HorizontalAlignment="Stretch" MinWidth="0" Padding="6,0"
                       ToolTip.Tip="Trunk mode: follow the calls of the trunked site chosen on Trunk. It stops a scan, and Scan stops it. With no site chosen yet, it opens Trunk." />

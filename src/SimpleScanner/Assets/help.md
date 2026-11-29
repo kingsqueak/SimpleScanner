@@ -183,8 +183,19 @@ A trunked radio system shares a few frequencies among many talkgroups. One frequ
 
 - On the **Trunk** tab choose the system, and the site whose control channel is heard best where you are. Press **Trunk**. The **Trunk** button on the Scan card does the same (with no site chosen yet it opens the tab), as do the **Trunk** buttons in each radio's strip and in the small window.
 - Trunk mode and a scan exclude each other: starting one stops the other. Tuning by hand or choosing a mode also ends it.
-- While a radio is in trunk mode, **Multi** is shown off (it does not apply; it is back as it was afterwards), and the mode shows narrow FM, which trunk mode uses.
+- In trunk mode the mode shows narrow FM, which trunk mode uses.
 - **Skip** leaves the call being followed. **Avoid** is not used: untick the talkgroup instead, or use **Hold**.
+
+## Several calls at once (Multi)
+
+With **Multi** on, trunk mode follows up to four calls at once, as Multi Monitor does for a scan.
+
+- **Four rows.** The display gives way to four rows, one for each place between the speakers (**33% L**, **33% R**, **Hard L**, **Hard R**). Each row shows a call: its voice frequency, the talkgroup's name and description, the talkgroup and the radio talking, its level, and **RX** while it is on or **WAIT** while its reply is waited for. A call heard alone plays in the centre.
+- **A conversation keeps its row.** After a transmission ends its row is kept for the **Multi hang time** (Settings), and the reply, granted on whatever voice frequency, comes back to the same row and place. A row waiting for a reply is let go at once if its voice frequency is given to another talkgroup.
+- **All four taken.** A new call takes the row that has waited longest for a reply. With four calls on the air at once a fifth is logged as **busy**.
+- **The 6.4 MHz the radio watches.** Calls on voice frequencies inside it, with the control channel, are followed together. One outside it is followed only when no other call is held (the radio must leave the control channel to reach it), and otherwise logged as **busy**.
+- **Skip** on a row leaves that call; the main **Skip** leaves them all. A row's **Avoid** is not used.
+- Each call takes a share of the computer's time, a Phase 2 call a little more; switching **Multi** off goes back to one call at a time without stopping trunk mode.
 - A radio in trunk mode when the app closes, or when its power button stops it, starts in trunk mode again on the same site, if that site is still stored.
 
 ## The Trunk tab

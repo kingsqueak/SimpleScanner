@@ -143,8 +143,8 @@ public sealed partial class RadioViewModel : ObservableObject
 
     /// <summary>Multi Monitor: the four rows, one for each seat in seat order (33% left, 33% right, hard left, hard right); the same four objects for the life of the radio.</summary>
     public IReadOnlyList<SlotViewModel> Slots { get; }
-    /// <summary>The display shows the four rows in place of the big frequency: the mode is on and this radio is on and scanning or searching.</summary>
-    public bool ShowSlots => MultiMonitor && IsScanning && IsOn;
+    /// <summary>The display shows the four rows in place of the big frequency: the mode is on and this radio is on and scanning, searching or trunking.</summary>
+    public bool ShowSlots => MultiMonitor && (IsScanning || IsTrunking) && IsOn;
     /// <summary>The main Avoid has something to do: a scan is stopped on a channel, and not in Multi Monitor, where avoiding is done from a row.</summary>
     public bool CanAvoidChannel => IsScanning && !MultiMonitor;
     /// <summary>Skip has something to leave: a scan's channel, or in trunk mode the call being followed.</summary>
@@ -161,8 +161,8 @@ public sealed partial class RadioViewModel : ObservableObject
     public bool IsWfm => !IsTrunking && !AutoMode && Mode == Mode.Wfm;
     /// <summary>The Auto mode button is lit: automatic mode, and not in trunk mode (which is narrow FM).</summary>
     public bool AutoLit => AutoMode && !IsTrunking;
-    /// <summary>The Multi button is lit: Multi Monitor is on, and not in trunk mode, where it does not apply (it comes back after).</summary>
-    public bool MultiLit => MultiMonitor && !IsTrunking;
+    /// <summary>The Multi button is lit: Multi Monitor is on (in a scan, a search or trunk mode alike).</summary>
+    public bool MultiLit => MultiMonitor;
     public string PowerText => IsOn ? "Stop" : "Start";
 
     /// <summary>Something here has changed that is kept between runs, and has not been saved yet.</summary>
@@ -208,6 +208,8 @@ public sealed partial class RadioViewModel : ObservableObject
             OnPropertyChanged(nameof(IsTrunking));
             OnPropertyChanged(nameof(CanSkip));
             OnPropertyChanged(nameof(MultiLit));
+            OnPropertyChanged(nameof(ShowSlots));
+            if (!ShowSlots) ClearRows();
             OnPropertyChanged(nameof(AutoLit));
             OnPropertyChanged(nameof(IsAm));
             OnPropertyChanged(nameof(IsNfm));
@@ -998,6 +1000,11 @@ public sealed partial class RadioViewModel : ObservableObject
     /// <summary>Multi Monitor: bring the four rows and the line above them up to date with the receiver's slots.</summary>
     private void ShowRows()
     {
+        if (IsTrunking)
+        {
+            ShowCallRows();
+            return;
+        }
         var slots = _rx.Slots;
         bool relabel = _relabel;
         _relabel = false;
@@ -1023,6 +1030,35 @@ public sealed partial class RadioViewModel : ObservableObject
         SlotsHeader = held > 0
             ? $"MULTI · {held} of {Slots.Count}" + (band is { Length: > 0 } ? $" · {band}" : "")
             : $"MULTI · 0 of {Slots.Count} · {(_searching ? "Searching" : "Scanning")} · {_passRate:F0} passes/s";
+    }
+
+    /// <summary>
+    /// Multi Monitor in trunk mode: a row for each call followed, in the seat of its lane, named by its talkgroup; the line
+    /// above says how many and the system and site.
+    /// </summary>
+    private void ShowCallRows()
+    {
+        var slots = _rx.Slots;
+        var lanes = Trunk.Status?.Lanes;
+        int held = 0;
+        for (int k = 0; k < Slots.Count; k++)
+        {
+            if (k < slots.Count && slots[k] is { Holding: true } s && lanes is not null && k < lanes.Length && lanes[k] is { } call)
+            {
+                held++;
+                Slots[k].ShowCall(s, Trunk.NameOf(call), Trunk.CallDetail(call), Trunk.CallInfo(call), Trunk.LaneText(call),
+                    call.Flags.HasFlag(TrunkCallFlags.Encrypted) || s.Encrypted);
+            }
+            else Slots[k].Clear();
+        }
+        _rowsShown = true;
+        string band = Trunk.BandText;
+        if (held == _headerHeld && band == _headerBand && _headerRate == -2) return;
+        _headerHeld = held;
+        _headerBand = band;
+        _headerRate = -2;
+        SlotsHeader = $"TRUNK · {held} of {Slots.Count}" + (band.Length > 0 ? $" · {band}" : "")
+            + (held == 0 ? $" · {Trunk.StateText}" : "");
     }
 
     /// <summary>Multi Monitor: empty the rows (once), outside a scan or with the mode off.</summary>

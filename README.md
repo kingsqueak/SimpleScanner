@@ -117,6 +117,9 @@ to a ticked talkgroup, and comes back after it.
   came) or no voice codec (a Phase 2 call in a build without AMBE+2).
 - One radio does both: it is placed to hold the control channel and as many of the site's voice
   frequencies as fit in its 6.4 MHz, and retunes to a call outside that and back.
+- With Multi on, trunk mode follows up to four calls at once, each in a row and place of its own
+  as in Multi Monitor. A conversation keeps its row through the Multi hang time; a call outside
+  the 6.4 MHz is followed only when no other is held.
 
 ### Several radios
 

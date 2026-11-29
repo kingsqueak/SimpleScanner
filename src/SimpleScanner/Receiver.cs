@@ -8,6 +8,7 @@ using SimpleScanner.Audio;
 using SimpleScanner.Digital;
 using SimpleScanner.Dsp;
 using SimpleScanner.Radio;
+using SimpleScanner.Trunk;
 
 namespace SimpleScanner;
 
@@ -60,7 +61,8 @@ internal sealed record ReceiverReading(double FrequencyHz, Mode Mode, double Ban
 /// that a new signal takes a free slot. A slot keeps its channel for <see cref="MultiHangSeconds"/> after
 /// the signal has gone, to catch the reply. The scan moves on when every slot is free.
 ///
-/// Trunk mode (Receiver.Trunk.cs): the receiver follows a trunked P25 site, its control channel and the calls it grants.
+/// Trunk mode (Receiver.Trunk.cs): the receiver follows a trunked P25 site, its control channel and the calls it grants;
+/// with Multi Monitor on, up to four calls at once, each in a slot and seat of its own.
 /// </summary>
 public sealed partial class Receiver : IReceiver
 {
@@ -208,13 +210,14 @@ public sealed partial class Receiver : IReceiver
     /// <summary>True on a frequency the scanner refuses to receive (cellular telephone bands).</summary>
     public bool Blocked => _slots[0].Blocked;
 
-    // The slot the receiver speaks for: in a Multi Monitor scan the lowest one holding a channel, otherwise the first.
+    // The slot the receiver speaks for: in a Multi Monitor scan (or trunk mode) the lowest one holding a channel (a call),
+    // otherwise the first.
     private MonitorSlot Main
     {
         get
         {
             var slots = _slots;
-            if (_multi && _scan == ScanState.Stay)
+            if ((_multi && _scan == ScanState.Stay) || _trunk is { Lanes: > 1 })
                 foreach (var s in slots)
                     if (s.State == SlotState.Listen) return s;
             return slots[0];
@@ -532,6 +535,8 @@ public sealed partial class Receiver : IReceiver
                         _resurveying = _leaving = false;
                         if (_scan == ScanState.Stay && slots[0].State is SlotState.Free or SlotState.Leaving) SurveyAgainLocked();
                     }
+                    // Trunk mode: up to four calls at once, or back to one.
+                    if (_trunk is not null) TrunkLanesLocked();
                 }
             }
             // Made for nothing (another thread was first, or the receiver has been disposed of): never used, so free to go.
@@ -556,6 +561,23 @@ public sealed partial class Receiver : IReceiver
     {
         var list = new SlotStatus[SlotMixer.Seats];
         var slots = _slots;
+        if (_trunk is { Lanes: > 1 } trunk)
+        {
+            // Trunk mode with several lanes: each slot holding a call, lit while the call is on and dim in its hang time.
+            for (int k = 0; k < list.Length; k++)
+            {
+                var s = k < slots.Length ? slots[k] : null;
+                if (s is null || s.State != SlotState.Listen || trunk.LaneCall(k) is null)
+                {
+                    list[k] = SlotStatus.Empty(k);
+                    continue;
+                }
+                var digital = s.DigitalVoice.Status;
+                list[k] = new SlotStatus(k, true, null, s.FrequencyHz, s.Channel.Mode, s.Channel.BandwidthHz, s.Level, !trunk.LaneHanging(k),
+                    digital?.ToString(), digital?.Encrypted ?? false, digital?.NothingToHear ?? false);
+            }
+            return list;
+        }
         bool multi = _multi && _scan != ScanState.Off;
         for (int k = 0; k < list.Length; k++)
         {
@@ -729,6 +751,12 @@ public sealed partial class Receiver : IReceiver
     {
         lock (_cfg)
         {
+            if (_trunk is not null)
+            {
+                // Trunk mode: leave that slot's call; the others carry on.
+                ApplyTrunkLocked(_trunk.Lanes > 1 ? _trunk.SkipLane(slot) : slot == 0 ? _trunk.Skip() : TrunkAction.None);
+                return;
+            }
             if (!_multi)
             {
                 if (slot == 0) SkipChannel();
@@ -749,6 +777,7 @@ public sealed partial class Receiver : IReceiver
     {
         lock (_cfg)
         {
+            if (_trunk is not null) return null;            // trunk mode: a talkgroup is kept out by unticking it
             if (!_multi) return slot == 0 ? AvoidChannel() : null;
             if (HeldLocked(slot) is not { } s) return null;
             var ch = _scanList[s.ScanIndex];
@@ -1289,8 +1318,11 @@ public sealed partial class Receiver : IReceiver
         else
         {
             _trunk = null;
-            _slots[0].DigitalVoice.DigitalOnly = false;
-            _slots[0].DigitalVoice.P25Only = false;
+            foreach (var s in _slots)
+            {
+                s.DigitalVoice.DigitalOnly = false;
+                s.DigitalVoice.P25Only = false;
+            }
             IdleSlots();
         }
         foreach (var s in _slots)
@@ -1428,7 +1460,7 @@ public sealed partial class Receiver : IReceiver
             for (int k = 0; k < slots.Length; k++)
             {
                 var slot = slots[k];
-                if (k == 0 && _trunk is not null && !_trunkVoice) continue;        // trunk mode between calls: only the control channel
+                if (_trunk is not null && slot.State is not (SlotState.Listen or SlotState.Leaving)) continue;   // trunk mode: only slots holding calls
                 if (survey ? slot.State != SlotState.Leaving : slot.State == SlotState.Free && (k != 0 || _scan != ScanState.Off)) continue;
                 if (!ChannelLocked(slot, k, i, q, seconds, out double level)) continue;
                 given++;

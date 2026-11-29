@@ -73,7 +73,7 @@ public enum TrunkOutcome
     Encrypted,
     /// <summary>Its talkgroup is not ticked (or it was a call to one radio, which is not followed).</summary>
     NotTicked,
-    /// <summary>Another call was being followed.</summary>
+    /// <summary>Another call was being followed (with Multi Monitor: four, or one the radio could not leave the span for).</summary>
     Busy,
     /// <summary>A TDMA (Phase 2) call followed and shown, not heard: this copy has no AMBE+2 speech decoder.</summary>
     Phase2,
@@ -109,11 +109,12 @@ public sealed record TrunkCall(long Seq, int Talkgroup, int Source, double Hz, i
 /// <see cref="MatchesSite"/> as <see cref="TrunkSiteState.MatchesSite"/>), the control frequency watched or tried and its
 /// level, trunking messages a second and in all, the retunes made to reach voice channels outside the span, the call
 /// being followed, the last <see cref="MostCalls"/> finished calls, oldest first, and the neighbouring sites the control channel
-/// names (at most <see cref="MostNeighbours"/>; null or empty before any).
+/// names (at most <see cref="MostNeighbours"/>; null or empty before any). With several calls followed at once (Multi Monitor)
+/// <see cref="Lanes"/> has each lane's call, or null for a free one, in lane (seat) order; null with one lane.
 /// </summary>
 public sealed record TrunkStatus(TrunkState State, long SystemKey, long SiteKey, double ControlHz, double ControlLevelDb, int? Nac,
     int? SysId, int? Wacn, int? Rfss, int? Site, bool? MatchesSite, double BlocksPerSecond, long Messages, int Hops, TrunkCall? Active,
-    TrunkCall[] Calls, TrunkAdjacentSite[]? Neighbours = null)
+    TrunkCall[] Calls, TrunkAdjacentSite[]? Neighbours = null, TrunkCall?[]? Lanes = null)
 {
     public const int MostCalls = 24;
     public const int MostNeighbours = 8;

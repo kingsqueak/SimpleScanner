@@ -64,13 +64,20 @@ public sealed partial class SlotViewModel : ObservableObject
     [ObservableProperty] private bool _squelchOpen;
     /// <summary>It holds a channel whose squelch has shut: the hang time, waiting for a reply.</summary>
     [ObservableProperty] private bool _waiting;
+    /// <summary>It holds a call of a trunked system (trunk mode), which is left with Skip, and kept out by unticking its talkgroup, not with Avoid.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(AvoidCommand))]
+    private bool _trunked;
+
+    /// <summary>Avoid has something to keep out: a scan's channel.</summary>
+    public bool CanAvoid => Holding && !Trunked;
 
     /// <summary>Let go this slot's channel and pass it by for a while; the other slots carry on.</summary>
     [RelayCommand(CanExecute = nameof(Holding))]
     private void Skip() => _skip(Seat);
 
     /// <summary>Let go this slot's channel and keep it out of the scan for the Avoid Timer.</summary>
-    [RelayCommand(CanExecute = nameof(Holding))]
+    [RelayCommand(CanExecute = nameof(CanAvoid))]
     private void Avoid() => _avoid(Seat);
 
     /// <summary>Show what the slot has now.</summary>
@@ -108,6 +115,43 @@ public sealed partial class SlotViewModel : ObservableObject
         }
         SquelchOpen = s.SquelchOpen;
         Waiting = !s.SquelchOpen;
+        Trunked = false;
+        Holding = true;
+    }
+
+    /// <summary>
+    /// Show a call trunk mode follows in this slot: its talkgroup's name, description and tag in place of what is stored about
+    /// the frequency, and the talkgroup and caller as its digital text. Lit while the call is on, waiting in its hang time.
+    /// </summary>
+    internal void ShowCall(SlotStatus s, string title, string detail, string info, string digital, bool encrypted)
+    {
+        if (!s.Holding)
+        {
+            Clear();
+            return;
+        }
+        if (s.FrequencyHz != FrequencyHz)
+        {
+            FrequencyHz = s.FrequencyHz;
+            FrequencyText = (s.FrequencyHz / 1e6).ToString("0.0000##", CultureInfo.InvariantCulture);
+        }
+        Title = title;
+        DetailText = detail;
+        InfoText = info;
+        ModeText = "P25";
+        _textBandwidthHz = -1;
+        DigitalText = digital;
+        IsEncrypted = encrypted;
+        Level = s.LevelDb;
+        double shown = Math.Round(s.LevelDb, MidpointRounding.AwayFromZero);
+        if (shown != _textLevelDb)
+        {
+            _textLevelDb = shown;
+            LevelText = RadioViewModel.LevelLabel(s.LevelDb);
+        }
+        SquelchOpen = s.SquelchOpen;
+        Waiting = !s.SquelchOpen;
+        Trunked = true;
         Holding = true;
     }
 
@@ -117,7 +161,7 @@ public sealed partial class SlotViewModel : ObservableObject
         Holding = false;
         FrequencyHz = 0;
         FrequencyText = Title = DetailText = InfoText = ModeText = DigitalText = LevelText = "";
-        IsEncrypted = SquelchOpen = Waiting = false;
+        IsEncrypted = SquelchOpen = Waiting = Trunked = false;
         Level = -140;
         _textBandwidthHz = -1;
         _textLevelDb = double.NaN;

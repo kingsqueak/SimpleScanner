@@ -652,6 +652,14 @@ public sealed partial class TrunkViewModel : ObservableObject
             + (c.Flags.HasFlag(TrunkCallFlags.Encrypted) ? " · encrypted" : "");
     }
 
+    /// <summary>A Multi Monitor row's digital text for a call, its name being the row's title: "TG 1234 · ID 5678", with what is unusual about it.</summary>
+    public string LaneText(TrunkCall c)
+    {
+        string who = c.Flags.HasFlag(TrunkCallFlags.Unit) ? $"to {c.Talkgroup}" : $"TG {c.Talkgroup}";
+        return who + (c.Source != 0 ? $" · ID {c.Source}" : "") + (c.Flags.HasFlag(TrunkCallFlags.Emergency) ? " · EMERGENCY" : "")
+            + (c.Flags.HasFlag(TrunkCallFlags.Encrypted) ? " · encrypted" : "");
+    }
+
     /// <summary>The display's second line during a call: the talkgroup's description and category.</summary>
     public string CallDetail(TrunkCall c)
     {

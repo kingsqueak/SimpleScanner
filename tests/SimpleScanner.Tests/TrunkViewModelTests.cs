@@ -91,8 +91,9 @@ internal sealed class FakeTrunkReceiver : IReceiver
     public void ClearAvoided() { }
     public bool MultiMonitor { get; set; }
     public double MultiHangSeconds { get; set; }
-    public IReadOnlyList<SlotStatus> Slots => ReceiverStatus.EmptySlots;
-    public void SkipSlot(int slot) { }
+    public IReadOnlyList<SlotStatus> Slots { get; set; } = ReceiverStatus.EmptySlots;
+    public readonly List<int> SlotSkips = [];
+    public void SkipSlot(int slot) => SlotSkips.Add(slot);
     public ScanChannel? AvoidSlot(int slot) => null;
 
     public TrunkSiteDef? Site;
@@ -645,7 +646,7 @@ public class TrunkViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task InTrunkModeTheDeckShowsNarrowFmAndMultiOff()
+    public async Task InTrunkModeTheDeckShowsNarrowFmAndMultiStaysOn()
     {
         var store = Store();
         var rx = new FakeTrunkReceiver();
@@ -656,8 +657,9 @@ public class TrunkViewModelTests : IDisposable
         Choose(radio);
         radio.ToggleTrunkCommand.Execute(null);
         Assert.True(radio.IsTrunking);
-        Assert.False(radio.MultiLit);
-        Assert.True(radio.MultiMonitor);            // the setting is kept
+        Assert.True(radio.MultiLit);                // several calls at once
+        Assert.True(radio.ShowSlots);
+        Assert.True(radio.MultiMonitor);
         Assert.False(radio.IsAm);
         Assert.True(radio.IsNfm);
         Assert.False(radio.AutoLit);
@@ -665,6 +667,42 @@ public class TrunkViewModelTests : IDisposable
         Assert.True(radio.IsTrunking);              // showing the width tuned nothing
         radio.Trunk.Stop();
         Assert.True(radio.MultiLit);
+    }
+
+    [Fact]
+    public async Task WithMultiEachCallFollowedHasARowNamedByItsTalkgroup()
+    {
+        var store = Store();
+        var rx = new FakeTrunkReceiver();
+        var radio = Radio(store, rx, new RadioSettings { MultiMonitor = true });
+        await On(radio);
+        Choose(radio);
+        radio.ToggleTrunkCommand.Execute(null);
+        Assert.True(radio.ShowSlots);
+        var fire = Call(0, 101, outcome: TrunkOutcome.Following);
+        var police = Call(0, 201, src: 0, outcome: TrunkOutcome.Following) with { Hz = 852_000_000 };
+        rx.Trunk = Status(TrunkState.Call, fire) with { Lanes = [fire, null, police, null] };
+        var slots = ReceiverStatus.EmptySlots.ToArray();
+        slots[0] = new SlotStatus(0, true, null, Voice, Mode.Nfm, BandPlan.NfmNarrow, -80, true, "P25 · TG 101", false, false);
+        slots[2] = new SlotStatus(2, true, null, 852_000_000, Mode.Nfm, BandPlan.NfmNarrow, -90, false, "P25", false, false);
+        rx.Slots = slots;
+        radio.Tick();
+        Assert.Equal($"TRUNK · 2 of 4 · {radio.Trunk.BandText}", radio.SlotsHeader);
+        var (row, other) = (radio.Slots[0], radio.Slots[2]);
+        Assert.Equal(("FD Disp", "Fire dispatch · Fire", "TG 101 · ID 4001"), (row.Title, row.DetailText, row.DigitalText));
+        Assert.True(row.SquelchOpen);
+        Assert.Equal("PD Main", other.Title);
+        Assert.True(other.Waiting);                 // in its hang time
+        Assert.False(radio.Slots[1].Holding);
+        // Skip leaves that row's call; Avoid is not used in trunk mode.
+        Assert.True(other.SkipCommand.CanExecute(null));
+        other.SkipCommand.Execute(null);
+        Assert.Equal([2], rx.SlotSkips);
+        Assert.False(row.AvoidCommand.CanExecute(null));
+        // Out of trunk mode the rows go.
+        radio.Trunk.Stop();
+        Assert.False(radio.ShowSlots);
+        Assert.False(row.Holding);
     }
 
     [Fact]

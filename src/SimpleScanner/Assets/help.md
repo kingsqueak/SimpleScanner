@@ -123,7 +123,7 @@ A stored channel is a frequency with a name and what is known about it. Channels
 
 - **Filter**: type any words from the name, agency, description, tag, tone, callsign or frequency. The box beside it shows one group only, or the channels in no group.
 - Click a column heading to sort; drag a heading's edge to change its width.
-- Select a channel to edit its fields at the right. **Receive as** sets the mode and filter used for that channel.
+- Select a channel to edit its fields at the right. **Receive as** sets the mode and filter used for that channel. A change to it, to the frequency or to the tone filter takes effect at once, also on a running scan.
 - **Tone filter**, under the tone field, makes that channel heard only with its tone, code or NAC while **TSQL** is on. The tick beside each tone in the list does the same.
 - Select several (Shift or Command click, Shift or Ctrl click on Windows and Linux) to tick or untick them for scanning or their tone filter, delete them, or put them in a group. **Add to group** makes the group if it is new.
 - Double-click a channel to tune the radio to it.
@@ -404,7 +404,9 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 - **OVERLOAD shows often**: leave Auto gain on, raise the LNA step, and switch on the MW/FM broadcast notch.
 - **A digital call is shown but silent**: it is encrypted (ENCRYPTED shows), or it is a kind the app shows without decoding, or this build has no AMBE+2 codec ("no voice codec").
 - **Stutter with two radios**: the USB bus is too full. See **Several radios**.
-- **A radio stops by itself after a while** (most often an original RSP1, after half an hour or more of scanning): its USB link has jammed, or the SDRplay software reports it unplugged. The app notices within a few seconds, resets the radio's USB connection, and starts it again in a fresh helper with the same settings and scan; the sound drops for about fifteen seconds. If it stops again within a minute the app gives up and says so: unplug the radio, plug it back in, and switch it on. Each event is written to SimpleScanner.log: in `~/Library/Logs` on macOS, in the settings folder (see **Files and privacy**) on Windows and Linux. The USB reset is done on macOS only; elsewhere the radio is started again without it.
+- **A radio stops by itself after a while** (most often an original RSP1, after half an hour or more of scanning): its USB link has jammed, or the SDRplay software reports it unplugged. The app notices within a few seconds, resets the radio's USB connection, and starts it again in a fresh helper with the same settings and the same scan or trunk mode; the sound drops for about fifteen seconds, and the window stays as it was, scanning or trunking, meanwhile. Switch the radio off while this is going on and it stays off. If it stops again within a minute the app gives up and says so: unplug the radio, plug it back in, and switch it on. Each event is written to SimpleScanner.log: in `~/Library/Logs` on macOS, in the settings folder (see **Files and privacy**) on Windows and Linux. The USB reset is done on macOS only; elsewhere the radio is started again without it.
+- **Switching a radio on takes half a minute**: the radio was left jammed, and the app is resetting its USB connection before it starts it (macOS). It waits up to 45 seconds; if the radio has not started by then it says so and leaves the radio off.
+- **Avoid does nothing**: the radio is not answering at that moment (it may be about to be restarted). Press it again once the scan is running.
 - **The RadioReference browser will not sign in**: it needs a Premium subscription, and a copy of SimpleScanner built with the application key (every package on the Releases page is). The line under the account bar says which is missing.
 
 # Files and privacy

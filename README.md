@@ -131,7 +131,7 @@ With more than one RSP plugged in, the scanner can run them together. On the Rad
 radio in the Receiver box and switch on "Use at start" for each one wanted; they are started at the next launch.
 Each radio, the first included, runs in a helper process of its own, started and ended by the
 program (the SDRplay API gives a process one radio, and a radio whose USB link jams is restarted in
-a fresh helper).
+a fresh helper, with its scan or trunk mode; switched off meanwhile, it stays off).
 
 - Each radio has a strip at the top of the window: power, frequency, channel, mode, level, and its
   own Scan, Multi, Trunk, Skip and Avoid buttons. Click a strip, or its name after "Controls for"

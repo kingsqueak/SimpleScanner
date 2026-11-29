@@ -360,6 +360,71 @@ public class RemoteTests
         public override void SetLength(long value) => throw new NotSupportedException();
     }
 
+    // The new helper's first reports are made before it has been told to scan again: taken, they would tell the
+    // window the scan had ended while the helper scans on (the Scan button back to "Scan", Skip and Avoid dead).
+    [Fact]
+    public void TheWindowNeverSeesTheScanEndWhileAHelperIsReplaced()
+    {
+        var log = Path.GetTempFileName();
+        SimpleScanner.Radio.RadioLog.FileOverride = log;
+        var hosts = new Hosts();
+        try
+        {
+            using var rx = new RemoteReceiver(hosts.Launch, replug: _ => { });
+            Assert.True(rx.WaitForFirstReport(5000));
+            rx.SetMode(Mode.Am, BandPlan.AmAir);
+            rx.FrequencyHz = 121.5e6;
+            rx.Start();
+            rx.StartScan([new("one", 120.0e6, Mode.Am, BandPlan.AmAir), new("two", 125.0e6, Mode.Am, BandPlan.AmAir)]);
+            Assert.True(Wait(() => rx.Scanning && rx.ScanPasses >= 2, 3), "the first helper did not scan");
+
+            int ended = 0;
+            bool watch = true;
+            var watcher = new Thread(() =>
+            {
+                while (Volatile.Read(ref watch))
+                    if (!rx.Scanning || !rx.IsRunning) Interlocked.Increment(ref ended);
+            }) { IsBackground = true };
+            watcher.Start();
+            hosts.AskForANewOne(0);
+            Assert.True(Wait(() => hosts.Started.Count == 2, 10), "no second helper");
+            Assert.True(Wait(() => hosts.Started[1].Real.Scanning, 10), "the second helper is not scanning");
+            long passes = hosts.Started[1].Real.ScanPasses;
+            Assert.True(Wait(() => rx.ScanPasses > passes + 2, 5), "the window does not see the new helper's scan");
+            Volatile.Write(ref watch, false);
+            watcher.Join(1000);
+            Assert.Equal(0, Volatile.Read(ref ended));
+        }
+        finally
+        {
+            SimpleScanner.Radio.RadioLog.FileOverride = null;
+            File.Delete(log);
+        }
+    }
+
+    // Avoid is called from a button: a helper that does not answer (busy with a radio that has jammed) is no
+    // reason for an exception there, which would end the app.
+    [Fact]
+    public void AvoidWithNoAnswerFromTheHelperAvoidsNothingAndDoesNotThrow()
+    {
+        var down = new AnonymousPipeServerStream(PipeDirection.Out);
+        var downEnd = new AnonymousPipeClientStream(PipeDirection.In, down.ClientSafePipeHandle);
+        var up = new AnonymousPipeServerStream(PipeDirection.Out);
+        var upEnd = new AnonymousPipeClientStream(PipeDirection.In, up.ClientSafePipeHandle);
+        using var rx = new RemoteReceiver(down, upEnd);
+        // A helper that reports once and then hears nothing.
+        var line = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new WireMessage { Op = "status", Status = new ReceiverStatus { IsRunning = true, Scanning = true } }, WireMessage.Json);
+        up.Write(line);
+        up.WriteByte((byte)'\n');
+        up.Flush();
+        Assert.True(rx.WaitForFirstReport(5000));
+        Assert.Null(rx.AvoidChannel());
+        Assert.Null(rx.AvoidSlot(1));
+        up.Dispose();
+        downEnd.Dispose();
+    }
+
     // What happened on 2026-11-26: a stray click on the frequency display sent the lowest frequency there is
     // (100 kHz), the scan went on, and nothing looked wrong. Six minutes later the radio jammed; the new helper
     // was given 100 kHz again, asked the radio for a centre of -200 kHz and was refused, as was every start

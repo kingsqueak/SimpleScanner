@@ -770,6 +770,12 @@ public sealed partial class RadioReferenceViewModel : ObservableObject
             Status = e.Message;
             return false;
         }
+        // The window was closed while the call was out: its client and cache are gone, and there is nobody to tell.
+        catch (Exception e) when (e is ObjectDisposedException or OperationCanceledException)
+        {
+            _moving = false;
+            return false;
+        }
         finally
         {
             if (--_working == 0) Busy = false;

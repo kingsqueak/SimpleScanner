@@ -836,8 +836,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    // What makes two scan lists the same: their frequencies, and what TSQL asks of each.
-    private static string ScanKey(ScanChannel c) => $"{c.FrequencyHz} {string.Join(",", c.Tones ?? [])}";
+    // What makes two scan lists the same: their frequencies, how each is received, and what TSQL asks of each.
+    private static string ScanKey(ScanChannel c) => $"{c.FrequencyHz} {c.Mode} {c.BandwidthHz} {string.Join(",", c.Tones ?? [])}";
 
     /// <summary>
     /// What a radio scans: the ticked stored channels of its own groups, and the scan list made from them

@@ -180,6 +180,7 @@ public sealed class DigitalVoice : IDisposable
         _voice.Clear();
         _voicePlaying = false;
         _digital = null;
+        _iqTrying = 0;          // a new channel gets the differential front end's look afresh (the squelch may never shut to say so)
     }
 
     /// <summary>The receiver stopped: no signal to report. Only the status; the decoders are left as they are.</summary>

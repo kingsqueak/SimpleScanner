@@ -52,7 +52,7 @@ public sealed class RrCache : IDisposable
                 var fetched = DateTimeOffset.FromUnixTimeSeconds(row.GetInt64(1)).UtcDateTime;
                 return DateTime.UtcNow - fetched <= longest ? (row.GetString(0), fetched) : null;
             }
-            catch (SqliteException) { return null; }
+            catch (Exception e) when (e is SqliteException or InvalidOperationException) { return null; }
         }
     }
 
@@ -71,7 +71,7 @@ public sealed class RrCache : IDisposable
                 cmd.Parameters.AddWithValue("$x", xml);
                 cmd.ExecuteNonQuery();
             }
-            catch (SqliteException) { }
+            catch (Exception e) when (e is SqliteException or InvalidOperationException) { }
         }
     }
 
@@ -91,7 +91,7 @@ public sealed class RrCache : IDisposable
                 using var row = cmd.ExecuteReader();
                 while (row.Read()) list.Add((row.GetString(0), row.GetString(1)));
             }
-            catch (SqliteException) { }
+            catch (Exception e) when (e is SqliteException or InvalidOperationException) { }
         }
         return list;
     }
@@ -109,7 +109,7 @@ public sealed class RrCache : IDisposable
                 cmd.Parameters.AddWithValue("$q", question);
                 cmd.ExecuteNonQuery();
             }
-            catch (SqliteException) { }
+            catch (Exception e) when (e is SqliteException or InvalidOperationException) { }
         }
     }
 

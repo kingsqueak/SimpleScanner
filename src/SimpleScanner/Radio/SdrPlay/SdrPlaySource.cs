@@ -190,7 +190,35 @@ public sealed unsafe class SdrPlaySource : IIqSource
 
     // ---- start and stop -------------------------------------------------------------------
 
+    // The owner wants the radio running: set by Start, cleared by Stop. What a recovery goes by before it starts the
+    // radio again: its own stop and start (StopRadio, StartRadio) leave it alone.
+    private volatile bool _wanted;
+
     public void Start(double sampleRate, double centerHz)
+    {
+        _wanted = true;
+        try { StartRadio(sampleRate, centerHz); }
+        catch
+        {
+            _wanted = false;
+            throw;
+        }
+    }
+
+    // A recovery's restart: only if the radio has not been stopped by its owner meanwhile. Under the lock Stop takes,
+    // so a Stop that comes during it waits and then stops the radio just started.
+    private bool StartIfWanted(double sampleRate, double centerHz, bool once)
+    {
+        lock (_lifecycle)
+        {
+            if (!_wanted) return false;
+            if (once) StartOnce(sampleRate, centerHz);
+            else StartRadio(sampleRate, centerHz);
+            return true;
+        }
+    }
+
+    private void StartRadio(double sampleRate, double centerHz)
     {
         lock (_lifecycle)
         {
@@ -332,6 +360,12 @@ public sealed unsafe class SdrPlaySource : IIqSource
     }
 
     public void Stop()
+    {
+        _wanted = false;
+        StopRadio();
+    }
+
+    private void StopRadio()
     {
         lock (_lifecycle)
         {
@@ -706,7 +740,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
             string? serial = Serial;
             bool only = OnlyThisRadio;
             string? target = Radio?.Serial ?? serial;
-            Stop();
+            StopRadio();
             _simulateStall = false;
             string giveUp = trouble == Trouble.Stalled
                 ? $"The {name} stopped sending samples"
@@ -735,8 +769,11 @@ public sealed unsafe class SdrPlaySource : IIqSource
                     try
                     {
                         // In a helper, no replug and second start here (Start does that on a refusal): a new process does it.
-                        if (HandOverStalls) StartOnce(rate, CenterHz);
-                        else Start(rate, CenterHz);
+                        if (!StartIfWanted(rate, CenterHz, once: HandOverStalls))
+                        {
+                            Log("switched off meanwhile: not restarted");
+                            return;
+                        }
                         Restarted("restarted without a replug");
                         return;
                     }
@@ -756,7 +793,11 @@ public sealed unsafe class SdrPlaySource : IIqSource
                     try
                     {
                         if (attempt > 0) Thread.Sleep(3000);
-                        Start(rate, CenterHz);        // where the scan has got to meanwhile
+                        if (!StartIfWanted(rate, CenterHz, once: false))       // where the scan has got to meanwhile
+                        {
+                            Log("switched off meanwhile: not restarted");
+                            return;
+                        }
                         Restarted(attempt == 0 ? "restarted" : "restarted at the second try");
                         return;
                     }

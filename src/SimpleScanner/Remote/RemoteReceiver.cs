@@ -44,6 +44,11 @@ public sealed class RemoteReceiver : IReceiver
     private volatile string? _restartWhy;
     private long _lastRestart;
     private const double RestartWindowSeconds = 60;
+    // While a new helper is being brought to where the old one was (Restart): its reports are not taken, or one made
+    // before it was told to scan again would say the scan had ended.
+    private volatile bool _holdReports;
+    // A start may replug a radio that was left jammed (SdrPlaySource.Start): three waits of up to ten seconds and the start itself.
+    private const int StartTimeoutMs = 45000;
 
     /// <summary>The radio can be changed (<see cref="IIqSource.Serial"/>): a new helper is started for the one chosen.
     /// So it is for the window's own receiver; one started for a further radio keeps it.</summary>
@@ -161,17 +166,18 @@ public sealed class RemoteReceiver : IReceiver
                         {
                             // A report made before the helper had our last change would undo it here for a moment;
                             // one from a helper being replaced is not this receiver's any more.
-                            if (status.Seq >= _lastChange && gen == _gen) Volatile.Write(ref _s, status);
+                            if (status.Seq >= _lastChange && gen == _gen && !_holdReports) Volatile.Write(ref _s, status);
                         }
                         first.Set();
                         break;
                     case "reply":
                         if (_waiting.TryRemove(m.Id, out var waiter)) waiter.TrySetResult(m);
                         break;
-                    case "failed":
+                    // From a helper that has been replaced these are not this receiver's news any more.
+                    case "failed" when gen == Volatile.Read(ref _gen):
                         Failed?.Invoke(m.Error ?? "The radio stopped.");
                         break;
-                    case "restart":
+                    case "restart" when gen == Volatile.Read(ref _gen):
                         _restartWhy = m.Error ?? "asked for";
                         break;
                 }
@@ -185,6 +191,8 @@ public sealed class RemoteReceiver : IReceiver
         if (_restartWhy is { } why && !_disposed && _launch is not null)
         {
             _restartWhy = null;
+            // Whoever waits for this helper's answer will not get one: say so now rather than at the end of their wait.
+            FailWaiters();
             new Thread(() => Restart(why)) { IsBackground = true, Name = "receiver helper restart" }.Start();
             return;
         }
@@ -194,8 +202,14 @@ public sealed class RemoteReceiver : IReceiver
             wasRunning = _s.IsRunning;
             Volatile.Write(ref _s, _s with { IsRunning = false, Scanning = false, ScanListening = false, ScanChannel = null, SquelchOpen = false, LevelDb = -140, DigitalText = null, Slots = ReceiverStatus.EmptySlots, Trunk = null });
         }
-        foreach (var waiter in _waiting.Values) waiter.TrySetException(new InvalidOperationException("The receiver's helper program stopped."));
+        FailWaiters();
         if (!_disposed && wasRunning) Failed?.Invoke("The receiver's helper program stopped.");
+    }
+
+    private void FailWaiters()
+    {
+        foreach (var (id, waiter) in _waiting)
+            if (_waiting.TryRemove(id, out _)) waiter.TrySetException(new InvalidOperationException("The receiver's helper program stopped."));
     }
 
     // ---- sending ------------------------------------------------------------------------------
@@ -245,7 +259,11 @@ public sealed class RemoteReceiver : IReceiver
             _waiting[id] = waiter;
             Send(op, arg: arg, argType: argType, change: s => s);    // counted as a change: reports from before it are stale
         }
-        if (!waiter.Task.Wait(milliseconds))
+        bool answered;
+        // The helper went while it was waited for: the reason itself, not the task's wrapping of it.
+        try { answered = waiter.Task.Wait(milliseconds); }
+        catch (AggregateException e) { throw new InvalidOperationException(e.InnerException?.Message ?? e.Message); }
+        if (!answered)
         {
             _waiting.TryRemove(id, out _);
             throw new InvalidOperationException("The receiver's helper program did not answer.");
@@ -256,7 +274,7 @@ public sealed class RemoteReceiver : IReceiver
         {
             lock (_gate)
             {
-                if (status.Seq >= _lastChange) Volatile.Write(ref _s, status);
+                if (status.Seq >= _lastChange && !_holdReports) Volatile.Write(ref _s, status);
             }
         }
         return reply;
@@ -277,7 +295,14 @@ public sealed class RemoteReceiver : IReceiver
             RadioLog.Write($"{want ?? "radio"}: a new helper{(_gone ? "" : $" for another radio (was {_helperSerial ?? "any"})")}");
             Replace(want);
         }
-        Ask("start", 20000);
+        try { Ask("start", StartTimeoutMs); }
+        catch (InvalidOperationException)
+        {
+            // Not answered in time, the helper may still be starting its radio, and nothing here would know when it
+            // has: a stop behind the start, so that the radio is not left on with the window saying it is off.
+            if (!_gone) Send("stop");
+            throw;
+        }
         lock (_gate) _wantRunning = true;
     }
 
@@ -516,7 +541,11 @@ public sealed class RemoteReceiver : IReceiver
     public ScanChannel? AvoidSlot(int slot)
     {
         if (_gone) return null;
-        var reply = Ask("avoidSlot", 3000, slot, typeof(int));
+        // No answer (the helper busy with a radio that does not answer, or gone): nothing was avoided. Not an exception:
+        // this is called from a button.
+        WireMessage reply;
+        try { reply = Ask("avoidSlot", 3000, slot, typeof(int)); }
+        catch (InvalidOperationException) { return null; }
         return reply.Arg is { ValueKind: not JsonValueKind.Null } a ? a.Deserialize<ScanChannel>(WireMessage.Json) : null;
     }
     public void SkipChannel() => Send("skip");
@@ -528,7 +557,9 @@ public sealed class RemoteReceiver : IReceiver
     public ScanChannel? AvoidChannel()
     {
         if (_gone) return null;
-        var reply = Ask("avoid", 3000);
+        WireMessage reply;
+        try { reply = Ask("avoid", 3000); }
+        catch (InvalidOperationException) { return null; }
         return reply.Arg is { ValueKind: not JsonValueKind.Null } a ? a.Deserialize<ScanChannel>(WireMessage.Json) : null;
     }
 
@@ -566,20 +597,28 @@ public sealed class RemoteReceiver : IReceiver
                 return;
             }
             _replug(serial);
+            // Until the new helper is scanning (or trunking) again what is shown stays as the old one left it.
+            _holdReports = true;
             if (!Connect(serial ?? _helperSerial)) return;
             connected = true;
-            IReadOnlyList<ScanChannel>? scan;
-            TrunkArg? trunk;
+            IReadOnlyList<ScanChannel>? scan = null;
+            TrunkArg? trunk = null;
             bool running;
-            lock (_gate) (scan, trunk, running) = (_scan, _trunk, _wantRunning);
+            lock (_gate) running = _wantRunning;
             if (running)
             {
-                Ask("start", 20000);
-                if (trunk is not null) Send("startTrunk", arg: trunk, argType: typeof(TrunkArg));
-                else if (scan is not null) Send("startScan", arg: scan, argType: typeof(IReadOnlyList<ScanChannel>));
+                Ask("start", StartTimeoutMs);
+                // Switched off, or put to other work, while the new helper was being started: what is wanted now.
+                lock (_gate) (scan, trunk, running) = (_scan, _trunk, _wantRunning);
+                if (!running) Send("stop", change: s => s with { IsRunning = false });
+                // Counted as changes: only reports made after them are taken.
+                else if (trunk is not null) Send("startTrunk", arg: trunk, argType: typeof(TrunkArg), change: s => s);
+                else if (scan is not null) Send("startScan", arg: scan, argType: typeof(IReadOnlyList<ScanChannel>), change: s => s);
             }
             _lastRestart = Stopwatch.GetTimestamp();
-            RadioLog.Write($"{name} {serial}: running again in a new helper{(trunk is not null ? ", trunking" : scan is not null ? ", scanning" : "")}");
+            RadioLog.Write(running
+                ? $"{name} {serial}: running again in a new helper{(trunk is not null ? ", trunking" : scan is not null ? ", scanning" : "")}"
+                : $"{name} {serial}: a new helper is ready; the radio was switched off meanwhile");
         }
         catch (Exception e)
         {
@@ -591,6 +630,7 @@ public sealed class RemoteReceiver : IReceiver
                     ? $"The {name} was unplugged or dropped off USB. Plug it back in, then switch it on."
                     : $"The {name} stopped sending samples and would not restart ({e.Message}). Unplug it, plug it back in, then switch it on.");
         }
+        finally { _holdReports = false; }
     }
 
     // Start a helper for that radio (null: any) and give it everything the one before had been given, in

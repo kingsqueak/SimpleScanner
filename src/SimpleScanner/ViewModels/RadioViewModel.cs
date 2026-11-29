@@ -274,6 +274,7 @@ public sealed partial class RadioViewModel : ObservableObject
         _rx.Failed += why => _post(() =>
         {
             IsOn = false;
+            IsScanning = false;
             DeviceText = "Off";
             Status = why;
         });

@@ -215,7 +215,8 @@ static void on_unit(const p25_rx_unit_t *u, void *ctx)
     e->nid_errs = u->nid_errs;
     if (u->duid == P25_DUID_TSDU) {
         uint8_t k, blk[P25_TSBK_BYTES];
-        for (k = 0; k < 3; k++) {
+        // Only the blocks this unit has: the buffer beyond them still holds an earlier, longer unit's.
+        for (k = 0; k < 3 && u->nsyms >= p25_block_end_sym(k); k++) {
             p25_tsbk_t t;
             int ok = p25_block_get(u->air, k, blk) >= 0;
             e = push_event(r, EV_TSBK);

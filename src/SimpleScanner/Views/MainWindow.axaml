@@ -202,7 +202,7 @@
                 </Border>
                 <Button Classes="seg" Classes.lit="{Binding Radio.StereoOn}" Content="Stereo" Command="{Binding Radio.ToggleStereoCommand}" Margin="0"
                         ToolTip.Tip="Broadcast FM in stereo when the station sends it. Off is mono, which is quieter on a weak station." />
-                <ListBox Classes="segs" ItemsSource="{Binding Radio.Widths}" SelectedItem="{Binding Radio.SelectedWidth}"
+                <ListBox Classes="segs" ItemsSource="{Binding Radio.Widths}" SelectedItem="{Binding Radio.ShownWidth}"
                          ToolTip.Tip="Channel filter. Use the narrow one where channels are 12.5 kHz (FM) or 8.33 kHz (AM) apart.">
                   <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:Choice">
@@ -526,7 +526,7 @@
               <TextBlock DockPanel.Dock="Left" Text="For" Classes="label" IsVisible="{Binding IsMulti}" Margin="0,0,6,0" />
               <TextBlock DockPanel.Dock="Left" Text="{Binding Radio.Name}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
                          IsVisible="{Binding IsMulti}" Margin="0,0,12,0" />
-              <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Radio.Trunk.Systems}" SelectedItem="{Binding Radio.Trunk.SelectedSystem}"
+              <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Radio.Trunk.Systems}" SelectedItem="{Binding Radio.Trunk.ShownSystem}"
                         Width="200" Height="28" PlaceholderText="Choose a system"
                         ToolTip.Tip="The trunked system this radio follows. Systems are loaded from the RadioReference window. Each radio has its own choice.">
                 <ComboBox.ItemTemplate>
@@ -535,7 +535,7 @@
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Radio.Trunk.Sites}" SelectedItem="{Binding Radio.Trunk.SelectedSite}"
+              <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Radio.Trunk.Sites}" SelectedItem="{Binding Radio.Trunk.ShownSite}"
                         Width="180" Height="28" Margin="6,0,0,0" PlaceholderText="Choose a site"
                         ToolTip.Tip="The site to follow: the one whose control channel is heard best here. Choosing another in trunk mode moves there at once.">
                 <ComboBox.ItemTemplate>

@@ -3,6 +3,7 @@
 
 using System.Collections.ObjectModel;
 using System.Globalization;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SimpleScanner.Trunk;
@@ -150,9 +151,39 @@ public sealed partial class TrunkViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasSystems))]
     [NotifyPropertyChangedFor(nameof(NoSystems))]
     private IReadOnlyList<TrunkSystemChoice> _systems = [];
-    [ObservableProperty] private TrunkSystemChoice? _selectedSystem;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShownSystem))]
+    private TrunkSystemChoice? _selectedSystem;
     [ObservableProperty] private IReadOnlyList<TrunkSiteChoice> _sites = [];
-    [ObservableProperty] private TrunkSiteChoice? _selectedSite;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShownSite))]
+    private TrunkSiteChoice? _selectedSite;
+
+    // The System and Site boxes show one radio at a time. When Controls for moves to another radio, the box's list is
+    // swapped and the box writes back "nothing chosen" (or the other radio's choice) before it reads this radio's: that
+    // cleared the choice and ended trunk mode on the radio left. So the boxes take only a choice from this radio's own
+    // list; anything else is ignored and the box is told to read the choice again.
+    /// <summary>The System box's choice: <see cref="SelectedSystem"/>, set only to one of this radio's <see cref="Systems"/>.</summary>
+    public TrunkSystemChoice? ShownSystem
+    {
+        get => SelectedSystem;
+        set
+        {
+            if (value is not null && Systems.Contains(value)) SelectedSystem = value;
+            else if (SelectedSystem is not null) Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(ShownSystem)));
+        }
+    }
+
+    /// <summary>The Site box's choice: <see cref="SelectedSite"/>, set only to one of this radio's <see cref="Sites"/>.</summary>
+    public TrunkSiteChoice? ShownSite
+    {
+        get => SelectedSite;
+        set
+        {
+            if (value is not null && Sites.Contains(value)) SelectedSite = value;
+            else if (SelectedSite is not null) Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(ShownSite)));
+        }
+    }
     /// <summary>Every talkgroup of the chosen system.</summary>
     [ObservableProperty] private IReadOnlyList<TalkgroupRow> _talkgroups = [];
     /// <summary>Those matching the filter.</summary>

@@ -89,7 +89,24 @@ public sealed partial class RadioViewModel : ObservableObject
     [ObservableProperty] private bool _autoMode;
     [ObservableProperty] private Mode _mode;
     [ObservableProperty] private IReadOnlyList<Choice> _widths = NfmWidths;
-    [ObservableProperty] private Choice? _selectedWidth;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShownWidth))]
+    private Choice? _selectedWidth;
+
+    /// <summary>
+    /// The width buttons' choice: <see cref="SelectedWidth"/>, set only to one of <see cref="Widths"/>. The buttons show one
+    /// radio at a time; moving Controls for between radios in different modes swaps their list, and they write back "none"
+    /// before reading the new radio's width, which left the width unset. That write is ignored.
+    /// </summary>
+    public Choice? ShownWidth
+    {
+        get => SelectedWidth;
+        set
+        {
+            if (value is not null && Widths.Contains(value)) SelectedWidth = value;
+            else if (SelectedWidth is not null) Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(ShownWidth)));
+        }
+    }
     [ObservableProperty] private Choice _selectedStep;
     /// <summary>The radios that can be chosen for this receiver: the free ones and the one in use.</summary>
     [ObservableProperty] private IReadOnlyList<RadioInfo> _radios = [];

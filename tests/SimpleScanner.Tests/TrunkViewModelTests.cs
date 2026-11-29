@@ -508,6 +508,44 @@ public class TrunkViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task MovingControlsForToAnotherRadioLeavesTrunkModeRunning()
+    {
+        // When Controls for moves to another radio, the System and Site boxes swap their lists and write back "nothing
+        // chosen", or the other radio's choice, before reading the new radio's. That cleared the choice and ended trunk
+        // mode on the radio left; those writes are now ignored.
+        var store = Store();
+        FakeTrunkReceiver rxA = new(), rxB = new();
+        var a = Radio(store, rxA);
+        var b = Radio(store, rxB);
+        await On(a);
+        await On(b);
+        Choose(a);
+        Choose(b, "Nashua");
+        a.ToggleTrunkCommand.Execute(null);
+        b.ToggleTrunkCommand.Execute(null);
+        var system = a.Trunk.SelectedSystem;
+        var site = a.Trunk.SelectedSite;
+
+        a.Trunk.ShownSystem = null;
+        a.Trunk.ShownSite = null;
+        a.Trunk.ShownSystem = b.Trunk.SelectedSystem;
+        a.Trunk.ShownSite = b.Trunk.SelectedSite;
+        a.ShownWidth = null;
+
+        Assert.True(a.IsTrunking);
+        Assert.True(b.IsTrunking);
+        Assert.Same(system, a.Trunk.SelectedSystem);
+        Assert.Same(site, a.Trunk.SelectedSite);
+        Assert.Equal("Nashua", b.Trunk.SelectedSite!.Site.Name);
+        Assert.NotNull(a.SelectedWidth);
+
+        // A choice made in the boxes from the radio's own list is still taken.
+        a.Trunk.ShownSite = a.Trunk.Sites.Single(s => s.Site.Name == "Nashua");
+        Assert.Equal("Nashua", a.Trunk.SelectedSite!.Site.Name);
+        Assert.True(a.IsTrunking);
+    }
+
+    [Fact]
     public void TheSwitchForTalkgroupsNotInTheListIsOneForEveryRadioAndKept()
     {
         var store = Store();

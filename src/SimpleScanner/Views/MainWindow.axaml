@@ -365,11 +365,39 @@
             <!-- What the radio selected scans: the frequencies of its groups -->
             <Border Grid.Column="3" Classes="card" Padding="6,8">
               <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Classes="head" Text="{Binding ActiveCount, StringFormat='IN THE SCAN · {0}'}" Margin="6,0,6,4"
-                           ToolTip.Tip="The frequencies of this radio's groups. Untick one to leave it out of the scan: it is the channel's Scan tick, the same one as on Channels, so it is left out for every radio. A change takes effect at once." />
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="2" Margin="6,0,6,4">
+                  <TextBlock Classes="head" Text="{Binding ActiveCount, StringFormat='IN THE SCAN · {0}'}" Margin="0,0,6,0"
+                             ToolTip.Tip="The frequencies of this radio's groups. Click one to end the scan and tune to it. Untick one to leave it out of the scan: it is the channel's Scan tick, the same one as on Channels, so it is left out for every radio. A change takes effect at once." />
+                  <Button Classes="seg small" Content="▲" Click="OnActiveUp"
+                          ToolTip.Tip="End the scan and tune to the ticked frequency above in this list (going round at the top)" />
+                  <Button Classes="seg small" Content="▼" Click="OnActiveDown"
+                          ToolTip.Tip="End the scan and tune to the ticked frequency below in this list (going round at the bottom)" />
+                </StackPanel>
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                   <!-- Only the lines in view are made: with every group ticked this is every stored channel -->
-                  <ItemsControl ItemsSource="{Binding ShownActive}">
+                  <ItemsControl x:Name="ActiveList" ItemsSource="{Binding ShownActive}">
+                    <ItemsControl.Styles>
+                      <!-- A line is a flat button: a click tunes to it. The line the radio is on is lit. -->
+                      <Style Selector="Button.line">
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="CornerRadius" Value="4" />
+                        <Setter Property="Padding" Value="4,0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="HorizontalAlignment" Value="Stretch" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="VerticalContentAlignment" Value="Center" />
+                      </Style>
+                      <Style Selector="Button.line:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                        <Setter Property="Background" Value="{DynamicResource ControlHover}" />
+                      </Style>
+                      <Style Selector="Button.line.tuned /template/ ContentPresenter#PART_ContentPresenter">
+                        <Setter Property="Background" Value="{DynamicResource Accent}" />
+                      </Style>
+                      <Style Selector="Button.line.tuned TextBlock">
+                        <Setter Property="Foreground" Value="White" />
+                      </Style>
+                    </ItemsControl.Styles>
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate>
                         <VirtualizingStackPanel />
@@ -377,13 +405,16 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="vm:ActiveFrequency">
-                        <CheckBox IsChecked="{Binding Scan}" Height="22" Margin="6,0,10,0"
-                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                          <Grid ColumnDefinitions="62,*" ColumnSpacing="8">
-                            <TextBlock Text="{Binding Frequency}" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="label" FontSize="12" TextTrimming="CharacterEllipsis" />
-                          </Grid>
-                        </CheckBox>
+                        <DockPanel Height="22" Margin="6,0,10,0">
+                          <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Scan}" MinWidth="0" Padding="0" Margin="0,0,2,0"
+                                    ToolTip.Tip="Scan this frequency" />
+                          <Button Classes="line" Classes.tuned="{Binding IsTuned}" Height="22" Click="OnActiveClicked">
+                            <Grid ColumnDefinitions="62,*" ColumnSpacing="8">
+                              <TextBlock Text="{Binding Frequency}" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="label" FontSize="12" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                          </Button>
+                        </DockPanel>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>

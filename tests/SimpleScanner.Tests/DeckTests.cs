@@ -141,4 +141,52 @@ public class DeckTests
         }
         finally { Remove(path, db); }
     }
+
+    [Fact]
+    public async Task AClickInTheScanListEndsTheScanAndTunesAndTheArrowsGoRoundTheTickedLines()
+    {
+        var (path, db) = Files();
+        try
+        {
+            var store = new MemoryStore(db);
+            store.Channels.AddRange([Ch("Tower", 120, "Air"), Ch("Clearance", 121.65, "Air"), Ch("Ground", 121.9, "Air"), Ch("Engine 1", 154, "Fire")]);
+            store.Channels.First(c => c.Name == "Clearance").Scan = false;
+            store.Save();
+            var settings = Settings.Load(path);
+            settings.Entry("A").Groups = ["Air"];
+            using var rx = Rx("A");
+            var main = new MainViewModel(settings, [rx], MemoryStore.Load(db));
+            await main.StartAll();
+            ActiveFrequency Line(string name) => main.ShownActive.First(a => a.Name == name);
+
+            main.ToggleScanCommand.Execute(null);
+            Assert.True(main.IsScanning);
+            main.TuneActive(Line("Ground"));
+            Assert.False(main.IsScanning);
+            Assert.Equal(121.9e6, main.Radio.FrequencyHz);
+            Assert.Equal(["Ground"], main.ShownActive.Where(a => a.IsTuned).Select(a => a.Name));
+
+            // Down passes over the unticked line and goes round at the bottom; up goes round at the top.
+            Assert.Equal("Tower", main.StepActive(1)?.Name);
+            Assert.Equal(120e6, main.Radio.FrequencyHz);
+            Assert.Equal("Ground", main.StepActive(-1)?.Name);
+            Assert.Equal("Tower", main.StepActive(-1)?.Name);
+            Assert.Equal(["Tower"], main.ShownActive.Where(a => a.IsTuned).Select(a => a.Name));
+
+            // An unticked line can still be clicked; the arrows go on from it.
+            main.TuneActive(Line("Clearance"));
+            Assert.Equal(121.65e6, main.Radio.FrequencyHz);
+            Assert.Equal("Ground", main.StepActive(1)?.Name);
+
+            // Tuning by hand off the list marks no line; with no line ticked the arrows do nothing.
+            main.Radio.FrequencyHz = 125e6;
+            Assert.DoesNotContain(main.ShownActive, a => a.IsTuned);
+            main.ShownActive[0].Scan = false;
+            main.ShownActive[2].Scan = false;
+            Assert.Null(main.StepActive(1));
+            Assert.Equal(125e6, main.Radio.FrequencyHz);
+            main.Shutdown();
+        }
+        finally { Remove(path, db); }
+    }
 }

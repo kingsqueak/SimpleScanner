@@ -108,6 +108,7 @@ A stored channel is a frequency with a name and what is known about it. Channels
 - Tick one or several groups to show and scan. With none ticked, nothing is. **All** ticks every one; **None** unticks every one, to start again from a few.
 - The user groups, the location groups and the tag groups each have a column. The number beside a group is how many stored channels it holds.
 - **In the scan**, at the right, lists the frequencies of the ticked groups, each with a tick. Untick one to leave it out of the scan. It is the channel's own Scan tick, the same one as on Channels. A change takes effect at once, also on a running scan.
+- Click a frequency in **In the scan** to end the scan and tune to it; the frequency the radio is on is lit. The **▲** and **▼** arrows beside the heading tune to the ticked frequency above or below in the list, going round at the ends.
 - The filter box shows only the groups and frequencies whose names hold what is typed. It changes no ticks.
 - The line under Scan on the deck says which groups are ticked and how many frequencies are to be scanned; clicking it opens this tab.
 

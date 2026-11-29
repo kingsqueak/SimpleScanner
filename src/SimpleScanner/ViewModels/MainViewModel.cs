@@ -55,10 +55,13 @@ public sealed record SearchRange(string Label, string From, string To);
 /// A frequency of the selected radio's groups, as a line under the user groups on Operate. Its tick is
 /// the Scan tick of the stored channels on that frequency.
 /// </summary>
-public sealed class ActiveFrequency(double place, string frequency, string name, bool scan, Action<ActiveFrequency> changed) : ObservableObject
+public sealed partial class ActiveFrequency(double place, double hz, string frequency, string name, bool scan, Action<ActiveFrequency> changed) : ObservableObject
 {
     /// <summary>The frequency in steps of 100 Hz: stored channels with the same one are one line.</summary>
     public double Place { get; } = place;
+    public double Hz { get; } = hz;
+    /// <summary>The radio selected is on this frequency: the line is marked.</summary>
+    [ObservableProperty] private bool _isTuned;
     public string Frequency { get; } = frequency;
     public string Name { get; } = name;
 
@@ -282,6 +285,7 @@ public sealed partial class MainViewModel : ObservableObject
             r.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName is nameof(RadioViewModel.IsScanning) or nameof(RadioViewModel.IsSearching)) ScanStateChanged();
+                else if (e.PropertyName is nameof(RadioViewModel.FrequencyHz) && r == _radio) MarkTuned();
                 else if (e.PropertyName is nameof(RadioViewModel.Name)) OnPropertyChanged(nameof(GroupsTitle));
                 else if (e.PropertyName is nameof(RadioViewModel.IsOn)) MarkInUse();
                 else if (e.PropertyName is nameof(RadioViewModel.IsBusy) && !r.IsBusy) ListReceivers();     // switched on or off, or changed over
@@ -477,10 +481,52 @@ public sealed partial class MainViewModel : ObservableObject
         if (lines.Select(l => (l.Place, l.Name)).SequenceEqual(ActiveFrequencies.Select(a => (a.Place, a.Name))))
             for (int i = 0; i < lines.Count; i++) ActiveFrequencies[i].Show(lines[i].Scan);
         else
-            ActiveFrequencies = lines.Select(l => new ActiveFrequency(l.Place, (l.Hz / 1e6).ToString("0.0000", CultureInfo.InvariantCulture),
+            ActiveFrequencies = lines.Select(l => new ActiveFrequency(l.Place, l.Hz, (l.Hz / 1e6).ToString("0.0000", CultureInfo.InvariantCulture),
                 l.Name, l.Scan, ActiveTicked)).ToList();
         ActiveTitle = $"Active Frequencies ({lines.Count(l => l.Scan)})";
         ActiveCount = lines.Count(l => l.Scan);
+        MarkTuned();
+    }
+
+    private ActiveFrequency? _tunedLine;
+
+    // Mark the line of the frequency the radio selected is on, if it has one.
+    private void MarkTuned()
+    {
+        double place = Place(Radio.FrequencyHz);
+        if (_tunedLine is { } was && was.Place == place && ActiveFrequencies.Contains(was)) return;
+        if (_tunedLine is not null) _tunedLine.IsTuned = false;
+        _tunedLine = ActiveFrequencies.FirstOrDefault(a => a.Place == place);
+        if (_tunedLine is not null) _tunedLine.IsTuned = true;
+    }
+
+    /// <summary>
+    /// A line of the scan list was clicked: the radio selected ends its scan and tunes to that frequency, as
+    /// picking its stored channel does (the one being scanned there, if several share it).
+    /// </summary>
+    public void TuneActive(ActiveFrequency line)
+    {
+        var on = Memories.Where(m => Place(m.Channel.FrequencyHz) == line.Place).ToList();
+        if ((on.FirstOrDefault(m => m.Scan) ?? on.FirstOrDefault()) is not { } row) return;
+        Tune(row.Channel);
+        MarkTuned();
+    }
+
+    /// <summary>
+    /// The arrows by the scan list's heading: tune to the next ticked line below (by 1) or above (by -1) the
+    /// frequency the radio selected is on, going round at the end. Lines hidden by the filter are passed over.
+    /// Returns the line tuned to, or null when no line is ticked.
+    /// </summary>
+    public ActiveFrequency? StepActive(int by)
+    {
+        var ticked = ShownActive.Where(a => a.Scan).ToList();
+        if (ticked.Count == 0) return null;
+        double here = Place(Radio.FrequencyHz);
+        var next = by > 0
+            ? ticked.FirstOrDefault(a => a.Place > here) ?? ticked[0]
+            : ticked.LastOrDefault(a => a.Place < here) ?? ticked[^1];
+        TuneActive(next);
+        return next;
     }
 
     private bool _ticking;

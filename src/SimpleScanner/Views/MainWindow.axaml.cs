@@ -213,6 +213,21 @@ public partial class MainWindow : Window
         if (DataContext is MainViewModel main) main.Radio.Ppm = Math.Clamp(Math.Round((main.Radio.Ppm ?? 0) + by, 1), -100, 100);
     }
 
+    // A line of the In the scan list: end the scan and tune to it.
+    private void OnActiveClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel main && (sender as Control)?.DataContext is ActiveFrequency line) main.TuneActive(line);
+    }
+
+    // The arrows by its heading: the ticked line above or below, brought into view.
+    private void OnActiveUp(object? sender, RoutedEventArgs e) => StepActive(-1);
+    private void OnActiveDown(object? sender, RoutedEventArgs e) => StepActive(1);
+
+    private void StepActive(int by)
+    {
+        if (DataContext is MainViewModel main && main.StepActive(by) is { } line) ActiveList.ScrollIntoView(line);
+    }
+
     private void OnTabChanged(object? sender, SelectionChangedEventArgs e)
     {
         // Lists and choosers inside the tabs send this event up too.

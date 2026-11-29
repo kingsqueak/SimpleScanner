@@ -349,6 +349,20 @@ public sealed class RemoteReceiver : IReceiver
         set => Set(nameof(AutoSquelch), value, s => s with { AutoSquelch = value });
     }
 
+    public bool ToneSquelch
+    {
+        get => Status.ToneSquelch;
+        set => Set(nameof(ToneSquelch), value, s => s with { ToneSquelch = value });
+    }
+
+    public ToneCode[]? ToneFilter
+    {
+        get => Status.ToneFilter;
+        set => Set(nameof(ToneFilter), value, s => s with { ToneFilter = value });
+    }
+
+    public ToneCode? Heard => Status.Heard;
+
     public bool StereoEnabled
     {
         get => Status.StereoEnabled;

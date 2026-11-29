@@ -63,6 +63,9 @@ internal sealed class FakeTrunkReceiver : IReceiver
     public double SquelchDb { get; set; }
     public bool SquelchEnabled { get; set; }
     public bool AutoSquelch { get; set; }
+    public bool ToneSquelch { get; set; }
+    public ToneCode[]? ToneFilter { get; set; }
+    public ToneCode? Heard => null;
     public bool Stereo => false;
     public bool StereoEnabled { get; set; }
     public IDigitalStatus? Digital { get; set; }

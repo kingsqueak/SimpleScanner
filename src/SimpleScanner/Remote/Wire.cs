@@ -59,6 +59,9 @@ internal sealed record ReceiverStatus
     public double SquelchDb { get; init; }
     public bool SquelchEnabled { get; init; }
     public bool AutoSquelch { get; init; }
+    public bool ToneSquelch { get; init; }
+    public ToneCode[]? ToneFilter { get; init; }
+    public ToneCode? Heard { get; init; }
     public bool Stereo { get; init; }
     public bool StereoEnabled { get; init; }
     public string? DigitalText { get; init; }

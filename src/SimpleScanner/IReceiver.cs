@@ -36,6 +36,12 @@ public interface IReceiver : IDisposable
     double SquelchDb { get; set; }
     bool SquelchEnabled { get; set; }
     bool AutoSquelch { get; set; }
+    /// <summary>TSQL: a channel that asks for a CTCSS tone, DCS code or P25 NAC is heard only when its signal carries it.</summary>
+    bool ToneSquelch { get; set; }
+    /// <summary>What the channel tuned by hand asks of TSQL; null for anything. Set it after the frequency.</summary>
+    ToneCode[]? ToneFilter { get; set; }
+    /// <summary>The tone, code or NAC heard on the channel now (CTCSS and DCS only with TSQL on), or null.</summary>
+    ToneCode? Heard { get; }
     bool Stereo { get; }
     bool StereoEnabled { get; set; }
     IDigitalStatus? Digital { get; }

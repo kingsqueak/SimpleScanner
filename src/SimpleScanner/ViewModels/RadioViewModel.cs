@@ -35,6 +35,8 @@ public sealed partial class RadioViewModel : ObservableObject
     // Multi Monitor: the rows are showing a scan's slots (otherwise they are empty); what they say about a
     // frequency is to be worked out again; and what the line above them was last made from.
     private bool _rowsShown, _relabel;
+    // The tone, code or NAC heard when the display's label was last made.
+    private ToneCode? _labelHeard;
     private int _headerHeld = -1;
     private string? _headerBand;
     private double _headerRate = -1;
@@ -83,6 +85,8 @@ public sealed partial class RadioViewModel : ObservableObject
     [ObservableProperty] private bool _squelchOn;
     /// <summary>The squelch also stays shut on noise above its level.</summary>
     [ObservableProperty] private bool _autoSquelch;
+    /// <summary>TSQL: channels whose tone filter is ticked are heard only with their tone, code or NAC.</summary>
+    [ObservableProperty] private bool _toneSquelch;
     [ObservableProperty] private bool _autoGain;
     [ObservableProperty] private double _gainStep;
     [ObservableProperty] private double _maxGainStep = 27;
@@ -239,6 +243,7 @@ public sealed partial class RadioViewModel : ObservableObject
         SquelchDb = settings.SquelchOn ? Math.Max(settings.SquelchDb, SquelchOffDb) : SquelchOffDb;
         SquelchOn = SquelchDb > SquelchOffDb;
         AutoSquelch = settings.AutoSquelch;
+        ToneSquelch = settings.ToneSquelch;
         StereoOn = settings.Stereo;
         AutoGain = settings.AutoGain;
         BiasT = settings.BiasT;
@@ -261,6 +266,7 @@ public sealed partial class RadioViewModel : ObservableObject
         _rx.SquelchDb = SquelchDb;
         _rx.SquelchEnabled = SquelchOn;
         _rx.AutoSquelch = AutoSquelch;
+        _rx.ToneSquelch = ToneSquelch;
         _rx.StereoEnabled = StereoOn;     // said here too: off is the button's resting state, so setting it above told the receiver nothing
         _rx.LevelOffsetDb = settings.LevelOffsetDb;
         _rx.MultiMonitor = MultiMonitor;
@@ -286,6 +292,7 @@ public sealed partial class RadioViewModel : ObservableObject
         s.SquelchDb = SquelchDb;
         s.SquelchOn = SquelchOn;
         s.AutoSquelch = AutoSquelch;
+        s.ToneSquelch = ToneSquelch;
         s.Stereo = StereoOn;
         s.AutoGain = AutoGain;
         s.GainStep = (int)Math.Round(GainStep);
@@ -332,6 +339,7 @@ public sealed partial class RadioViewModel : ObservableObject
         }
         else SetWidths(Mode, keepWidth ?? SelectedWidth?.Value ?? 0);
         _rx.FrequencyHz = FrequencyHz;
+        ApplyToneFilter();
         Blocked = _rx.Blocked;
         EntryText = (FrequencyHz / 1e6).ToString("0.#####", CultureInfo.InvariantCulture);
         Dirty = true;
@@ -415,7 +423,8 @@ public sealed partial class RadioViewModel : ObservableObject
     /// </summary>
     private void ShowLabel()
     {
-        var label = LabelAt(FrequencyHz);
+        _labelHeard = IsOn ? _rx.Heard : null;
+        var label = LabelAt(FrequencyHz, _labelHeard);
         BandName = label.Title ?? "";
         DetailText = label.Detail;
         InfoText = label.Info;
@@ -425,11 +434,14 @@ public sealed partial class RadioViewModel : ObservableObject
     /// What is stored about a frequency, for the display or a Multi Monitor row: the name, whose it is and the
     /// particulars. Where nothing is stored the band's name stands in, so the title is never null.
     /// </summary>
-    private ChannelLabel LabelAt(double hz)
+    private ChannelLabel LabelAt(double hz, ToneCode? heard)
     {
         // In a scan only the channels being scanned speak for the frequency; otherwise all stored ones.
         var here = (IsScanning && !_searching ? _scanMembers : _memories.Channels)
             .Where(c => Math.Abs(c.FrequencyHz - hz) < 100).ToList();
+        // A tone, code or NAC heard: of those sharing the frequency, the ones that send it.
+        if (heard is { } h && here.Count > 1 && here.Where(c => ToneCode.Parse(c.Tone, c.Format) == h).ToList() is { Count: > 0 } sending)
+            here = sending;
         if (Picked is not null && here.Remove(Picked)) here.Insert(0, Picked);
         var label = ChannelLabel.For(here);
         if (label.Title is not null) return label;
@@ -450,7 +462,11 @@ public sealed partial class RadioViewModel : ObservableObject
     /// <summary>The stored channels have changed: show again what is stored for this frequency, unless a scan is showing its own.</summary>
     public void StoreChanged()
     {
-        if (!IsScanning) ShowLabel();
+        if (!IsScanning)
+        {
+            ShowLabel();
+            if (IsOn) ApplyToneFilter();
+        }
         _relabel = true;
     }
 
@@ -761,6 +777,18 @@ public sealed partial class RadioViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void ToggleToneSquelch() => ToneSquelch = !ToneSquelch;
+
+    partial void OnToneSquelchChanged(bool value)
+    {
+        _rx.ToneSquelch = value;
+        Dirty = true;
+    }
+
+    // What TSQL asks of the frequency tuned by hand: what its stored channels ask, if every one of them asks for something.
+    private void ApplyToneFilter() => _rx.ToneFilter = ToneCode.WantedOf(_memories.FindAll(FrequencyHz));
+
+    [RelayCommand]
     private void ToggleStereo() => StereoOn = !StereoOn;
 
     partial void OnSquelchOnChanged(bool value)
@@ -971,8 +999,12 @@ public sealed partial class RadioViewModel : ObservableObject
             else
             {
                 var digital = _rx.Digital;
-                DigitalText = digital?.ToString() ?? "";
+                var heard = _rx.Heard;
+                // An analog signal's tone or code (with TSQL on) where a digital one says what it is.
+                DigitalText = digital?.ToString() ?? (heard is { Kind: not ToneKind.Nac } tone ? tone.ToString() : "");
                 IsEncrypted = digital is { Encrypted: true };
+                // The channel that sends the tone heard speaks for a shared frequency.
+                if (heard != _labelHeard && (!IsScanning || _rx.ScanChannel is not null)) ShowLabel();
             }
             // The model's range, not the band's: the slider pulls its value down to a lower maximum and
             // that would be written back as the setting, so a scan through a band with fewer steps lost

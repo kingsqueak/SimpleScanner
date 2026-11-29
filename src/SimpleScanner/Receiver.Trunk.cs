@@ -297,7 +297,7 @@ public sealed partial class Receiver
         else
         {
             slot.State = SlotState.Free;
-            slot.SquelchOpen = false;
+            slot.SquelchOpen = slot.CarrierOpen = false;
         }
     }
 

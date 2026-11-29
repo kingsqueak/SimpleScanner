@@ -35,8 +35,40 @@ public sealed class ChannelRow(MemoryChannel channel, Action touched) : Observab
     public string Description { get => Channel.Description ?? ""; set => Set(() => Channel.Description = Opt(value)); }
     public string Tag { get => Channel.Tag ?? ""; set => Set(() => Channel.Tag = Opt(value)); }
     public string Location { get => Channel.Location ?? ""; set => Set(() => Channel.Location = Opt(value)); }
-    public string Format { get => Channel.Format ?? ""; set => Set(() => Channel.Format = Opt(value)); }
-    public string Tone { get => Channel.Tone ?? ""; set => Set(() => Channel.Tone = Opt(value)); }
+    public string Format
+    {
+        get => Channel.Format ?? "";
+        set
+        {
+            Set(() => Channel.Format = Opt(value));
+            OnPropertyChanged(nameof(ToneNote));
+        }
+    }
+    public string Tone
+    {
+        get => Channel.Tone ?? "";
+        set
+        {
+            Set(() => Channel.Tone = Opt(value));
+            OnPropertyChanged(nameof(ToneNote));
+        }
+    }
+    /// <summary>With TSQL on, the channel is heard only when its signal carries the tone, code or NAC in its tone field.</summary>
+    public bool ToneSquelch
+    {
+        get => Channel.ToneSquelch;
+        set
+        {
+            Set(() => Channel.ToneSquelch = value);
+            OnPropertyChanged(nameof(ToneNote));
+        }
+    }
+
+    /// <summary>What the tone filter does with the tone field as it is written, in words.</summary>
+    public string ToneNote => ToneCode.Parse(Channel.Tone, Channel.Format) is { } code
+        ? Channel.ToneSquelch ? $"With TSQL on, heard only with {code}" : $"Tone filter off: heard with or without {code}"
+        : string.IsNullOrWhiteSpace(Channel.Tone) ? (Channel.ToneSquelch ? "No tone to filter by: heard whatever it carries" : "")
+        : Channel.ToneSquelch ? "Not a PL tone, DCS code or NAC the scanner can check: heard whatever it carries" : "";
     public string Callsign { get => Channel.Callsign ?? ""; set => Set(() => Channel.Callsign = Opt(value)); }
     public string StationClass { get => Channel.StationClass ?? ""; set => Set(() => Channel.StationClass = Opt(value)); }
     public bool Scan { get => Channel.Scan; set => Set(() => Channel.Scan = value); }
@@ -126,6 +158,11 @@ public sealed class ChannelRow(MemoryChannel channel, Action touched) : Observab
 
     public void GroupsChanged() => OnPropertyChanged(nameof(Groups));
     public void ScanChanged() => OnPropertyChanged(nameof(Scan));
+    public void ToneSquelchChanged()
+    {
+        OnPropertyChanged(nameof(ToneSquelch));
+        OnPropertyChanged(nameof(ToneNote));
+    }
 
     /// <summary>True when every word of the filter is somewhere in the channel's fields.</summary>
     public bool Matches(string[] words)
@@ -224,7 +261,7 @@ public sealed partial class ChannelsViewModel : ObservableObject
     [
         new("Scan", "Scan", 46), new("MHz", "MHz", 80), new("Name", "Name", 130), new("Agency", "Agency", 150),
         new("Description", "Description", 0),
-        new("Tag", "Tag", 104), new("Type", "Type", 58), new("Tone", "Tone / code", 92), new("Groups", "Groups", 150),
+        new("Tag", "Tag", 104), new("Type", "Type", 58), new("Tone", "Tone / code", 112), new("Groups", "Groups", 150),
     ];
 
     /// <summary>The widths the user has dragged the columns to, by column key, to keep between runs.</summary>
@@ -632,6 +669,23 @@ public sealed partial class ChannelsViewModel : ObservableObject
         Flush();
         Status = $"Group \"{old}\" deleted; its {n} channel{(n == 1 ? " is" : "s are")} still stored";
         GroupFilter = AllGroups;       // which shows the channels again
+    }
+
+    /// <summary>Tick the tone filter of the selected channels: with TSQL on, each is heard only with its tone, code or NAC.</summary>
+    [RelayCommand]
+    private void ToneSelected() => SetToneSquelch(true);
+
+    [RelayCommand]
+    private void UntoneSelected() => SetToneSquelch(false);
+
+    private void SetToneSquelch(bool on)
+    {
+        foreach (var row in _selection)
+        {
+            row.Channel.ToneSquelch = on;
+            row.ToneSquelchChanged();
+        }
+        if (_selection.Count > 0) Touch();
     }
 
     [RelayCommand]

@@ -217,7 +217,7 @@
         <Border x:Name="AudioCard" Classes="card" Grid.Column="2">
           <StackPanel Spacing="9">
             <TextBlock Classes="head" Text="AUDIO" />
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
               <TextBlock Text="Volume" Classes="label" Width="46" />
               <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding Radio.Volume}" />
               <TextBlock Grid.Column="2" Text="{Binding Radio.Volume, StringFormat={}{0:0}}" FontSize="12" MinWidth="44" TextAlignment="Right" VerticalAlignment="Center" />
@@ -230,6 +230,8 @@
                          VerticalAlignment="Center" Classes.label="{Binding !Radio.SquelchOn}" />
               <Button Grid.Row="1" Grid.Column="3" Classes="seg" Classes.lit="{Binding Radio.AutoSquelch}" Content="Auto" Command="{Binding Radio.ToggleAutoSquelchCommand}" Margin="0" MinWidth="50"
                       ToolTip.Tip="Auto squelch: also stay shut on noise, however strong. A channel must be above the squelch mark and carry a clean signal, so a noisy band does not open at a level set for quiet ones. FM (digital too) and AM." />
+              <Button Grid.Row="1" Grid.Column="4" Classes="seg" Classes.lit="{Binding Radio.ToneSquelch}" Content="TSQL" Command="{Binding Radio.ToggleToneSquelchCommand}" Margin="0" MinWidth="50"
+                      ToolTip.Tip="Tone squelch: decode CTCSS (PL) tones, DCS (DPL) codes and P25 NACs. A channel whose tone filter is ticked in the channel editor is heard only when its signal carries its tone, code or NAC; every other channel is heard as before. Off: everything is heard, whatever it carries." />
             </Grid>
           </StackPanel>
         </Border>

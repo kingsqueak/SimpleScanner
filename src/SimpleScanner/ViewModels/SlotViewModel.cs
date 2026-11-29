@@ -18,7 +18,9 @@ public sealed partial class SlotViewModel : ObservableObject
     private static readonly string[] SeatLabels = ["33% L", "33% R", "Hard L", "Hard R"];
 
     private readonly Action<int> _skip, _avoid;
-    private readonly Func<double, ChannelLabel> _label;
+    private readonly Func<double, ToneCode?, ChannelLabel> _label;
+    // The tone, code or NAC the label was last made with.
+    private ToneCode? _labelHeard;
     // What the mode and level texts were last made from, so that they are made again only when that changes.
     private Mode _textMode;
     private double _textBandwidthHz = -1;
@@ -26,7 +28,8 @@ public sealed partial class SlotViewModel : ObservableObject
 
     /// <param name="seat">Its slot and seat: 0 is 33% left, 1 is 33% right, 2 hard left, 3 hard right.</param>
     /// <param name="label">What is stored about a frequency, as the radio's display works it out (the title never null).</param>
-    internal SlotViewModel(int seat, Action<int> skip, Action<int> avoid, Func<double, ChannelLabel> label)
+    /// It is given the tone, code or NAC heard, so that of the channels sharing a frequency the one that sends it speaks for it.
+    internal SlotViewModel(int seat, Action<int> skip, Action<int> avoid, Func<double, ToneCode?, ChannelLabel> label)
     {
         Seat = seat;
         SeatLabel = SeatLabels[seat];
@@ -89,11 +92,12 @@ public sealed partial class SlotViewModel : ObservableObject
             Clear();
             return;
         }
-        if (relabel || !Holding || s.FrequencyHz != FrequencyHz)
+        if (relabel || !Holding || s.FrequencyHz != FrequencyHz || s.Heard != _labelHeard)
         {
             FrequencyHz = s.FrequencyHz;
             FrequencyText = (s.FrequencyHz / 1e6).ToString("0.0000##", CultureInfo.InvariantCulture);
-            var label = _label(s.FrequencyHz);
+            _labelHeard = s.Heard;
+            var label = _label(s.FrequencyHz, s.Heard);
             Title = label.Title ?? "";
             DetailText = label.Detail;
             InfoText = label.Info;
@@ -104,7 +108,8 @@ public sealed partial class SlotViewModel : ObservableObject
             _textBandwidthHz = s.BandwidthHz;
             ModeText = RadioViewModel.ModeLabel(s.Mode, s.BandwidthHz);
         }
-        DigitalText = s.Digital ?? "";
+        // An analog signal's tone or code (with TSQL on) where a digital one says what it is.
+        DigitalText = s.Digital ?? (s.Heard is { Kind: not ToneKind.Nac } tone ? tone.ToString() : "");
         IsEncrypted = s.Encrypted;
         Level = s.LevelDb;
         double shown = Math.Round(s.LevelDb, MidpointRounding.AwayFromZero);

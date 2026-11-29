@@ -35,6 +35,7 @@ P25 dispatch channel, with the NAC, talkgroup and radio ID decoded.
 - Tuning by typing a frequency, by step buttons, or by rolling the mouse wheel over a digit
 - Mode, filter and step chosen from a United States band plan, or by hand
 - Squelch, a level bar, and automatic front-end gain
+- Tone squelch (TSQL): CTCSS, DCS and P25 NAC decoding, and per-channel tone filters
 - Stored channels in groups (a channel can be in several), a scan over the groups chosen that
   looks at several megahertz at a time, and a search between two frequencies
 - Several radios at once, each with its own display, groups and scan (see "Several radios" below)
@@ -88,8 +89,11 @@ P25 dispatch channel, with the NAC, talkgroup and radio ID decoded.
   asks GitHub's releases API for the latest version and, if it is newer, shows a link to its page
   beside the tabs. Nothing is downloaded or installed, and nothing is sent but the request
 
-Not yet: a stored tone or code (PL, DPL, NAC, color code) is shown, not yet used to decide what
-the scan stops on. Trunked-system frequencies in a CSV download are stored unticked (trunked
+Tone squelch (**TSQL**, beside the squelch): CTCSS (PL) tones, DCS (DPL) codes and P25 NACs are
+decoded, and a channel whose **Tone filter** is ticked in the channel editor is heard only when its
+signal carries its tone, code or NAC; channels without it are heard as before, and with TSQL off
+everything is heard. Not yet: a DMR color code in the tone field is shown, not used to filter.
+Trunked-system frequencies in a CSV download are stored unticked (trunked
 systems are followed in trunk mode, loaded from RadioReference online).
 
 ### Trunk mode

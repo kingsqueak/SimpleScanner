@@ -75,6 +75,19 @@ What is used less, or takes more setting up, is in the tabs below them: **Groups
 - **Volume** and **Mute**. Mute silences the speaker without touching the volume.
 - **Squelch**: set the green mark just above the bar's resting level. All the way left is squelch off.
 - **Auto** squelch also stays shut on noise, however strong: a channel must be above the mark and carry a clean signal. Useful when one squelch setting has to serve quiet and noisy bands.
+- **TSQL** is tone squelch. See **Tone squelch (TSQL)** below.
+
+## Tone squelch (TSQL)
+
+Many users can share one frequency, each sending a tone or code under the speech to say whose transmission it is: a CTCSS tone ("PL", such as 136.5 Hz), a DCS code ("DPL", such as 125) or, on P25, a NAC (such as 293). TSQL lets you hear only the ones you want.
+
+- In the channel editor, tick **Tone filter** for each channel you want filtered. Its **Tone / code** field says what to listen for, as RadioReference writes it: "136.5 PL", "125 DPL", "293 NAC". The line under the box says what the filter will do; a tone it cannot read (CSQ, a DMR color code) filters nothing.
+- With **TSQL** on, a channel whose tone filter is ticked is heard only while its signal carries that tone, code or NAC. Anything else on the frequency is ignored: not heard, and a scan does not stop for it. Every channel without the tone filter is heard as before.
+- With **TSQL** off, everything is heard, whatever it carries.
+- Where several stored channels share a frequency, the frequency is filtered only if every one of them has its tone filter ticked; then a signal with any of their tones is heard. If one of them is not filtered, the frequency is heard whatever it carries.
+- With TSQL on the display shows the tone or code it hears on an analog signal ("PL 136.5", "DCS 023"); a P25 signal shows its NAC as always. On a shared frequency the name of the channel that sends that tone is shown.
+- It takes about half a second to recognise a tone, so the first moment of each transmission on a filtered channel is not heard. A scan that stops on a filtered channel waits up to 0.6 s for its tone; without it the scan moves on and passes that channel by for 5 seconds.
+- Each radio has its own TSQL button. It does nothing in trunk mode, which chooses calls by talkgroup.
 
 ## Blocked bands
 
@@ -111,14 +124,15 @@ A stored channel is a frequency with a name and what is known about it. Channels
 - **Filter**: type any words from the name, agency, description, tag, tone, callsign or frequency. The box beside it shows one group only, or the channels in no group.
 - Click a column heading to sort; drag a heading's edge to change its width.
 - Select a channel to edit its fields at the right. **Receive as** sets the mode and filter used for that channel.
-- Select several (Shift or Command click, Shift or Ctrl click on Windows and Linux) to tick or untick them for scanning, delete them, or put them in a group. **Add to group** makes the group if it is new.
+- **Tone filter**, under the tone field, makes that channel heard only with its tone, code or NAC while **TSQL** is on. The tick beside each tone in the list does the same.
+- Select several (Shift or Command click, Shift or Ctrl click on Windows and Linux) to tick or untick them for scanning or their tone filter, delete them, or put them in a group. **Add to group** makes the group if it is new.
 - Double-click a channel to tune the radio to it.
 - **Groups ▾** is the groups editor: every group you made, with how many channels are in it. Pick one to show its channels, rename it or delete it. **New group** makes an empty group, which stays until you delete it; to fill it, select channels and tick it at the right. Deleting a group leaves its channels stored.
 - **Duplicates** lists the channels stored more than once, set by set. Choose what counts as the same channel; **Select the extras** selects all but the fullest of each set, ready for Delete. Nothing is deleted until you press Delete.
 
 ## What is not used yet
 
-A stored tone or code (PL, DPL, NAC, color code) is shown on the display but is not yet used to decide what the scan stops on.
+A DMR color code in the tone field is shown on the display but is not used to decide what is heard. PL tones, DCS codes and P25 NACs are, with the tone filter and **TSQL** (see **Tone squelch (TSQL)**).
 
 # Scanning and searching
 

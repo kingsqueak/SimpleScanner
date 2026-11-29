@@ -43,6 +43,10 @@
 //                                      change of state and every call, with a line every 5 s; the ticked talkgroups are
 //                                      followed (talkgroups not stored too), or with --all every one. --iq records the
 //                                      control channel as `record` does
+//   rsp-bench tsql [seconds] [squelch dB] [filter] [off]
+//                                      TSQL on a Multi Monitor scan of this radio's ticked groups: each tone, code or NAC
+//                                      heard, against the channel's tone field; "filter" filters every readable tone;
+//                                      "off" runs it with TSQL off, to compare the processor time
 //   rsp-bench record <MHz> <seconds> <file>
 //                                      one 12.5 kHz channel's complex baseband, 48 kHz, as interleaved 32-bit float I/Q,
 //                                      with <file>.txt beside it: frequency, start time, sample rate, gain
@@ -413,6 +417,81 @@ if (args.Length >= 3 && args[0] == "multi")
     {
         foreach (var rx in rxs) rx.Dispose();
     }
+    return;
+}
+
+if (args.Length >= 1 && args[0] == "tsql")
+{
+    // rsp-bench tsql [seconds] [squelch dB] [filter]: TSQL on a Multi Monitor scan of the stored channels ticked for
+    // scanning in the groups this radio has ticked (settings and database honour SIMPLESCANNER_DATA). Each time a slot's
+    // tone, code or NAC is heard it is printed against what the channel's tone field says. "filter": every channel with a
+    // tone field the receiver can read is filtered by it (as if its tone filter were ticked); whether each such stop is
+    // heard or held back is printed with it.
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    bool filter = args.Contains("filter"), tsqlOff = args.Contains("off");
+    var rest = args.Where(a => a != "filter" && a != "off").ToArray();
+    int seconds = rest.Length > 1 ? int.Parse(rest[1]) : 60;
+    double squelch = rest.Length > 2 ? double.Parse(rest[2], inv) : -95;
+    var src = NewSource();
+    var settings = Settings.Load();
+    string serial = src.Radio?.Serial ?? src.Serial ?? "";
+    var groups = settings.Radios.TryGetValue(serial, out var mine) ? mine.Groups ?? [] : [];
+    var store = MemoryStore.Load();
+    var members = store.Channels.Where(c => c.Scan && groups.Any(g => MemoryStore.InGroup(c, g))).ToList();
+    if (filter)
+        foreach (var c in members) c.ToneSquelch = ToneCode.Parse(c.Tone, c.Format) is not null;
+    var list = members.GroupBy(c => Math.Round(c.FrequencyHz / 100)).OrderBy(g => g.First().FrequencyHz).Select(g =>
+    {
+        var c = g.First();
+        var band = BandPlan.Find(c.FrequencyHz);
+        return new ScanChannel(string.Join(" / ", g.Select(x => x.Name).Distinct().Take(3)), c.FrequencyHz, c.Mode ?? band.Mode,
+            c.BandwidthHz ?? band.BandwidthHz, ToneCode.WantedOf(g));
+    }).ToList();
+    var stored = members.GroupBy(c => Math.Round(c.FrequencyHz / 100))
+        .ToDictionary(g => g.Key, g => string.Join(" / ", g.Select(x => x.Tone ?? "-").Distinct().Take(4)));
+    using var rx = new Receiver(src, playAudio: false) { MultiMonitor = true, ToneSquelch = !tsqlOff };
+    rx.SquelchDb = squelch;
+    rx.AutoSquelch = autoSquelch;
+    rx.Start();
+    Thread.Sleep(1500);
+    rx.StartScan(list);
+    Console.WriteLine($"{src.Description}: groups {string.Join(", ", groups)}; {list.Count} frequencies ({list.Count(c => c.Tones is not null)} filtered) in {rx.ScanWindows} windows, squelch {squelch} dB, TSQL {(tsqlOff ? "off" : "on")}{(filter ? ", every readable tone filtered" : "")}");
+    var sw = Stopwatch.StartNew();
+    var seen = new Dictionary<int, string>();
+    int agree = 0, differ = 0;
+    double nextReport = 10;
+    var lastHeard = new Dictionary<double, string>();
+    while (sw.Elapsed.TotalSeconds < seconds)
+    {
+        Thread.Sleep(20);
+        var slots = rx.Slots;
+        for (int k = 0; k < slots.Count; k++)
+        {
+            var x = slots[k];
+            string key = x.Holding ? $"{x.FrequencyHz} {x.Heard} {x.SquelchOpen}" : "";
+            if (seen.TryGetValue(k, out var was) && was == key) continue;
+            seen[k] = key;
+            if (!x.Holding || x.Channel is null) continue;
+            string tone = stored.GetValueOrDefault(Math.Round(x.FrequencyHz / 100), "-");
+            if (x.Heard is { } h)
+            {
+                string hs = h.ToString();
+                if (!lastHeard.TryGetValue(x.FrequencyHz, out var lh) || lh != hs)
+                {
+                    lastHeard[x.FrequencyHz] = hs;
+                    bool same = tone.Split(" / ").Any(t => ToneCode.Parse(t, h.Kind == ToneKind.Nac ? "P25" : null) == h);
+                    if (same) agree++; else differ++;
+                    Console.WriteLine($"  {sw.Elapsed.TotalSeconds,5:F1} s  slot {k}  {x.FrequencyHz / 1e6:F4}  {x.Channel.Name,-28}  heard {hs,-12} stored {tone,-24} {(same ? "agrees" : "DIFFERS")}{(x.Channel.Tones is not null ? (x.SquelchOpen ? "  filtered: HEARD" : "  filtered: held back") : "")}  {x.LevelDb:F0} dB");
+                }
+            }
+        }
+        if (sw.Elapsed.TotalSeconds < nextReport) continue;
+        nextReport += 10;
+        var (busy, slowest) = rx.TakeDspTiming();
+        Console.WriteLine($"  {sw.Elapsed.TotalSeconds,5:F0} s  {rx.ScanPasses} passes, {rx.DroppedBlocks} dropped, DSP {busy * 100:F0}% slowest {slowest:F1} ms, holding {string.Join(", ", rx.Slots.Where(s => s.Holding).Select(s => $"{s.FrequencyHz / 1e6:F4}{(s.SquelchOpen ? "" : " (quiet)")}"))}");
+    }
+    Console.WriteLine($"tones heard: {agree} agree with the tone field, {differ} differ; {rx.DroppedBlocks} blocks dropped");
+    rx.Stop();
     return;
 }
 

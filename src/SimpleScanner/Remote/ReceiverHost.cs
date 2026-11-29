@@ -169,7 +169,7 @@ internal sealed class ReceiverHost
         var now = rx is Receiver real ? real.ReadStatus()
             : new ReceiverReading(rx.FrequencyHz, rx.Mode, rx.BandwidthHz, rx.LevelDb, rx.SquelchOpen, rx.Blocked, rx.Stereo,
                 rx.Digital, rx.Scanning, rx.ScanListening, rx.ScanChannel, rx.ScanPasses, rx.ScanWindows, rx.AvoidedCount,
-                rx.MultiMonitor, rx.Slots, rx.Trunk);
+                rx.MultiMonitor, rx.Slots, rx.Trunk, rx.Heard);
         var digital = now.Digital;
         var p25 = digital as Digital.P25Status;
         return new ReceiverStatus
@@ -186,6 +186,9 @@ internal sealed class ReceiverHost
             SquelchDb = rx.SquelchDb,
             SquelchEnabled = rx.SquelchEnabled,
             AutoSquelch = rx.AutoSquelch,
+            ToneSquelch = rx.ToneSquelch,
+            ToneFilter = rx.ToneFilter,
+            Heard = now.Heard,
             Stereo = now.Stereo,
             StereoEnabled = rx.StereoEnabled,
             DigitalText = digital?.ToString(),

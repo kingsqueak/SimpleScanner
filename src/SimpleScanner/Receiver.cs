@@ -13,7 +13,8 @@ using SimpleScanner.Trunk;
 namespace SimpleScanner;
 
 /// <summary>A channel to visit in a scan.</summary>
-public sealed record ScanChannel(string Name, double FrequencyHz, Mode Mode, double BandwidthHz);
+/// <param name="Tones">With TSQL on: what the channel must carry to be heard (any of these tones, codes or NACs); null for anything.</param>
+public sealed record ScanChannel(string Name, double FrequencyHz, Mode Mode, double BandwidthHz, ToneCode[]? Tones = null);
 
 /// <summary>
 /// One of the four slots of Multi Monitor, as a display shows it: its seat (0 to 3: 33% left, 33% right,
@@ -21,7 +22,7 @@ public sealed record ScanChannel(string Name, double FrequencyHz, Mode Mode, dou
 /// is open and what digital signal is on it. Plain values, so that it can be sent to another program.
 /// </summary>
 public sealed record SlotStatus(int Seat, bool Holding, ScanChannel? Channel, double FrequencyHz, Mode Mode, double BandwidthHz,
-    double LevelDb, bool SquelchOpen, string? Digital, bool Encrypted, bool NothingToHear)
+    double LevelDb, bool SquelchOpen, string? Digital, bool Encrypted, bool NothingToHear, ToneCode? Heard = null)
 {
     /// <summary>A slot that holds nothing.</summary>
     public static SlotStatus Empty(int seat) => new(seat, false, null, 0, Mode.Nfm, 0, -140, false, null, false, false);
@@ -33,7 +34,8 @@ public sealed record SlotStatus(int Seat, bool Holding, ScanChannel? Channel, do
 /// </summary>
 internal sealed record ReceiverReading(double FrequencyHz, Mode Mode, double BandwidthHz, double LevelDb, bool SquelchOpen,
     bool Blocked, bool Stereo, IDigitalStatus? Digital, bool Scanning, bool ScanListening, ScanChannel? ScanChannel,
-    long ScanPasses, int ScanWindows, int AvoidedCount, bool MultiMonitor, IReadOnlyList<SlotStatus> Slots, Trunk.TrunkStatus? Trunk);
+    long ScanPasses, int ScanWindows, int AvoidedCount, bool MultiMonitor, IReadOnlyList<SlotStatus> Slots, Trunk.TrunkStatus? Trunk,
+    ToneCode? Heard = null);
 
 /// <summary>
 /// The receiver: a radio, one channel taken out of its wide IQ stream, squelch and the speaker.
@@ -60,6 +62,11 @@ internal sealed record ReceiverReading(double FrequencyHz, Mode Mode, double Ban
 /// channel the radio stays on the window and the window is looked over again a few times a second, so
 /// that a new signal takes a free slot. A slot keeps its channel for <see cref="MultiHangSeconds"/> after
 /// the signal has gone, to catch the reply. The scan moves on when every slot is free.
+///
+/// Tone squelch (<see cref="ToneSquelch"/>, the TSQL button): a channel that asks for a CTCSS tone, a DCS code or a P25 NAC
+/// (<see cref="ScanChannel.Tones"/>, <see cref="ToneFilter"/>) is heard only while its signal carries one of them; any other
+/// is heard as before. A scan that stops on such a channel waits a moment for the tone (silent meanwhile), and leaves if
+/// it does not come. With TSQL off every signal is heard, and no tone is decoded.
 ///
 /// Trunk mode (Receiver.Trunk.cs): the receiver follows a trunked P25 site, its control channel and the calls it grants;
 /// with Multi Monitor on, up to four calls at once, each in a slot and seat of its own.
@@ -326,6 +333,79 @@ public sealed partial class Receiver : IReceiver
     public Mode Mode => Main.Channel.Mode;
     public double BandwidthHz => Main.Channel.BandwidthHz;
 
+    /// <summary>
+    /// TSQL: CTCSS and DCS are decoded, and a channel that asks for a tone, code or NAC is heard only when its signal
+    /// carries it. Off, everything is heard whatever it carries. Not used in trunk mode.
+    /// </summary>
+    public bool ToneSquelch
+    {
+        get => _toneSquelch;
+        set
+        {
+            lock (_cfg)
+            {
+                if (value == _toneSquelch) return;
+                _toneSquelch = value;
+                foreach (var s in _slots)
+                {
+                    s.ToneOn = value;
+                    s.Tone.Reset();
+                }
+            }
+        }
+    }
+    private volatile bool _toneSquelch;
+
+    /// <summary>
+    /// What the channel tuned by hand asks of TSQL (see <see cref="ScanChannel.Tones"/>): null for anything. Set it after
+    /// the frequency. A scan's channels bring their own.
+    /// </summary>
+    public ToneCode[]? ToneFilter
+    {
+        get => _toneFilter;
+        set
+        {
+            lock (_cfg)
+            {
+                _toneFilter = value is { Length: > 0 } ? value : null;
+                if (_scan == ScanState.Off && _trunk is null) _slots[0].Tones = _toneFilter;
+            }
+        }
+    }
+    private ToneCode[]? _toneFilter;
+
+    /// <summary>The tone, code or NAC heard on the channel now: a P25 signal's NAC, or (with TSQL on) a CTCSS tone or DCS code.</summary>
+    public ToneCode? Heard
+    {
+        get
+        {
+            lock (_cfg) return HeardLocked(Main);
+        }
+    }
+
+    // A digital signal carries no CTCSS or DCS: what the tone decoder makes of one is nothing. Nor is what it makes of
+    // the noise after a signal has gone: a tone is heard only while the squelch is open.
+    private static ToneCode? HeardLocked(MonitorSlot s) =>
+        s.DigitalVoice.Status is P25Status p ? new ToneCode(ToneKind.Nac, p.Nac)
+        : s.CarrierOpen && s.DigitalVoice.Status is null && s.ToneOn && s.Channel.Mode == Mode.Nfm ? s.Tone.Detected : null;
+
+    // TSQL is on and the slot's channel asks for a tone, code or NAC.
+    private bool ToneWantedLocked(MonitorSlot s) => _toneSquelch && _trunk is null && s.Tones is { Length: > 0 };
+
+    // The slot's signal carries one of the tones, codes or NACs its channel asks for.
+    private static bool ToneMatchedLocked(MonitorSlot s)
+    {
+        foreach (var t in s.Tones!)
+        {
+            if (t.Kind == ToneKind.Nac)
+            {
+                if (s.DigitalVoice.Status is P25Status p && p.Nac == t.Value) return true;
+            }
+            else if (s.DigitalVoice.Status is null && s.Tone.Hears(t)) return true;
+        }
+        return false;
+    }
+
     /// <summary>The digital signal on the channel now (P25, DMR, NXDN, D-STAR or System Fusion), or null for none.</summary>
     public IDigitalStatus? Digital => ShownDigital;
     /// <summary>False when the digital voice library could not be loaded.</summary>
@@ -414,6 +494,10 @@ public sealed partial class Receiver : IReceiver
     public double SilentDigitalLookSeconds { get; set; } = 0.4;
     /// <summary>How long a skipped channel is passed by.</summary>
     public double ScanSkipSeconds { get; set; } = 10;
+    /// <summary>TSQL: how long a scan stopped on a channel waits for the tone, code or NAC it asks for.</summary>
+    public double ToneWaitSeconds { get; set; } = 0.6;
+    /// <summary>TSQL: how long a channel whose signal did not carry what it asks for is passed by.</summary>
+    public double WrongToneSkipSeconds { get; set; } = 5;
     /// <summary>
     /// The longest a scan stays on one channel before it carries on, signal or no signal; null is
     /// no limit, and it stays until the signal drops. In Multi Monitor it is the longest stay in one
@@ -504,6 +588,7 @@ public sealed partial class Receiver : IReceiver
                         s.Squelch.Enabled = first.Squelch.Enabled;
                         s.Squelch.Auto = first.Squelch.Auto;
                         s.Channel.StereoEnabled = first.Channel.StereoEnabled;
+                        s.ToneOn = first.ToneOn;
                     }
                     _slots = [first, .. made];
                     made = null;
@@ -574,7 +659,7 @@ public sealed partial class Receiver : IReceiver
                 }
                 var digital = s.DigitalVoice.Status;
                 list[k] = new SlotStatus(k, true, null, s.FrequencyHz, s.Channel.Mode, s.Channel.BandwidthHz, s.Level, !trunk.LaneHanging(k),
-                    digital?.ToString(), digital?.Encrypted ?? false, digital?.NothingToHear ?? false);
+                    digital?.ToString(), digital?.Encrypted ?? false, digital?.NothingToHear ?? false, HeardLocked(s));
             }
             return list;
         }
@@ -592,7 +677,7 @@ public sealed partial class Receiver : IReceiver
             var digital = s.DigitalVoice.Status;
             list[k] = new SlotStatus(k, true, channel, s.FrequencyHz, s.Channel.Mode, s.Channel.BandwidthHz,
                 multi ? s.Level : Volatile.Read(ref _level), s.SquelchOpen, digital?.ToString(),
-                digital?.Encrypted ?? false, digital?.NothingToHear ?? false);
+                digital?.Encrypted ?? false, digital?.NothingToHear ?? false, HeardLocked(s));
         }
         return list;
     }
@@ -611,7 +696,7 @@ public sealed partial class Receiver : IReceiver
             return new ReceiverReading(main.FrequencyHz, main.Channel.Mode, main.Channel.BandwidthHz, Volatile.Read(ref _level),
                 SquelchOpen, _slots[0].Blocked, main.Channel.Stereo, ShownDigital,
                 _scan != ScanState.Off, ScanListening, ScanChannelLocked(), Interlocked.Read(ref _passes), _plan.Count,
-                AvoidedCountLocked(), _multi, SlotsLocked(), TrunkStatusLocked());
+                AvoidedCountLocked(), _multi, SlotsLocked(), TrunkStatusLocked(), HeardLocked(main));
         }
     }
 
@@ -831,7 +916,7 @@ public sealed partial class Receiver : IReceiver
                 // The one channel: it stays the first slot's, between channels too.
                 slot.State = SlotState.Free;
                 slot.ScanIndex = -1;
-                slot.SquelchOpen = false;
+                slot.SquelchOpen = slot.CarrierOpen = false;
             }
             else if (slot.State != SlotState.Leaving || retune) FreeLocked(slot);     // one still fading goes on where the radio has not moved
         }
@@ -1040,6 +1125,8 @@ public sealed partial class Receiver : IReceiver
         slot.ScanSawSignal = false;
         slot.Quiet = false;
         slot.Level = -140;
+        slot.Tones = ch.Tones;
+        slot.ToneHeard = false;
     }
 
     // Multi Monitor: candidates go to free slots, lowest first. With none free, the slot that has been quiet
@@ -1089,7 +1176,7 @@ public sealed partial class Receiver : IReceiver
         }
         slot.State = SlotState.Leaving;
         slot.ScanIndex = -1;
-        slot.SquelchOpen = false;
+        slot.SquelchOpen = slot.CarrierOpen = false;
         slot.Quiet = false;
     }
 
@@ -1097,7 +1184,7 @@ public sealed partial class Receiver : IReceiver
     {
         slot.State = SlotState.Free;
         slot.ScanIndex = -1;
-        slot.SquelchOpen = false;
+        slot.SquelchOpen = slot.CarrierOpen = false;
         slot.Quiet = false;
         slot.Level = -140;
         slot.Sound.Leave();
@@ -1177,7 +1264,8 @@ public sealed partial class Receiver : IReceiver
     }
 
     /// <summary>One block's worth of a slot's part in a scan. Returns whether the audio may pass.</summary>
-    private bool ScanStepLocked(MonitorSlot slot, int seat, double level, bool open, double seconds)
+    // With TSQL, wanted: the channel asks for a tone, code or NAC; matched: its signal carries one of them.
+    private bool ScanStepLocked(MonitorSlot slot, int seat, double level, bool open, bool wanted, bool matched, double seconds)
     {
         slot.ScanTimer += seconds;
         switch (slot.State)
@@ -1236,10 +1324,33 @@ public sealed partial class Receiver : IReceiver
                     NextWindowLocked();
                     return false;
                 }
-                bool silent = open && slot.DigitalVoice.Status is { NothingToHear: true };
-                if (open && slot.DigitalVoice.Status is { NothingToHear: false }) slot.ScanHeardVoice = true;
-                slot.Quiet = !open || silent;
-                if (open && !silent) slot.ScanTimer = 0;
+                // TSQL: a channel that asks for a tone, code or NAC is listened to only while its signal carries one. At a
+                // new stop the decoder is given a moment (the sound held back meanwhile); if by then the signal has not
+                // carried it, it is someone else's: leave it, and pass it by for a while if it is still on. Once heard, the
+                // hang time runs whenever it is not, as if the squelch were shut.
+                bool live = open;
+                if (wanted)
+                {
+                    if (open && matched) slot.ToneHeard = true;
+                    if (!slot.ToneHeard)
+                    {
+                        if (slot.ListenTime < ToneWaitSeconds)
+                        {
+                            slot.Quiet = false;
+                            slot.ScanTimer = 0;
+                            return open;
+                        }
+                        if (open && slot.ScanIndex >= 0) _skipUntil[slot.ScanIndex] = _scanClock + WrongToneSkipSeconds;
+                        if (_multi) ReleaseLocked(slot);
+                        else NextCandidateLocked(slot);
+                        return false;
+                    }
+                    live = open && matched;
+                }
+                bool silent = live && slot.DigitalVoice.Status is { NothingToHear: true };
+                if (live && slot.DigitalVoice.Status is { NothingToHear: false }) slot.ScanHeardVoice = true;
+                slot.Quiet = !live || silent;
+                if (live && !silent) slot.ScanTimer = 0;
                 else if (slot.ScanTimer >= (silent && !slot.ScanHeardVoice ? SilentDigitalLookSeconds : _multi ? MultiHangSeconds : ScanHangSeconds))
                 {
                     if (silent && slot.ScanIndex >= 0)
@@ -1327,7 +1438,7 @@ public sealed partial class Receiver : IReceiver
         }
         foreach (var s in _slots)
         {
-            s.SquelchOpen = false;
+            s.SquelchOpen = s.CarrierOpen = false;
             s.DigitalVoice.ClearStatus();
         }
         Volatile.Write(ref _level, -140);
@@ -1533,14 +1644,19 @@ public sealed partial class Receiver : IReceiver
         bool open = slot.Squelch.Update(level, seconds, slot.Channel.Roughness, slot.Channel.RoughnessLimit) && !slot.Blocked;
         // A trunked voice channel needs no squelch: only its decoded speech is heard.
         if (slot.DigitalVoice.DigitalOnly) open = !slot.Blocked;
-        if (_scan != ScanState.Off && slot.State != SlotState.Free) open = ScanStepLocked(slot, seat, level, open, seconds);
-        slot.SquelchOpen = open;
+        bool wanted = ToneWantedLocked(slot), matched = wanted && ToneMatchedLocked(slot);
+        if (_scan != ScanState.Off && slot.State != SlotState.Free) open = ScanStepLocked(slot, seat, level, open, wanted, matched, seconds);
+        // TSQL: the sound is let through only while the signal carries the tone, code or NAC the channel asks for. The
+        // decoders go by the squelch alone, so that they find it.
+        bool heard = open && (!wanted || matched);
+        slot.CarrierOpen = open;
+        slot.SquelchOpen = heard;
         // Is there P25, DMR, NXDN, D-STAR or System Fusion on the channel? If so its decoded speech takes the place of the analogue audio.
         // (A slot let go in this block while it could be heard keeps its speech for the fade.)
         if (count > 0)
             slot.DigitalVoice.Process(open || slot.State == SlotState.Leaving, _scan != ScanState.Off && slot.State is SlotState.Look or SlotState.Settle,
                 slot.Channel.Mode, slot.Left, slot.Right, count);
-        slot.Sound.Give(slot.Left.AsSpan(0, count), slot.Right.AsSpan(0, count), open);
+        slot.Sound.Give(slot.Left.AsSpan(0, count), slot.Right.AsSpan(0, count), heard);
         return true;
     }
 }

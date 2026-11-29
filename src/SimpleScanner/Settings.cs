@@ -21,6 +21,8 @@ public sealed class RadioSettings
     public double SquelchDb { get; set; } = -100;
     public bool SquelchOn { get; set; } = true;
     public bool AutoSquelch { get; set; }
+    /// <summary>TSQL: channels whose tone filter is ticked are heard only with their tone, code or NAC.</summary>
+    public bool ToneSquelch { get; set; }
     public double Volume { get; set; } = 0.5;
     /// <summary>Where this radio's sound sits between the left (-1) and the right (1) speaker.</summary>
     public double Pan { get; set; }

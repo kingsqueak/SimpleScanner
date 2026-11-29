@@ -130,8 +130,14 @@
             <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding Format}"
                      ToolTip.Tip="What is sent, as a note for the display: FMN, P25, DMR, NXDN. Digital voice is recognised by itself whatever is written here." />
             <TextBlock Grid.Row="6" Text="Tone / code" Classes="label" />
-            <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding Tone}"
-                     ToolTip.Tip="CTCSS tone, DCS code, P25 NAC or DMR colour code, as a note for the display. The scanner does not yet use it to filter what it stops on." />
+            <StackPanel Grid.Row="6" Grid.Column="1" Spacing="4">
+              <TextBox Text="{Binding Tone}"
+                       ToolTip.Tip="CTCSS tone (136.5 PL), DCS code (125 DPL), P25 NAC (293 NAC) or DMR colour code. With the tone filter ticked and TSQL on, the channel is heard only when its signal carries this tone, code or NAC." />
+              <CheckBox IsChecked="{Binding ToneSquelch}" Content="Tone filter" MinHeight="0"
+                        ToolTip.Tip="With TSQL on (by the squelch), hear this channel only when its signal carries the tone, code or NAC above; anything else on the frequency is ignored. Off, or with TSQL off, it is heard whatever it carries. Where several stored channels share a frequency, it is filtered only if every one of them has its tone filter ticked." />
+              <TextBlock Text="{Binding ToneNote}" Classes="label" TextWrapping="Wrap" FontSize="11"
+                         IsVisible="{Binding ToneNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
             <TextBlock Grid.Row="7" Text="Callsign" Classes="label" />
             <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding Callsign}" ToolTip.Tip="The FCC licence's callsign" />
             <TextBlock Grid.Row="8" Text="Input" Classes="label" />
@@ -156,6 +162,12 @@
                       ToolTip.Tip="Untick the selected channels: they stay stored but the scan passes them by" />
               <Button Classes="seg" Content="Delete" Command="{Binding DeleteSelectedCommand}" Margin="12,0,0,0"
                       ToolTip.Tip="Remove the selected channels altogether" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button Classes="seg" Content="Tone filter" Command="{Binding ToneSelectedCommand}"
+                      ToolTip.Tip="Tick the tone filter of the selected channels: with TSQL on, each is heard only when its signal carries its tone, code or NAC" />
+              <Button Classes="seg" Content="No tone filter" Command="{Binding UntoneSelectedCommand}"
+                      ToolTip.Tip="Untick the tone filter of the selected channels: they are heard whatever their signal carries" />
             </StackPanel>
 
             <TextBlock Text="Groups" FontWeight="SemiBold" Margin="0,6,0,0" />
@@ -294,7 +306,11 @@
             <TextBlock Grid.Column="4" Text="{Binding Description}" />
             <TextBlock Grid.Column="5" Text="{Binding Tag}" />
             <TextBlock Grid.Column="6" Text="{Binding Format}" />
-            <TextBlock Grid.Column="7" Text="{Binding Tone}" />
+            <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="2">
+              <CheckBox IsChecked="{Binding ToneSquelch}" MinWidth="0" MinHeight="0"
+                        ToolTip.Tip="Tone filter: with TSQL on, heard only when its signal carries this tone, code or NAC" />
+              <TextBlock Text="{Binding Tone}" />
+            </StackPanel>
             <TextBlock Grid.Column="8" Text="{Binding Groups}" Foreground="{DynamicResource TextMuted}" />
             <!-- In the duplicate checker: a line over the first channel of each set, and the fields that have no column -->
             <Border Grid.ColumnSpan="9" Height="2" VerticalAlignment="Top" Margin="-8,-1,-8,0" IsVisible="{Binding FirstOfSet}"

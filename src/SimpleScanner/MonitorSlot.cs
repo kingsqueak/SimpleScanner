@@ -32,10 +32,14 @@ internal sealed class MonitorSlot : IDisposable
     {
         Channel = new ChannelReceiver(sampleRate);
         Channel.SetOffset(OffsetHz);
-        Channel.DiscriminatorTap = d => DigitalVoice.Feed(d, Channel.DiscriminatorHzPerUnit);
+        Channel.DiscriminatorTap = d =>
+        {
+            DigitalVoice.Feed(d, Channel.DiscriminatorHzPerUnit);
+            if (ToneOn) Tone.Feed(d, Channel.DiscriminatorHzPerUnit);
+        };
         Channel.BasebandTap = (re, im) =>
         {
-            if (Channel.Mode == Mode.Nfm) DigitalVoice.FeedBaseband(re, im, SquelchOpen);
+            if (Channel.Mode == Mode.Nfm) DigitalVoice.FeedBaseband(re, im, CarrierOpen);
         };
     }
 
@@ -43,14 +47,21 @@ internal sealed class MonitorSlot : IDisposable
     public Squelch Squelch { get; } = new();
     // Digital voice, all on the DSP thread under _cfg (but its status and availability).
     public DigitalVoice DigitalVoice { get; } = new();
+    // CTCSS and DCS, decoded while TSQL is on (ToneOn), on the DSP thread under _cfg.
+    public ToneDecoder Tone { get; } = new();
+    public bool ToneOn { get; set; }
+    /// <summary>What TSQL asks of the channel: one of these tones, codes or NACs; null for anything.</summary>
+    public ToneCode[]? Tones { get; set; }
 
     // Where it is.
     public double FrequencyHz { get; set; } = 162_400_000;
     public double OffsetHz { get; set; } = ScanPlan.SingleOffsetHz;
     public bool Blocked { get; set; }
 
-    // What it is doing.
+    // What it is doing: its sound is let through (the squelch open, and with TSQL the tone or NAC wanted heard); the
+    // squelch alone is open (what the digital voice decoders go by).
     public bool SquelchOpen { get; set; }
+    public bool CarrierOpen { get; set; }
     // Its own level meter, in dB: up at once, down slowly.
     public double Level { get; set; } = -140;
     // One block of its audio, as the channel and the digital voice leave it.
@@ -69,12 +80,15 @@ internal sealed class MonitorSlot : IDisposable
     public double ListenTime { get; set; }
     public bool ScanSawSignal { get; set; }
     public bool ScanHeardVoice { get; set; }
+    // With TSQL: the tone or NAC wanted has been heard since the scan stopped here.
+    public bool ToneHeard { get; set; }
 
     // The channel moved: what the squelch and the noise measure have seen is of the old one.
     public void ResetSquelch()
     {
         Squelch.Reset();
         Channel.ResetRoughness();
+        Tone.Reset();
     }
 
     // The channel changed or its signal went: whatever the decoder was following is over.

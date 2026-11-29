@@ -617,6 +617,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         RefreshMemories();
         foreach (var r in RadioList) r.StoreChanged();
+        // A tone filter ticked or a tone changed is taken up by the scans at once.
+        Rescan();
     }
 
     private int _diskTicks;
@@ -688,13 +690,14 @@ public sealed partial class MainViewModel : ObservableObject
         Tune(value.Channel);
     }
 
-    private static ScanChannel ToScan(MemoryChannel c)
+    // tones: what TSQL asks of the frequency (see ToneCode.WantedOf).
+    private static ScanChannel ToScan(MemoryChannel c, ToneCode[]? tones = null)
     {
         var band = BandPlan.Find(c.FrequencyHz);
         var mode = c.Mode ?? band.Mode;
         double width = c.BandwidthHz ?? (mode == band.Mode ? band.BandwidthHz
             : mode switch { Mode.Am => BandPlan.AmAir, Mode.Wfm => BandPlan.Wfm, _ => BandPlan.NfmWide });
-        return new ScanChannel(c.Name, c.FrequencyHz, mode, width);
+        return new ScanChannel(c.Name, c.FrequencyHz, mode, width, tones);
     }
 
     /// <summary>The output devices present now, keeping the choice if it is still there.</summary>
@@ -827,11 +830,14 @@ public sealed partial class MainViewModel : ObservableObject
                 _scanLists.Remove(radio);
                 continue;
             }
-            if (_scanLists.TryGetValue(radio, out var had) && had.Select(c => c.FrequencyHz).SequenceEqual(list.Select(c => c.FrequencyHz))) continue;
+            if (_scanLists.TryGetValue(radio, out var had) && had.Select(ScanKey).SequenceEqual(list.Select(ScanKey))) continue;
             _scanLists[radio] = list;
             radio.StartScan(members, list);
         }
     }
+
+    // What makes two scan lists the same: their frequencies, and what TSQL asks of each.
+    private static string ScanKey(ScanChannel c) => $"{c.FrequencyHz} {string.Join(",", c.Tones ?? [])}";
 
     /// <summary>
     /// What a radio scans: the ticked stored channels of its own groups, and the scan list made from them
@@ -842,7 +848,9 @@ public sealed partial class MainViewModel : ObservableObject
         var groups = GroupsOf(radio);
         var members = _memories.Channels.Where(c => c.Scan && groups.Any(g => MemoryStore.InGroup(c, g))).ToList();
         if (members.Count == 0) return null;
-        var list = members.GroupBy(c => Math.Round(c.FrequencyHz / 100)).OrderBy(g => g.First().FrequencyHz).Select(g => ToScan(g.First())).ToList();
+        // A frequency's channels in the scan decide what TSQL asks of it: only those, since only they are shown there.
+        var list = members.GroupBy(c => Math.Round(c.FrequencyHz / 100)).OrderBy(g => g.First().FrequencyHz)
+            .Select(g => ToScan(g.First(), ToneCode.WantedOf(g))).ToList();
         return (members, list);
     }
 

@@ -33,7 +33,8 @@ public sealed class MemoryChannel
     public Mode? Mode { get; set; }
     public double? BandwidthHz { get; set; }
 
-    // What is known about the channel. Shown on the display; none of it changes how it is received.
+    // What is known about the channel. Shown on the display; none of it changes how it is received, except the tone
+    // when its tone filter is ticked.
     /// <summary>Who it belongs to: a town, an agency, a category of business.</summary>
     public string? Agency { get; set; }
     public string? Description { get; set; }
@@ -43,6 +44,11 @@ public sealed class MemoryChannel
     public string? Format { get; set; }
     /// <summary>Tone or digital code: "136.5 PL", "125 DPL", "293 NAC", "CC 7 TG 500 SL 1".</summary>
     public string? Tone { get; set; }
+    /// <summary>
+    /// With TSQL on, this channel is heard only when its signal carries the tone, code or NAC in <see cref="Tone"/>
+    /// (see <see cref="ToneCode.Parse"/>). Off, or with a tone field that names none, it is heard whatever it carries.
+    /// </summary>
+    public bool ToneSquelch { get; set; }
     /// <summary>The FCC licence's callsign.</summary>
     public string? Callsign { get; set; }
     /// <summary>The repeater's input frequency, when there is one.</summary>
@@ -126,6 +132,7 @@ public sealed class MemoryStore
                     [
                         c.Name, c.FrequencyHz, c.Scan ? 1 : 0, JsonSerializer.Serialize(c.Groups, Json), c.Mode?.ToString(), c.BandwidthHz,
                         c.Agency, c.Description, c.Tag, c.Format, c.Tone, c.Callsign, c.InputHz, c.StationClass, c.Location, c.ImportKey,
+                        c.ToneSquelch ? 1 : 0,
                     ];
                     for (int i = 0; i < row.Length; i++)
                     {
@@ -161,7 +168,7 @@ public sealed class MemoryStore
     // ---- the database -------------------------------------------------------------------------
 
     private const string Columns =
-        "name, frequency_hz, scan, groups, mode, bandwidth_hz, agency, description, tag, format, tone, callsign, input_hz, station_class, location, import_key";
+        "name, frequency_hz, scan, groups, mode, bandwidth_hz, agency, description, tag, format, tone, callsign, input_hz, station_class, location, import_key, tone_squelch";
 
     // One row per channel; its groups are a JSON list of names. Every change to the table, by this
     // program or by anything else (the sqlite3 tool), counts up "channels_changes" in meta, which
@@ -170,7 +177,8 @@ public sealed class MemoryStore
         CREATE TABLE IF NOT EXISTS channels (
             id INTEGER PRIMARY KEY, name TEXT NOT NULL, frequency_hz REAL NOT NULL, scan INTEGER NOT NULL DEFAULT 1,
             groups TEXT NOT NULL DEFAULT '[]', mode TEXT, bandwidth_hz REAL, agency TEXT, description TEXT, tag TEXT,
-            format TEXT, tone TEXT, callsign TEXT, input_hz REAL, station_class TEXT, location TEXT, import_key TEXT);
+            format TEXT, tone TEXT, callsign TEXT, input_hz REAL, station_class TEXT, location TEXT, import_key TEXT,
+            tone_squelch INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
         INSERT OR IGNORE INTO meta (key, value) VALUES ('channels_changes', 0);
         CREATE TRIGGER IF NOT EXISTS channels_added AFTER INSERT ON channels
@@ -197,6 +205,7 @@ public sealed class MemoryStore
             using var cmd = db.CreateCommand();
             cmd.CommandText = Schema;
             cmd.ExecuteNonQuery();
+            AddColumns(db);
             return db;
         }
         catch
@@ -204,6 +213,23 @@ public sealed class MemoryStore
             db.Dispose();
             throw;
         }
+    }
+
+    // Columns added since the table was first made: a database from before gets them, empty.
+    private static void AddColumns(SqliteConnection db)
+    {
+        var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var info = db.CreateCommand())
+        {
+            info.CommandText = "PRAGMA table_info(channels)";
+            using var r = info.ExecuteReader();
+            while (r.Read()) have.Add(r.GetString(1));
+        }
+        if (have.Contains("tone_squelch")) return;
+        using var add = db.CreateCommand();
+        // Not counted as a change to the channels: no channel is any different.
+        add.CommandText = "ALTER TABLE channels ADD COLUMN tone_squelch INTEGER NOT NULL DEFAULT 0";
+        add.ExecuteNonQuery();
     }
 
     private static long Changes(SqliteConnection db)
@@ -242,6 +268,7 @@ public sealed class MemoryStore
                 Mode = Enum.TryParse(Text(4), ignoreCase: true, out Mode mode) ? mode : null, BandwidthHz = Number(5),
                 Agency = Text(6), Description = Text(7), Tag = Text(8), Format = Text(9), Tone = Text(10), Callsign = Text(11),
                 InputHz = Number(12), StationClass = Text(13), Location = Text(14), ImportKey = Text(15),
+                ToneSquelch = !r.IsDBNull(16) && r.GetInt64(16) != 0,
             });
         }
         return list;

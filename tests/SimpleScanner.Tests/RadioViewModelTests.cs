@@ -479,4 +479,36 @@ public class RadioViewModelTests
             await a.TogglePowerCommand.ExecuteAsync(null);
         }
     }
+
+    [Fact]
+    public void TsqlIsKeptPerRadioAndATunedChannelBringsItsToneFilter()
+    {
+        var store = Store(
+            new MemoryChannel { Name = "Fire", FrequencyHz = 154.43e6, Tone = "136.5 PL", ToneSquelch = true },
+            new MemoryChannel { Name = "Shared A", FrequencyHz = 155.1e6, Tone = "100.0 PL", ToneSquelch = true },
+            new MemoryChannel { Name = "Shared B", FrequencyHz = 155.1e6, Tone = "141.3 PL" },
+            new MemoryChannel { Name = "PD", FrequencyHz = 154.665e6, Tone = "826 NAC", Format = "P25", ToneSquelch = true });
+        var vm = Make(new FakeSource(), new RadioSettings { ToneSquelch = true }, store, out var rx);
+        using (rx)
+        {
+            Assert.True(vm.ToneSquelch);
+            Assert.True(rx.ToneSquelch);
+            vm.Tune(store.Channels[0]);
+            Assert.Equal(["PL 136.5"], rx.ToneFilter!.Select(t => t.ToString()));
+            vm.Tune(store.Channels[1]);
+            Assert.Null(rx.ToneFilter);          // Shared B is heard whatever it carries, so the frequency is
+            vm.Tune(store.Channels[3]);
+            Assert.Equal(["NAC 826"], rx.ToneFilter!.Select(t => t.ToString()));
+            vm.FrequencyHz = 162.4e6;            // nothing stored there
+            Assert.Null(rx.ToneFilter);
+
+            vm.Dirty = false;
+            vm.ToggleToneSquelchCommand.Execute(null);
+            Assert.False(rx.ToneSquelch);
+            Assert.True(vm.Dirty);
+            var back = new RadioSettings { ToneSquelch = true };
+            vm.WriteTo(back);
+            Assert.False(back.ToneSquelch);
+        }
+    }
 }

@@ -298,6 +298,7 @@ It needs your own RadioReference account with a Premium subscription: RadioRefer
 Using it:
 
 - Type your user name and password and press **Sign in**. With **Remember user name and password** ticked (as it is to begin with), they are kept, and you are signed in by yourself whenever the window opens, after every restart. Untick it before signing in to keep neither. **Sign out** forgets the password.
+- If RadioReference says the user name or password is not recognised but they work on the website, press **Show** in the password box to see what was really typed. A keyboard set to another layout (a Raspberry Pi starts with a UK one) puts different symbols on some keys, such as `@`, `"` and `#`. Use your RadioReference user name, not your email address. The password is hidden again once you are signed in.
 - Choose a place: type a United States ZIP code and press **Find**, or choose a country, a state or province, and a county. With a ZIP code, each list shows its distance from it.
 - The tree at the left shows what the place has: categories, agencies, and the frequency lists under them. Click a list (a line with no arrow) to see its frequencies at the right.
 - Tick the lists you want, check the group name beside **Load** (it starts as the county's name), and press **Load**.

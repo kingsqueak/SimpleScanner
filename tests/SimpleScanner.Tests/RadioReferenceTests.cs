@@ -399,6 +399,27 @@ public class RadioReferenceTests
     }
 
     [Fact]
+    public async Task A_shown_password_is_hidden_again_after_signing_in_or_out()
+    {
+        var service = new Service { Answer = Answer };
+        var vm = new RadioReferenceViewModel(Store(), new RrClient(new RrCache(":memory:"), service), null, () => "the-key",
+            logins: new MemoryLogins());
+        await vm.OpenAsync();
+        vm.Username = "listener1";
+        vm.Password = "wrong";
+        vm.ShowPassword = true;
+        await vm.SignInCommand.ExecuteAsync(null);
+        Assert.True(vm.ShowPassword);    // still shown after a failure, to look at it again
+        vm.Password = "right";
+        await vm.SignInCommand.ExecuteAsync(null);
+        Assert.True(vm.SignedIn);
+        Assert.False(vm.ShowPassword);
+        vm.ShowPassword = true;
+        vm.SignOutCommand.Execute(null);
+        Assert.False(vm.ShowPassword);
+    }
+
+    [Fact]
     public async Task A_build_with_no_key_says_so_and_asks_nothing()
     {
         var service = new Service { Answer = Answer };

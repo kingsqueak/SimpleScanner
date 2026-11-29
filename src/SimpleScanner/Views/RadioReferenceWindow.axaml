@@ -16,7 +16,13 @@
         <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !SignedIn}">
           <TextBlock Text="RadioReference account" Classes="label" />
           <TextBox Text="{Binding Username}" PlaceholderText="User name" Width="180" />
-          <TextBox Text="{Binding Password}" PlaceholderText="Password" PasswordChar="•" Width="180">
+          <TextBox Text="{Binding Password}" PlaceholderText="Password" PasswordChar="•" Width="200"
+                   RevealPassword="{Binding ShowPassword}">
+            <TextBox.InnerRightContent>
+              <ToggleButton IsChecked="{Binding ShowPassword}" Content="Show" IsTabStop="False"
+                            FontSize="11" Padding="6,0" Margin="0,2,2,2" MinHeight="0" VerticalAlignment="Stretch"
+                            ToolTip.Tip="Show the password as typed, to check what the keyboard sent" />
+            </TextBox.InnerRightContent>
             <TextBox.KeyBindings>
               <KeyBinding Gesture="Enter" Command="{Binding SignInCommand}" />
             </TextBox.KeyBindings>

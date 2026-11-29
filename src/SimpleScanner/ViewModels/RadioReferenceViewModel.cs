@@ -155,6 +155,8 @@ public sealed partial class RadioReferenceViewModel : ObservableObject
 
     [ObservableProperty] private string _username = "";
     [ObservableProperty] private string _password = "";
+    /// <summary>The password box shows what was typed in place of dots (to see what the keyboard really sent). Off again after signing in or out.</summary>
+    [ObservableProperty] private bool _showPassword;
     /// <summary>Keep the user name and password for the next run. Ticked unless the user unticks it.</summary>
     [ObservableProperty] private bool _remember = true;
     [ObservableProperty] private bool _signedIn;
@@ -271,6 +273,7 @@ public sealed partial class RadioReferenceViewModel : ObservableObject
             return;
         }
         SignedIn = true;
+        ShowPassword = false;
         string kept = "";
         if (Remember)
         {
@@ -303,6 +306,7 @@ public sealed partial class RadioReferenceViewModel : ObservableObject
         _client.Auth = null;
         SignedIn = false;
         Password = "";
+        ShowPassword = false;
         AccountText = "";
         Status = "Signed out. What was fetched before stays on this computer and can still be browsed.";
     }

@@ -53,8 +53,12 @@ public sealed class ViewFill : Decorator
     {
         if (Child is not { } child) return default;
         var view = View(availableSize);
+        // Laid out last time at a width it had not been measured for: that is the view's width now.
+        double viewWidth = _arrangedWidth ?? view.Width;
+        _arrangedWidth = null;
         var margin = child.Margin;
-        double w = Math.Max(view.Width, child.MinWidth + margin.Left + margin.Right);
+        double w = Math.Max(viewWidth, child.MinWidth + margin.Left + margin.Right);
+        _measuredWidth = w;
         double h = view.Height;
         // Measured at the height it is given, its docked parts may come out taller than first thought (given more room,
         // a part that was squeezed takes what it wants): a few rounds settle it.
@@ -89,13 +93,27 @@ public sealed class ViewFill : Decorator
         // A part inside may have been measured again on its own since (the deck changing its layout as it is sized), and
         // the panel, held to the size it was given, does not say it now needs more or less: if the height it needs has
         // moved, measure again before it is drawn over something or leaves a gap.
+        // And it may be laid out wider than it was measured, the view having grown since (the Interface size set as the
+        // window opens): its parts, measured for the narrower width (the deck in two rows), would leave gaps.
         double wanted = Math.Max(View(finalSize).Height, LeastHeight(child) + child.Margin.Top + child.Margin.Bottom);
-        if (Math.Abs(wanted - DesiredSize.Height) > 0.5 && ++_remeasures < 4) InvalidateMeasure();
+        bool wider = Math.Abs(finalSize.Width - _measuredWidth) > 0.5;
+        if ((wider || Math.Abs(wanted - DesiredSize.Height) > 0.5) && ++_remeasures < 4)
+        {
+            if (wider) _arrangedWidth = finalSize.Width;
+            InvalidateMeasure();
+        }
         else _remeasures = 0;
+        // Lay its parts out again even when it keeps its size: given the same size as before, Avalonia would skip it, and
+        // a part whose height changed when it was last measured (the deck after the Interface size changed) would keep
+        // its old place and height, leaving a gap or drawing over the next.
+        child.InvalidateArrange();
         child.Arrange(new Rect(finalSize));
         return finalSize;
     }
 
     // Measures asked for in a row by ArrangeOverride: a few at most, so that two layouts can never chase each other.
     private int _remeasures;
+    // The width the child was last measured at, and the one it was then laid out at where they differed.
+    private double _measuredWidth;
+    private double? _arrangedWidth;
 }

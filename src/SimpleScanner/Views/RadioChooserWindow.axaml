@@ -20,7 +20,7 @@
       </ListBox.ItemTemplate>
     </ListBox>
     <TextBlock Classes="label" TextWrapping="Wrap"
-               Text="To change to another later, use Receiver on the Settings tab." />
+               Text="To change to another later, use Receiver on the Radio tab." />
     <Button Classes="seg" Content="Use this receiver" Click="OnUse" IsDefault="True" HorizontalAlignment="Right" />
   </StackPanel>
 </Window>

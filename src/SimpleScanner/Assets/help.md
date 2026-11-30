@@ -49,11 +49,14 @@ The display shows what a scanner shows: the frequency, the channel's name and wh
 
 The button with two arrows shrinks the window to the display alone, with Mute, Scan, Multi, Trunk, Skip and Avoid under it. The same button, or **Full window**, brings the full window back. Each view remembers its own size and place.
 
+- With several radios the small window shows each radio's strip, with its own Scan, Multi, Trunk, Skip and Avoid; the row of buttons under them works the radio selected. The two-arrow button is then at the right end of the tab row.
+- A channel name or description too long for its line is cut short; rest the pointer on it to read the whole of it.
+
 # Tuning and listening
 
 The controls used all the time sit under the display, always in view, in three cards: **Scan**, **Tune** and **Audio**. In a narrow window Tune moves under the other two and keeps its controls on one line.
 
-What is used less, or takes more setting up, is in the tabs below them: **Groups**, **Channels**, **Search**, **Radio** and **Settings**. The **Channel editor** and **?** (Help) at the right end of the tab row open windows of their own.
+What is used less, or takes more setting up, is in the tabs below them: **Groups**, **Channels**, **Search**, **Trunk**, **Radio** and **Settings**. The **Channel editor** and **?** (Help, also **Help › SimpleScanner Help** in the menu bar) at the right end of the tab row open windows of their own.
 
 ## Tune
 
@@ -209,7 +212,9 @@ A trunked radio system shares a few frequencies among many talkgroups. One frequ
 ## Starting it
 
 - On the **Trunk** tab choose the system, and the site whose control channel is heard best where you are. Press **Trunk**. The **Trunk** button on the Scan card does the same (with no site chosen yet it opens the tab), as do the **Trunk** buttons in each radio's strip and in the small window.
+- Choosing another site while in trunk mode moves there at once.
 - Trunk mode and a scan exclude each other: starting one stops the other. Tuning by hand or choosing a mode also ends it.
+- Each radio has its own system and site. Two radios can be in trunk mode at once, on two systems, two sites, or the same one; the talkgroup ticks belong to the system, so radios on the same system share them. Selecting the other radio (**Controls for**) leaves trunk mode running on the first.
 - In trunk mode the mode shows narrow FM, which trunk mode uses.
 - **Skip** leaves the call being followed. **Avoid** is not used: untick the talkgroup instead, or use **Hold**.
 
@@ -333,13 +338,14 @@ With more than one RSP plugged in, the scanner can run them together.
 - On the **Radio** tab, choose a radio in the **Receiver** box and switch on **Use at start**. Do this for each radio wanted.
 - Close and start the app. The radios ticked are started together from then on, whenever they are plugged in.
 - With none switched on, the radio used last is used, as with one radio.
+- With one radio running, choosing another plugged-in radio in the **Receiver** box shows that it is not running here. **Change over to this radio now** stops the one in use and runs the chosen one in its place at once, with the settings on screen.
 
 ## How it works
 
 - Each radio has a strip at the top of the window: power, frequency, channel, mode, level, and its own Scan, Multi, Trunk, Skip and Avoid buttons.
-- Click a strip, or the radio's name after **Controls for** above the deck, to select that radio; its strip is outlined. The Scan, Tune and Audio cards and the Groups, Channels, Search and Radio tabs work the radio selected. A click on the frequency of a radio that is not selected only selects it; once it is selected, its digits tune by wheel or click as the big display's do.
+- Click a strip, or the radio's name after **Controls for** above the deck, to select that radio; its strip is outlined. The Scan, Tune and Audio cards and the Groups, Channels, Search, Trunk and Radio tabs work the radio selected. Selecting another radio leaves what the others are doing (a scan, trunk mode) running. A click on the frequency of a radio that is not selected only selects it; once it is selected, its digits tune by wheel or click as the big display's do.
 - Each radio has its own ticked groups. The groups shown are those of the radio selected, and the Groups tab says whose they are.
-- **Scan** starts and stops the radio selected and leaves the others as they are: one can sit on a fixed channel while another scans.
+- **Scan** starts and stops the radio selected and leaves the others as they are: one can sit on a fixed channel while another scans, or follows a trunked system (see **Trunk mode**).
 - Each radio scans every ticked channel of its own groups, whatever the other radios scan. The stored channels are common to all: give two radios the same groups and both scan them; give each its own and they divide the work as you choose.
 - A channel's own Scan tick is the same for every radio.
 - Each radio keeps its own settings (antenna, gain, squelch, volume and the rest) under its serial number. **Pan** on the Radio tab puts a radio's sound to the left or the right, to tell them apart by ear.
@@ -361,10 +367,10 @@ With more than one RSP plugged in, the scanner can run them together.
 
 The settings of one radio: the one chosen in the **Receiver** box, which is the one selected when it is running.
 
-- **Receiver**: the radio these settings belong to, when more than one is plugged in. A radio another program is using is not listed.
+- **Receiver**: the radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it. A radio another program is using is not listed. For one plugged in but not running, see **Change over to this radio now** under **Several radios**.
 - **Use at start**: run this radio whenever it is plugged in (see **Several radios**). Takes effect at the next start.
 - **Antenna**: the antenna socket, on models with more than one that the app can switch (see **Hardware**).
-- **Gain (LNA step)**: front-end attenuation; 0 is the most gain. With Auto gain on, this is the most gain the scanner may use.
+- **Gain (LNA step)**: front-end attenuation; 0 is the most gain. With Auto gain on, this is the most gain the scanner may use. The number of steps depends on the model and the band: a band with fewer steps uses its highest one, and the step set here comes back on bands that have it, so a scan through such a band does not lower it. Each radio keeps its own step.
 - **Auto gain**: the scanner steps the radio's front-end attenuation up on overload and back down when it clears.
 - **Correction**: frequency correction in parts per million, a tenth at a time with − and +. Leave at 0 unless signals on known frequencies all read off by the same proportion.
 - **MW/FM notch**: switches in the radio's notch filters for the AM (medium wave, about 0.5 to 1.7 MHz) and FM (88 to 108 MHz) broadcast bands, so strong broadcast stations cannot overload it while it listens elsewhere. One switch covers both bands. Turn it off to listen to AM or FM broadcast stations.

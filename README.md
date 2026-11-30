@@ -2,31 +2,39 @@
 
 A desktop communications scanner for the SDRplay RSP series of receivers, for Windows, macOS and Linux
 (.NET 10, Avalonia). Early days: an analogue receiver with a fast scan, the first five
-digital voice modes, several radios at once, and P25 trunked systems (Phase 1 and Phase 2).
+digital voice modes, tone squelch, several radios at once, and P25 trunked systems (Phase 1 and Phase 2).
 
 > **Note:** the SDRplay **RSPduo is not properly supported yet.** It may open on its first tuner,
 > but it has not been made to work properly. Use another RSP model for now.
 
 <p align="center">
-  <img src="docs/screenshots/main-window.png" width="850"
-       alt="SimpleScanner with two radios: an RSPdx on a fire dispatch channel, and an RSP1 scanning in Multi Monitor and decoding a P25 sheriff's dispatch, with the Scan, Audio and Tune controls and the Groups tab below">
+  <img src="docs/screenshots/main-window.png" width="820"
+       alt="SimpleScanner with two radios: the RSPdx in trunk mode with Multi on, following a P25 call on the Manchester simulcast site with the talkgroup and radio ID decoded, and the RSP1 scanning in Multi Monitor, holding a fire dispatch channel for its reply; below, the Scan, Audio and Tune cards and the Trunk tab with the talkgroups and the recent calls">
 </p>
 
 ## Screenshots
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/light-one-radio.png" alt="The Light look with one radio: the large display above the controls, and the Channels tab"></td>
-    <td width="50%"><img src="docs/screenshots/channel-editor.png" alt="The channel editor, filtered to one town, with a channel's fields open for editing"></td>
+    <td width="50%"><img src="docs/screenshots/light-one-radio.png" alt="The Light look with one radio: the large display on a fire dispatch channel with its PL tone, the Scan, Audio (with TSQL) and Tune cards, and the Channels tab"></td>
+    <td width="50%"><img src="docs/screenshots/groups-tab.png" alt="The Dark look with one radio on the Groups tab: user, location and tag groups with ticks, and the In the scan list with its up and down arrows"></td>
   </tr>
   <tr>
     <td>The Light look with one radio, on the Channels tab. The display stays dark like a scanner's LCD.</td>
-    <td>The channel editor: filter, edit any field, put channels in groups, or load them from RadioReference.</td>
+    <td>The Groups tab: tick groups to scan; In the scan lists their frequencies. Click one to tune it, or step through them with ▲ ▼.</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/channel-editor.png" alt="The channel editor, filtered to one town, with a channel's fields open for editing, its tone filter ticked, and the Import and Export buttons at the top"></td>
+  </tr>
+  <tr>
+    <td colspan="2">The channel editor: filter, edit any field, tick a channel's tone filter for TSQL, put channels in groups, load them from RadioReference, or export and import everything stored.</td>
   </tr>
 </table>
 
-The picture at the top is two radios at once: the RSP1 is scanning in Multi Monitor and has stopped on a
-P25 dispatch channel, with the NAC, talkgroup and radio ID decoded.
+The picture at the top is two radios at once: the RSPdx follows a P25 trunked site in trunk mode with
+Multi on, playing a call with its talkgroup and radio ID decoded, while the RSP1 scans in Multi Monitor
+and holds a fire dispatch channel for the reply. The Trunk tab shows the site's control channel, the
+talkgroups and the recent calls with what became of each.
 
 ## What works now
 
@@ -42,9 +50,10 @@ P25 dispatch channel, with the NAC, talkgroup and radio ID decoded.
 - Multi Monitor: a scan that finds several active channels within one tuning of the radio plays
   up to four at once, each from its own place between the speakers (see "Multi Monitor" below)
 - The controls used all the time (Scan, Tune, Audio) always in view under the display; groups,
-  channels, search, radio and app settings in tabs below them
-- On the Groups tab, the frequencies of the groups chosen, each with a tick to take it in or out
-  of the scan. A change of tick is taken up by a running scan at once
+  channels, search, trunk mode, radio and app settings in tabs below them
+- On the Groups tab, the frequencies of the groups chosen ("In the scan"), each with a tick to take
+  it in or out of the scan. A change of tick is taken up by a running scan at once. Click a frequency
+  to end the scan and tune to it, or step through the ticked ones with the ▲ ▼ arrows
 - Light and Dark: the window follows the macOS appearance, or keeps to one (Settings); the
   display stays dark like a scanner's LCD, or follows the Light look
 - Import of RadioReference frequency downloads (the CSV file of a county or an agency), and a
@@ -61,7 +70,8 @@ P25 dispatch channel, with the NAC, talkgroup and radio ID decoded.
 - A RadioReference browser (the channel editor's "RadioReference online…" button): sign in with
   your own radioreference.com account, give a ZIP code or choose a country, state and county,
   tick the categories and agencies wanted in the tree of what that place has, and load them
-  as stored channels. What is fetched is kept on the computer for a week. Telemetry channels are
+  as stored channels. A Show button in the password box shows what was typed (a keyboard set to
+  another layout puts other symbols on some keys). What is fetched is kept on the computer for a week. Telemetry channels are
   stored unticked. A P25 trunked system ticked there is loaded whole (sites, frequencies and
   talkgroups) for trunk mode
 - Scan groups the program makes by itself, beside the ones you make: one for each tag in use
@@ -116,8 +126,11 @@ to a ticked talkgroup, and comes back after it.
 - Loading a system: Channel editor → RadioReference online…, tick the P25 system under
   "Trunked systems" and press Load. Talkgroups RadioReference marks as all encrypted come unticked.
 - Starting it: on the Trunk tab choose the system and the site heard best, and press Trunk (or the
-  Trunk button on the Scan card, in a radio's strip, or in the small window). Trunk mode and a scan
-  stop each other. A radio left in trunk mode starts in it again.
+  Trunk button on the Scan card, in a radio's strip, or in the small window). Choosing another site
+  in trunk mode moves there at once. Trunk mode and a scan stop each other. A radio left in trunk
+  mode starts in it again.
+- Each radio has its own system and site: two radios can be in trunk mode at once, on two systems,
+  two sites or the same one. The talkgroup ticks belong to the system, so radios on it share them.
 - The Trunk tab shows what the engine is doing and what the site says of itself (NAC, WACN,
   system, RFSS and site, messages a second, and in its tip the neighbouring sites), the talkgroups
   under their categories with a tick each and one for each category, a Hold button that follows
@@ -141,19 +154,22 @@ a fresh helper, with its scan or trunk mode; switched off meanwhile, it stays of
 - Each radio has a strip at the top of the window: power, frequency, channel, mode, level, and its
   own Scan, Multi, Trunk, Skip and Avoid buttons. Click a strip, or its name after "Controls for"
   above the deck, to select that radio. The Scan, Tune and Audio cards and the tabs work the radio
-  selected.
+  selected; selecting another leaves the others' scan or trunk mode running.
 - Each radio has its own ticked groups. The groups shown on the Groups tab are those of the radio
   selected, and the tab says whose they are.
 - Scan starts and stops the radio selected and leaves the others as they are: one can sit on a
-  fixed station while another scans. Each radio scans every ticked channel of its own groups,
+  fixed station while another scans or follows a trunked system. Each radio scans every ticked channel of its own groups,
   whatever the others scan: radios given the same groups both scan them.
 - A channel's own Scan tick (on Channels, and in the frequency list on Groups) is the same for
   every radio.
 - Each radio keeps its own settings (antenna, gain, squelch, volume and the rest) under its serial
   number, and has a Pan slider on the Radio tab to put its sound to the left or the right.
-- The small window shows every radio's strip.
+- The small window shows every radio's strip, each with its own buttons; a name or description
+  cut short there is shown whole when the pointer rests on it.
 
-With one radio the window is as it was, with the one large display.
+With one radio the window is as it was, with the one large display. Another radio plugged in but not
+in use can be taken in its place at once: choose it in the Receiver box on the Radio tab and press
+"Change over to this radio now".
 
 ### Multi Monitor
 
@@ -164,9 +180,9 @@ a signal heard alone plays in the centre and glides to its place when another st
 scan the radio's display gives way to four rows, one per place, with the channel, its details, its
 level, a lamp (RX while heard, WAIT while kept for a reply) and its own Skip and Avoid.
 
-- After a signal drops its row keeps the channel for the Multi Monitor Hang Time (Settings, 2 to
+- After a signal drops its row keeps the channel for the Multi hang time (Settings, 2 to
   15 seconds), so that a reply is heard on the same row.
-- The Resume Timer limits the whole stay in one stretch of band in this mode.
+- Resume after (Settings) limits the whole stay in one stretch of band in this mode.
 - A strong signal's spill onto the channels beside it is not given a row of its own.
 - The main Skip leaves the whole stretch; the main Avoid is not used in this mode.
 - Digital voice is decoded on each row.
@@ -247,9 +263,12 @@ changing C code, run that library's `build.sh` again. The packages are built by 
 workflow (`.github/workflows/packages.yml`), run by hand.
 
 `tools/rsp-bench` measures the radio without the window: sample throughput and retune times,
-`rsp-bench listen <MHz> [seconds]` to run the receiver on one frequency, or
+`rsp-bench listen <MHz> [seconds]` to run the receiver on one frequency,
 `rsp-bench hunt <from MHz> <to MHz> [seconds] [squelch]` to list what is on the air in a range
-and what kind of signal each is.
+and what kind of signal each is, `rsp-bench scan [seconds] [squelch]` to scan the stored channels,
+`rsp-bench tsql [seconds] [squelch]` to show the tones and codes heard, and
+`rsp-bench trunk <system> <site> [seconds] [--multi]` to follow a trunked site. It needs the app
+closed, since only one program can hold a radio.
 
 ## Licence
 

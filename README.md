@@ -50,7 +50,11 @@ talkgroups and the recent calls with what became of each.
 - Multi Monitor: a scan that finds several active channels within one tuning of the radio plays
   up to four at once, each from its own place between the speakers (see "Multi Monitor" below)
 - The controls used all the time (Scan, Tune, Audio) always in view under the display; groups,
-  channels, search, trunk mode, radio and app settings in tabs below them
+  channels, search, trunk mode, radio and app settings in tabs below them. The cards go from one row
+  to two, and the Radio and Settings tabs' cards one under another, as the window narrows
+- Small screens, such as a 1024 × 600 touch screen: the window can be made as small as about
+  720 × 420, and scrolls rather than squeezing what it shows. **Interface size** (Settings: Auto,
+  80% to 125%) draws it all smaller or larger; Auto picks 90% or 80% on a small screen
 - On the Groups tab, the frequencies of the groups chosen ("In the scan"), each with a tick to take
   it in or out of the scan. A change of tick is taken up by a running scan at once. Click a frequency
   to end the scan and tune to it, or step through the ticked ones with the ▲ ▼ arrows
@@ -126,7 +130,7 @@ to a ticked talkgroup, and comes back after it.
 - Loading a system: Channel editor → RadioReference online…, tick the P25 system under
   "Trunked systems" and press Load. Talkgroups RadioReference marks as all encrypted come unticked.
 - Starting it: on the Trunk tab choose the system and the site heard best, and press Trunk (or the
-  Trunk button on the Scan card, in a radio's strip, or in the small window). Choosing another site
+  Trunk button on the Scan card with one radio, in a radio's strip, or in the small window). Choosing another site
   in trunk mode moves there at once. Trunk mode and a scan stop each other. A radio left in trunk
   mode starts in it again.
 - Each radio has its own system and site: two radios can be in trunk mode at once, on two systems,
@@ -153,11 +157,13 @@ a fresh helper, with its scan or trunk mode; switched off meanwhile, it stays of
 
 - Each radio has a strip at the top of the window: power, frequency, channel, mode, level, and its
   own Scan, Multi, Trunk, Skip and Avoid buttons. Click a strip, or its name after "Controls for"
-  above the deck, to select that radio. The Scan, Tune and Audio cards and the tabs work the radio
-  selected; selecting another leaves the others' scan or trunk mode running.
+  above the deck, to select that radio. The Tune and Audio cards and the tabs work the radio
+  selected; selecting another leaves the others' scan or trunk mode running. There is no Scan card
+  with several radios: each strip has those buttons, which leaves the window room for two strips
+  in Multi Monitor and the tabs. In a strip narrower than 1000 the buttons sit on its level line.
 - Each radio has its own ticked groups. The groups shown on the Groups tab are those of the radio
   selected, and the tab says whose they are.
-- Scan starts and stops the radio selected and leaves the others as they are: one can sit on a
+- A strip's Scan starts and stops that radio and leaves the others as they are: one can sit on a
   fixed station while another scans or follows a trunked system. Each radio scans every ticked channel of its own groups,
   whatever the others scan: radios given the same groups both scan them.
 - A channel's own Scan tick (on Channels, and in the frequency list on Groups) is the same for

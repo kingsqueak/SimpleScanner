@@ -191,6 +191,37 @@ public sealed partial class MainViewModel : ObservableObject
         _dirty = true;
     }
 
+    /// <summary>Settings, Interface size: how much larger or smaller the window draws everything, for a small or a touch screen.</summary>
+    /// Auto picks it from the size of the screen (see <see cref="AutoScale"/>).
+    public IReadOnlyList<string> InterfaceSizes { get; } = [AutoSize, "80%", "90%", "100%", "110%", "125%"];
+    public const string AutoSize = "Auto";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(InterfaceScale))]
+    private string _selectedInterfaceSize = AutoSize;
+    /// <summary>The Interface size as a scale: 1 is as designed; 0 is Auto, which the window works out from its screen.</summary>
+    public double InterfaceScale => ScaleOf(SelectedInterfaceSize);
+
+    internal static double ScaleOf(string size) =>
+        double.TryParse(size.TrimEnd('%'), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var p)
+            ? Math.Clamp(p / 100, 0.5, 2) : 0;
+
+    /// <summary>
+    /// Interface size Auto on a screen whose working area is this big (in points, less any menu bar of the window's own):
+    /// 100% where the full window fits at its usual size (1130 × 760), else 90% or 80%, whichever fits more of it.
+    /// </summary>
+    public static double AutoScale(double width, double height)
+    {
+        double fits = Math.Min(width / 1130, (height - 32) / 760);
+        return fits >= 1 ? 1 : fits >= 0.9 ? 0.9 : 0.8;
+    }
+
+    partial void OnSelectedInterfaceSizeChanged(string value)
+    {
+        if (_loading) return;
+        _settings.InterfaceScale = ScaleOf(value);
+        _dirty = true;
+    }
+
     partial void OnSelectedDisplayLookChanged(string value)
     {
         if (_loading) return;
@@ -306,6 +337,7 @@ public sealed partial class MainViewModel : ObservableObject
         _isMini = settings.Mini;
         _selectedAppearance = Appearances.Contains(settings.Appearance) ? settings.Appearance : "System";
         _selectedDisplayLook = settings.DisplayFollowsLight ? Follows : StaysDark;
+        _selectedInterfaceSize = InterfaceSizes.FirstOrDefault(z => Math.Abs(ScaleOf(z) - settings.InterfaceScale) < 0.001) ?? AutoSize;
         ApplyAppearance(_selectedAppearance);
         _loading = false;
         foreach (var r in radios)

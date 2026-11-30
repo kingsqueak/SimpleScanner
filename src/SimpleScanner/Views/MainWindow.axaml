@@ -9,15 +9,17 @@
         x:Class="SimpleScanner.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="avares://SimpleScanner/Assets/icon.png"
-        Title="SimpleScanner" Width="1130" Height="760" MinWidth="820" MinHeight="740"
+        Title="SimpleScanner" Width="1130" Height="760" MinWidth="720" MinHeight="420"
         WindowStartupLocation="CenterScreen">
   <DockPanel>
   <!-- The Help menu: in the Mac's menu bar, so this shows nothing there; a bar at the top on Windows and Linux -->
   <NativeMenuBar DockPanel.Dock="Top" IsVisible="{Binding !IsMini}" />
-  <Panel Margin="12">
+  <!-- Settings, Interface size: everything drawn larger or smaller (set in the code behind) -->
+  <LayoutTransformControl x:Name="Zoom">
+  <Panel>
 
   <!-- The small window: the display, scaled to the window, and one row of buttons under it -->
-  <DockPanel x:Name="MiniView" IsVisible="{Binding IsMini}">
+  <DockPanel x:Name="MiniView" IsVisible="{Binding IsMini}" Margin="12">
     <WrapPanel DockPanel.Dock="Bottom" ItemSpacing="8" LineSpacing="6" Margin="0,8,0,0">
       <Button Classes="seg" Classes.lit="{Binding Radio.IsMuted}" Content="Mute" Command="{Binding Radio.ToggleMuteCommand}"
               ToolTip.Tip="Silence the speaker without touching the volume. Press again for sound." />
@@ -65,7 +67,10 @@
     </ThemeVariantScope>
   </DockPanel>
 
-  <DockPanel x:Name="FullView" IsVisible="{Binding !IsMini}">
+  <!-- The full window. It fills the window; one too small for it (a small screen) keeps its least size and scrolls. -->
+  <ScrollViewer x:Name="FullScroll" IsVisible="{Binding !IsMini}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+  <c:ViewFill>
+  <DockPanel x:Name="FullView" Margin="12" MinWidth="696">
 
     <!-- The readout: what a scanner shows on its display. It keeps to the Dark look unless Settings says it follows the Light one. -->
     <ThemeVariantScope DockPanel.Dock="Top" RequestedThemeVariant="{Binding DisplayVariant}">
@@ -74,10 +79,9 @@
                 BorderThickness="1" CornerRadius="8" Padding="18,12,18,14" IsVisible="{Binding IsSingle}">
           <v:Display DataContext="{Binding Radio}" />
         </Border>
-        <!-- Several radios: a strip each, one under another. The one clicked is the one the controls below work. -->
-        <ScrollViewer IsVisible="{Binding IsMulti}" MaxHeight="356"
-                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-          <ItemsControl ItemsSource="{Binding RadioList}">
+        <!-- Several radios: a strip each, one under another. The one clicked is the one the controls below work.
+             Below 1000 wide a strip puts its buttons on its level line (RadioStrip), leaving its channel the width. -->
+          <ItemsControl ItemsSource="{Binding RadioList}" IsVisible="{Binding IsMulti}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <StackPanel Spacing="6" />
@@ -89,7 +93,6 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-        </ScrollViewer>
       </Panel>
     </ThemeVariantScope>
 
@@ -121,11 +124,12 @@
         </Border>
       </StackPanel>
 
-      <!-- Three cards: in one row when the window is wide; Scan and Audio side by side over Tune when it is not (set in the code behind) -->
-      <Grid x:Name="Deck" ColumnDefinitions="*,1.4*,*" RowDefinitions="Auto" ColumnSpacing="10" RowSpacing="10" SizeChanged="OnDeckSized">
+      <!-- Three cards: in one row when the window is wide; Scan and Audio side by side over Tune when it is not (DeckPanel).
+           With several radios there is no Scan card: each radio's strip has those buttons, and Tune and Audio share a row. -->
+      <c:DeckPanel x:Name="Deck">
 
         <!-- SCAN -->
-        <Border x:Name="ScanCard" Classes="card" Grid.Column="0">
+        <Border x:Name="ScanCard" Classes="card" IsVisible="{Binding IsSingle}">
           <StackPanel Spacing="9">
             <TextBlock Classes="head" Text="SCAN" />
             <Grid ColumnDefinitions="1.35*,*,*,*,*" ColumnSpacing="6">
@@ -159,7 +163,7 @@
         </Border>
 
         <!-- TUNE: two groups that sit in one line when there is room -->
-        <Border x:Name="TuneCard" Classes="card" Grid.Column="1">
+        <Border x:Name="TuneCard" Classes="card">
           <StackPanel Spacing="9">
             <TextBlock Classes="head" Text="TUNE" />
             <WrapPanel ItemSpacing="14" LineSpacing="9">
@@ -214,7 +218,7 @@
         </Border>
 
         <!-- AUDIO -->
-        <Border x:Name="AudioCard" Classes="card" Grid.Column="2">
+        <Border x:Name="AudioCard" Classes="card">
           <StackPanel Spacing="9">
             <TextBlock Classes="head" Text="AUDIO" />
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
@@ -235,11 +239,12 @@
             </Grid>
           </StackPanel>
         </Border>
-      </Grid>
+      </c:DeckPanel>
     </StackPanel>
 
-    <!-- ===== The tabs: what is used less, or takes more setting up ===== -->
-    <Panel Margin="0,10,0,0">
+    <!-- ===== The tabs: what is used less, or takes more setting up =====
+         Never shorter than this: in a short window the whole of it scrolls instead (ViewFill). -->
+    <Panel Margin="0,10,0,0" MinHeight="250">
     <!-- Things that open a window are buttons at the end of the tab headings, not tabs -->
     <StackPanel Orientation="Horizontal" Spacing="4" ZIndex="1" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,0,0">
       <!-- A newer release: a link to it, and a ✕ that hides it until the next one -->
@@ -305,7 +310,8 @@
                                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                           <DockPanel>
                             <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Classes="label" Margin="6,0,0,0" />
-                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip.Tip="{Binding Label}" />
                           </DockPanel>
                         </CheckBox>
                       </DataTemplate>
@@ -329,7 +335,8 @@
                                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                           <DockPanel>
                             <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Classes="label" Margin="6,0,0,0" />
-                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip.Tip="{Binding Label}" />
                           </DockPanel>
                         </CheckBox>
                       </DataTemplate>
@@ -353,7 +360,8 @@
                                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                           <DockPanel>
                             <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Classes="label" Margin="6,0,0,0" />
-                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip.Tip="{Binding Label}" />
                           </DockPanel>
                         </CheckBox>
                       </DataTemplate>
@@ -435,7 +443,8 @@
                 <TextBlock Grid.Column="1" Classes="head" Text="MHZ" HorizontalAlignment="Right" />
                 <TextBlock Grid.Column="2" Classes="head" Text="NAME" />
                 <TextBlock Grid.Column="3" Classes="head" Text="MODE" />
-                <TextBlock Grid.Column="4" Classes="head" Text="GROUPS · PLACE" />
+                <TextBlock Grid.Column="4" Classes="head" Text="GROUPS" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="The channel's own groups, then its location" />
                 <TextBlock Grid.Column="5" Classes="head" Text="TAG" />
               </Grid>
               <ListBox ItemsSource="{Binding Memories}" SelectedItem="{Binding SelectedMemory}" Background="Transparent">
@@ -550,15 +559,26 @@
                      Text="No trunked system is stored yet. Load one from the RadioReference window: Channel editor → RadioReference online…" />
           <DockPanel IsVisible="{Binding Radio.Trunk.HasSystems}">
             <!-- The system and site for the radio selected, and the button that starts and stops trunk mode -->
-            <DockPanel DockPanel.Dock="Top" Height="28" Margin="0,0,0,6">
-              <CheckBox DockPanel.Dock="Right" Classes="switch" IsChecked="{Binding Radio.Trunk.ListenUnknown}" VerticalAlignment="Center"
+            <!-- The choosers narrow (to their least width) in a narrow window; the rest keep their size -->
+            <Grid DockPanel.Dock="Top" Height="28" Margin="0,0,0,6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="200*" MinWidth="110" MaxWidth="200" />
+                <ColumnDefinition Width="186*" MinWidth="106" MaxWidth="186" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <CheckBox Grid.Column="7" Classes="switch" IsChecked="{Binding Radio.Trunk.ListenUnknown}" VerticalAlignment="Center" Margin="10,0,0,0"
                         Content="Play talkgroups not in the list" Foreground="{DynamicResource TextMuted}" FontSize="11"
                         ToolTip.Tip="Follow calls to talkgroups that are not in the system's list, shown as TG and their number. Off: only the ticked talkgroups are followed. The same for every radio." />
-              <TextBlock DockPanel.Dock="Left" Text="For" Classes="label" IsVisible="{Binding IsMulti}" Margin="0,0,6,0" />
-              <TextBlock DockPanel.Dock="Left" Text="{Binding Radio.Name}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
+              <TextBlock Text="For" Classes="label" IsVisible="{Binding IsMulti}" Margin="0,0,6,0" />
+              <TextBlock Grid.Column="1" Text="{Binding Radio.Name}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
                          IsVisible="{Binding IsMulti}" Margin="0,0,12,0" />
-              <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Radio.Trunk.Systems}" SelectedItem="{Binding Radio.Trunk.ShownSystem}"
-                        Width="200" Height="28" PlaceholderText="Choose a system"
+              <ComboBox Grid.Column="2" ItemsSource="{Binding Radio.Trunk.Systems}" SelectedItem="{Binding Radio.Trunk.ShownSystem}"
+                        HorizontalAlignment="Stretch" Height="28" PlaceholderText="Choose a system"
                         ToolTip.Tip="The trunked system this radio follows. Systems are loaded from the RadioReference window. Each radio has its own choice.">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:TrunkSystemChoice">
@@ -566,8 +586,8 @@
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding Radio.Trunk.Sites}" SelectedItem="{Binding Radio.Trunk.ShownSite}"
-                        Width="180" Height="28" Margin="6,0,0,0" PlaceholderText="Choose a site"
+              <ComboBox Grid.Column="3" ItemsSource="{Binding Radio.Trunk.Sites}" SelectedItem="{Binding Radio.Trunk.ShownSite}"
+                        HorizontalAlignment="Stretch" Height="28" Margin="6,0,0,0" PlaceholderText="Choose a site"
                         ToolTip.Tip="The site to follow: the one whose control channel is heard best here. Choosing another in trunk mode moves there at once.">
                 <ComboBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:TrunkSiteChoice">
@@ -575,15 +595,14 @@
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <Button DockPanel.Dock="Left" Classes="seg" Classes.lit="{Binding Radio.IsTrunking}" Content="{Binding Radio.Trunk.ToggleText}"
+              <Button Grid.Column="4" Classes="seg" Classes.lit="{Binding Radio.IsTrunking}" Content="{Binding Radio.Trunk.ToggleText}"
                       Command="{Binding Radio.ToggleTrunkCommand}" MinWidth="64" Height="28" Margin="6,0,0,0" FontWeight="SemiBold"
                       ToolTip.Tip="Start or stop trunk mode on this site: the radio finds the control channel and follows the calls of the ticked talkgroups. It stops a scan, and Scan stops it." />
-              <Button DockPanel.Dock="Left" Classes="seg" Classes.lit="{Binding Radio.Trunk.IsHolding}" Content="Hold"
+              <Button Grid.Column="5" Classes="seg" Classes.lit="{Binding Radio.Trunk.IsHolding}" Content="Hold"
                       Command="{Binding Radio.Trunk.ToggleHoldCommand}" IsEnabled="{Binding Radio.Trunk.CanHold}" ToolTip.ShowOnDisabled="True"
                       MinWidth="52" Height="28" Margin="6,0,0,0"
                       ToolTip.Tip="Hold: follow only the talkgroup of the call being followed (or of the last one), until Hold is pressed again. The ticks are kept as they are." />
-              <Panel />
-            </DockPanel>
+            </Grid>
             <!-- What the site says: one line, always there -->
             <DockPanel DockPanel.Dock="Top" Height="18" Margin="2,0,2,6">
               <TextBlock DockPanel.Dock="Right" Text="{Binding Radio.Trunk.WarningText}" Foreground="{DynamicResource WarnText}" FontSize="12"
@@ -652,7 +671,8 @@
                                ToolTip.Tip="The calls the control channel granted, newest first: when, the talkgroup, the radio calling, the voice frequency, how long it was heard, and what became of it (heard, encrypted, not ticked, busy with another call, lost, or no voice codec: a Phase 2 call this copy cannot play)" />
                     <TextBlock Grid.Column="3" Classes="head" Text="ID" HorizontalAlignment="Right" />
                     <TextBlock Grid.Column="4" Classes="head" Text="MHZ" HorizontalAlignment="Right" />
-                    <TextBlock Grid.Column="5" Classes="head" Text="S" HorizontalAlignment="Right" />
+                    <TextBlock Grid.Column="5" Classes="head" Text="SEC" HorizontalAlignment="Right"
+                               ToolTip.Tip="How many seconds the call was heard" />
                   </Grid>
                   <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <ItemsControl ItemsSource="{Binding Radio.Trunk.Calls}">
@@ -691,7 +711,8 @@
       <!-- RADIO: the settings of one receiver -->
       <TabItem x:Name="RadioTab" Header="Radio">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="10" Margin="0,10,0,0">
+          <!-- Two cards side by side, or one under the other in a narrow window -->
+          <c:CardColumns Margin="0,10,0,0" MinColumnWidth="420">
             <Border Classes="card" VerticalAlignment="Top">
               <StackPanel Spacing="10">
                 <DockPanel>
@@ -772,7 +793,7 @@
                 </StackPanel>
               </StackPanel>
             </Border>
-            <Border Grid.Column="1" Classes="card" VerticalAlignment="Top" IsVisible="{Binding ShownIsHere}">
+            <Border Classes="card" IsVisible="{Binding ShownIsHere}">
               <StackPanel Spacing="10">
                 <TextBlock Classes="head" Text="FRONT END AND SOUND" />
                 <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
@@ -794,18 +815,19 @@
                 </Grid>
               </StackPanel>
             </Border>
-          </Grid>
+          </c:CardColumns>
         </ScrollViewer>
       </TabItem>
 
       <!-- SETTINGS: for the whole app -->
       <TabItem Header="Settings">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="10" Margin="0,10,0,0">
+          <!-- Two cards side by side, or one under the other in a narrow window -->
+          <c:CardColumns Margin="0,10,0,0" MinColumnWidth="420">
             <Border Classes="card" VerticalAlignment="Top">
               <StackPanel Spacing="10">
                 <TextBlock Classes="head" Text="SOUND AND LOOK" />
-                <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
+                <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
                   <TextBlock Text="Output" Classes="label" />
                   <DockPanel Grid.Column="1">
                     <Button DockPanel.Dock="Right" Classes="seg" Content="Refresh" Command="{Binding RescanAudioDevicesCommand}" Margin="6,0,0,0"
@@ -819,10 +841,13 @@
                   <TextBlock Grid.Row="2" Text="Display in Light" Classes="label" />
                   <ListBox Grid.Row="2" Grid.Column="1" Classes="segs" ItemsSource="{Binding DisplayLooks}" SelectedItem="{Binding SelectedDisplayLook}"
                            ToolTip.Tip="In the Light look the display can stay dark, like a scanner's LCD, or follow it: dark amber on cream" />
+                  <TextBlock Grid.Row="3" Text="Interface size" Classes="label" />
+                  <ListBox Grid.Row="3" Grid.Column="1" Classes="segs" ItemsSource="{Binding InterfaceSizes}" SelectedItem="{Binding SelectedInterfaceSize}"
+                           ToolTip.Tip="Draw the whole window smaller, to fit a small screen (such as 1024 × 600), or larger, for a touch screen. Where the window is still too small for it, it scrolls." />
                 </Grid>
               </StackPanel>
             </Border>
-            <Border Grid.Column="1" Classes="card" VerticalAlignment="Top">
+            <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock Classes="head" Text="SCAN TIMING" />
                 <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
@@ -838,12 +863,15 @@
                 </Grid>
               </StackPanel>
             </Border>
-          </Grid>
+          </c:CardColumns>
         </ScrollViewer>
       </TabItem>
     </TabControl>
     </Panel>
   </DockPanel>
+  </c:ViewFill>
+  </ScrollViewer>
   </Panel>
+  </LayoutTransformControl>
   </DockPanel>
 </Window>

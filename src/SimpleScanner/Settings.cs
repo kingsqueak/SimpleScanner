@@ -106,6 +106,9 @@ public sealed class Settings
     public string Appearance { get; set; } = "System";
     /// <summary>In the Light look the display follows it (dark amber on cream); otherwise it stays dark, as a scanner's LCD.</summary>
     public bool DisplayFollowsLight { get; set; }
+    /// <summary>Settings, Interface size: the whole window drawn this much larger or smaller (1 is as designed), for a small
+    /// screen or a touch screen; 0 is Auto, from the size of the screen.</summary>
+    public double InterfaceScale { get; set; }
     /// <summary>The newer release whose note was hidden with its ✕; a later one is noted again.</summary>
     public string? UpdateDismissedVersion { get; set; }
     /// <summary>Widths of the channel editor's columns that the user has changed, by column key.</summary>

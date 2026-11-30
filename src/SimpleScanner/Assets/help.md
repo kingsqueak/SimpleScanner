@@ -52,6 +52,10 @@ The button with two arrows shrinks the window to the display alone, with Mute, S
 - With several radios the small window shows each radio's strip, with its own Scan, Multi, Trunk, Skip and Avoid; the row of buttons under them works the radio selected. The two-arrow button is then at the right end of the tab row.
 - A channel name or description too long for its line is cut short; rest the pointer on it to read the whole of it.
 
+## A small screen
+
+The full window can be made as small as 720 × 420 or so. Where it is smaller than its contents need, it scrolls rather than squeezing them: scroll down for the tabs. **Interface size** on the Settings tab draws it all smaller, so that more fits before it has to scroll; **Auto** does so by itself on a small screen. In a narrow window the deck's cards go one under another, and so do the Radio and Settings tabs' cards.
+
 # Tuning and listening
 
 The controls used all the time sit under the display, always in view, in three cards: **Scan**, **Tune** and **Audio**. In a narrow window Tune moves under the other two and keeps its controls on one line.
@@ -113,7 +117,7 @@ A stored channel is a frequency with a name and what is known about it. Channels
 - **In the scan**, at the right, lists the frequencies of the ticked groups, each with a tick. Untick one to leave it out of the scan. It is the channel's own Scan tick, the same one as on Channels. A change takes effect at once, also on a running scan.
 - Click a frequency in **In the scan** to end the scan and tune to it; the frequency the radio is on is lit. The **▲** and **▼** arrows beside the heading tune to the ticked frequency above or below in the list, going round at the ends.
 - The filter box shows only the groups and frequencies whose names hold what is typed. It changes no ticks.
-- The line under Scan on the deck says which groups are ticked and how many frequencies are to be scanned; clicking it opens this tab.
+- With one radio, the line under Scan on the deck says which groups are ticked and how many frequencies are to be scanned; clicking it opens this tab.
 
 ## The Channels tab
 
@@ -125,8 +129,8 @@ A stored channel is a frequency with a name and what is known about it. Channels
 
 **Channel editor**, at the right end of the tab row, opens the channel editor in a window of its own.
 
-- **Filter**: type any words from the name, agency, description, tag, tone, callsign or frequency. The box beside it shows one group only, or the channels in no group.
-- Click a column heading to sort; drag a heading's edge to change its width.
+- **Filter**: type any words from the name, agency, description, tag, tone, callsign or frequency. **Group**, under it, shows one group only, or the channels in no group.
+- Click a column heading to sort; drag a heading's edge to change its width. In a window too narrow for every column, the widest are drawn narrower until it is made wider again; the widths you chose are kept.
 - Select a channel to edit its fields at the right. **Receive as** sets the mode and filter used for that channel. A change to it, to the frequency or to the tone filter takes effect at once, also on a running scan.
 - **Tone filter**, under the tone field, makes that channel heard only with its tone, code or NAC while **TSQL** is on. The tick beside each tone in the list does the same.
 - Select several (Shift or Command click, Shift or Ctrl click on Windows and Linux) to tick or untick them for scanning or their tone filter, delete them, or put them in a group. **Add to group** makes the group if it is new.
@@ -211,7 +215,7 @@ A trunked radio system shares a few frequencies among many talkgroups. One frequ
 
 ## Starting it
 
-- On the **Trunk** tab choose the system, and the site whose control channel is heard best where you are. Press **Trunk**. The **Trunk** button on the Scan card does the same (with no site chosen yet it opens the tab), as do the **Trunk** buttons in each radio's strip and in the small window.
+- On the **Trunk** tab choose the system, and the site whose control channel is heard best where you are. Press **Trunk**. The **Trunk** button on the Scan card (with one radio) does the same (with no site chosen yet it opens the tab), as do the **Trunk** buttons in each radio's strip and in the small window.
 - Choosing another site while in trunk mode moves there at once.
 - Trunk mode and a scan exclude each other: starting one stops the other. Tuning by hand or choosing a mode also ends it.
 - Each radio has its own system and site. Two radios can be in trunk mode at once, on two systems, two sites, or the same one; the talkgroup ticks belong to the system, so radios on the same system share them. Selecting the other radio (**Controls for**) leaves trunk mode running on the first.
@@ -343,9 +347,9 @@ With more than one RSP plugged in, the scanner can run them together.
 ## How it works
 
 - Each radio has a strip at the top of the window: power, frequency, channel, mode, level, and its own Scan, Multi, Trunk, Skip and Avoid buttons.
-- Click a strip, or the radio's name after **Controls for** above the deck, to select that radio; its strip is outlined. The Scan, Tune and Audio cards and the Groups, Channels, Search, Trunk and Radio tabs work the radio selected. Selecting another radio leaves what the others are doing (a scan, trunk mode) running. A click on the frequency of a radio that is not selected only selects it; once it is selected, its digits tune by wheel or click as the big display's do.
+- Click a strip, or the radio's name after **Controls for** above the deck, to select that radio; its strip is outlined. The Tune and Audio cards and the Groups, Channels, Search, Trunk and Radio tabs work the radio selected. There is no Scan card: each strip has its own Scan, Multi, Trunk, Skip and Avoid. Selecting another radio leaves what the others are doing (a scan, trunk mode) running. A click on the frequency of a radio that is not selected only selects it; once it is selected, its digits tune by wheel or click as the big display's do.
 - Each radio has its own ticked groups. The groups shown are those of the radio selected, and the Groups tab says whose they are.
-- **Scan** starts and stops the radio selected and leaves the others as they are: one can sit on a fixed channel while another scans, or follows a trunked system (see **Trunk mode**).
+- A strip's **Scan** starts and stops that radio and leaves the others as they are: one can sit on a fixed channel while another scans, or follows a trunked system (see **Trunk mode**).
 - Each radio scans every ticked channel of its own groups, whatever the other radios scan. The stored channels are common to all: give two radios the same groups and both scan them; give each its own and they divide the work as you choose.
 - A channel's own Scan tick is the same for every radio.
 - Each radio keeps its own settings (antenna, gain, squelch, volume and the rest) under its serial number. **Pan** on the Radio tab puts a radio's sound to the left or the right, to tell them apart by ear.
@@ -384,6 +388,7 @@ For the whole app.
 - **Output**: which sound device the audio goes to. It can be changed while receiving. **Refresh** looks again after one is plugged in.
 - **Appearance**: **System** follows the system's Light or Dark appearance, and changes with it; **Light** or **Dark** keeps to one.
 - **Display in Light**: in the Light appearance the display **Stays dark**, like a scanner's LCD, or **Follows** it, dark amber on cream.
+- **Interface size**: draws the whole main window smaller or larger, from 80% to 125%. **Auto** is 100% on a screen with room for the window, and 90% or 80% on a smaller one (such as a 1024 × 600 touch screen). Smaller fits more on a small screen; larger is easier to touch.
 - **Avoid for** and **Resume after**: see **Scanning and searching**. **Multi hang time**: see **Multi Monitor** under **Scanning and searching**.
 
 # Hardware

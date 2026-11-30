@@ -20,7 +20,44 @@ public partial class MainWindow : Window
         Closing += (_, _) => KeepPlace();
         Closed += (_, _) => _closed = true;
         Opened += (_, _) => BringOntoAScreen();
+        DataContextChanged += (_, _) => WatchZoom();
+        Opened += (_, _) => ApplyZoom();
         BuildMenu();
+    }
+
+    private MainViewModel? _zoomed;
+
+    /// <summary>Settings, Interface size: draw everything that much larger or smaller, now and whenever it is changed.</summary>
+    private void WatchZoom()
+    {
+        if (_zoomed is not null) _zoomed.PropertyChanged -= OnZoomChanged;
+        _zoomed = DataContext as MainViewModel;
+        if (_zoomed is not null) _zoomed.PropertyChanged += OnZoomChanged;
+        ApplyZoom();
+    }
+
+    private void OnZoomChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.InterfaceScale)) ApplyZoom();
+    }
+
+    private void ApplyZoom()
+    {
+        double scale = _zoomed?.InterfaceScale ?? 1;
+        if (scale <= 0) scale = AutoScale();
+        Zoom.LayoutTransform = Math.Abs(scale - 1) < 0.001 ? null : new Avalonia.Media.ScaleTransform(scale, scale);
+    }
+
+    /// <summary>
+    /// Interface size Auto: as designed on a screen with room for the full window at its usual size; on a smaller one
+    /// (1366 × 768, 1024 × 600) a tenth or a fifth smaller, so that more of it fits before it has to scroll.
+    /// </summary>
+    private double AutoScale()
+    {
+        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        if (screen is null) return 1;
+        var area = screen.WorkingArea.Size.ToSize(screen.Scaling);
+        return MainViewModel.AutoScale(area.Width, area.Height - MenuBar);
     }
 
     // The Help menu in the menu bar. On macOS About is in the application's own menu (see App), elsewhere here.
@@ -56,10 +93,13 @@ public partial class MainWindow : Window
         if (check) _ = _about.CheckAsync();
     }
 
-    // The full window's and the small window's least and usual sizes.
+    // The full window's and the small window's least and usual sizes. The full window can be made smaller than its
+    // contents need, for a small screen (1024 × 600, 800 × 480): they then scroll (see ViewFill in MainWindow.axaml).
     // On Windows and Linux the Help menu is a bar at the top of the full window, so it is that much taller.
     private static readonly double MenuBar = OperatingSystem.IsMacOS() ? 0 : 26;
-    private static readonly double FullMinWidth = 820, FullMinHeight = 740 + MenuBar, FullWidth = 1130, FullHeight = 760 + MenuBar;
+    private static readonly double FullMinWidth = 720, FullMinHeight = 420 + MenuBar, FullWidth = 1130, FullHeight = 760 + MenuBar;
+    // About the height of a window's title bar, which the screen's working area must also hold.
+    private const double TitleBar = 32;
     private const double MiniMinWidth = 300, MiniMinHeight = 170, MiniWidth = 520, MiniHeight = 262;
 
     /// <summary>Put the window where it was when it was last closed, at the size it had, full or small as it was.</summary>
@@ -85,8 +125,16 @@ public partial class MainWindow : Window
         // Lower the limits before the size and raise them after, so neither clamps the other on the way.
         MinWidth = Math.Min(MinWidth, minW);
         MinHeight = Math.Min(MinHeight, minH);
-        Width = Math.Max(p?.Width ?? (mini ? MiniWidth : FullWidth), minW);
-        Height = Math.Max(p?.Height ?? (mini ? MiniHeight : FullHeight), minH);
+        double w = p?.Width ?? (mini ? MiniWidth : FullWidth), h = p?.Height ?? (mini ? MiniHeight : FullHeight);
+        // No bigger than the screen it opens on, less its title bar (a small screen: 1024 × 600, 800 × 480).
+        if ((Screens.ScreenFromWindow(this) ?? Screens.Primary) is { } screen)
+        {
+            var area = screen.WorkingArea.Size.ToSize(screen.Scaling);
+            w = Math.Min(w, area.Width);
+            h = Math.Min(h, area.Height - TitleBar);
+        }
+        Width = Math.Max(w, minW);
+        Height = Math.Max(h, minH);
         MinWidth = minW;
         MinHeight = minH;
     }
@@ -105,7 +153,30 @@ public partial class MainWindow : Window
         var at = saved is { } p ? new PixelPoint(p.X, p.Y) : from;
         MoveOnScreen(at);
         // macOS resizes about the bottom left corner, and may do so after this: put it in its place again then.
-        Dispatcher.UIThread.Post(() => MoveOnScreen(at), DispatcherPriority.Background);
+        // Then draw it afresh at its new size: back from the small window, the full one was sometimes left showing a
+        // magnified piece of itself until it was resized by hand (reported 2026-11-30).
+        Dispatcher.UIThread.Post(() =>
+        {
+            MoveOnScreen(at);
+            Redraw();
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>
+    /// Lay the window out and draw it again at the size it has, as a resize by hand does: a resize by a point and back,
+    /// which also has the system give the window a drawing surface of its new size.
+    /// </summary>
+    private void Redraw()
+    {
+        if (WindowState != WindowState.Normal || double.IsNaN(Width)) return;
+        double w = Width;
+        Width = w + 1;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Width = w;
+            InvalidateMeasure();
+            InvalidateVisual();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>
@@ -149,29 +220,6 @@ public partial class MainWindow : Window
             screens.Select(s => (s.WorkingArea, s.Scaling)).ToList(),
             screens.ToList().IndexOf(current));
         if (place != Position) Position = place;
-    }
-
-    // The deck: its three cards in one row when there is room for them; otherwise Scan and Audio side by side
-    // over Tune, which then has the width for its controls in one line.
-    private bool? _wideDeck;
-
-    private void OnDeckSized(object? sender, SizeChangedEventArgs e)
-    {
-        bool wide = e.NewSize.Width >= 1000;
-        if (_wideDeck == wide) return;
-        _wideDeck = wide;
-        Deck.ColumnDefinitions = new ColumnDefinitions(wide ? "*,1.4*,*" : "*,*");
-        Deck.RowDefinitions = new RowDefinitions(wide ? "Auto" : "Auto,Auto");
-        Place(ScanCard, 0, 0, 1);
-        Place(TuneCard, wide ? 0 : 1, wide ? 1 : 0, wide ? 1 : 2);
-        Place(AudioCard, 0, wide ? 2 : 1, 1);
-    }
-
-    private static void Place(Control card, int row, int column, int span)
-    {
-        Grid.SetRow(card, row);
-        Grid.SetColumn(card, column);
-        Grid.SetColumnSpan(card, span);
     }
 
     // The deck's Trunk: starts or stops trunk mode for the radio selected; with no site chosen for it yet (or no system

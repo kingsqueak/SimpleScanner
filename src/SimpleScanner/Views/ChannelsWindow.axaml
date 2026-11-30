@@ -6,7 +6,7 @@
         x:Class="SimpleScanner.Views.ChannelsWindow"
         x:DataType="vm:ChannelsViewModel"
         Icon="avares://SimpleScanner/Assets/icon.png"
-        Title="SimpleScanner channels" Width="1400" Height="740" MinWidth="1180" MinHeight="520"
+        Title="SimpleScanner channels" Width="1400" Height="740" MinWidth="760" MinHeight="420"
         WindowStartupLocation="CenterOwner">
   <DockPanel Margin="12">
     <!-- Filter, and the import button -->
@@ -70,14 +70,15 @@
           </Flyout>
         </Button.Flyout>
       </Button>
-      <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding GroupChoices}" SelectedItem="{Binding GroupFilter}" Width="230" Margin="8,0,0,0"
-                ToolTip.Tip="Show only the channels of one group, or those in no group yet" />
       <TextBox Text="{Binding Filter}" PlaceholderText="Filter: any words from the name, agency, description, tag, tone, callsign or frequency"
                ToolTip.Tip="Type words to narrow the list, such as: fire dispatch, or 154." />
     </DockPanel>
 
-    <!-- The duplicate checker -->
+    <!-- The group shown, and the duplicate checker. (The group was beside the filter; here the filter keeps its width in a narrow window.) -->
     <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+      <TextBlock Text="Group" Classes="label" />
+      <ComboBox ItemsSource="{Binding GroupChoices}" SelectedItem="{Binding GroupFilter}" Width="230" Margin="0,0,10,0"
+                ToolTip.Tip="Show only the channels of one group, or those in no group yet" />
       <TextBlock Text="Duplicates" Classes="label" />
       <ComboBox ItemsSource="{x:Static vm:ChannelsViewModel.DuplicateChoices}" SelectedItem="{Binding DuplicateMode}" Width="270"
                 ToolTip.Tip="List only the channels stored more than once, set by set, each with all its fields. Choose what counts as the same channel. The filter and the group chosen above still apply." />
@@ -126,7 +127,8 @@
                TextWrapping="Wrap" Margin="2,8,0,0" MinHeight="16" />
 
     <!-- The selected channel's fields, and the groups of the selected channels -->
-    <Border DockPanel.Dock="Right" Width="330" Margin="12,0,0,0" Background="{DynamicResource PanelBg}" CornerRadius="8" Padding="12">
+    <!-- The selected channel's fields: 330 wide, narrower in a narrow window (ChannelsWindow) -->
+    <Border x:Name="Side" DockPanel.Dock="Right" Width="330" Margin="12,0,0,0" Background="{DynamicResource PanelBg}" CornerRadius="8" Padding="12">
       <ScrollViewer>
         <StackPanel Spacing="10">
           <TextBlock Text="{Binding SelectionText}" Classes="label" TextWrapping="Wrap"
@@ -214,17 +216,18 @@
     </Border>
 
     <!-- The channels -->
-    <Grid x:Name="HeadGrid" DockPanel.Dock="Top" Margin="8,0,8,2">
+    <!-- The headings: clipped to the list's width, as the rows are; the columns narrow to fit it (FitColumns) -->
+    <Grid x:Name="HeadGrid" DockPanel.Dock="Top" Margin="8,0,8,2" ClipToBounds="True">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="{Binding Heads[0].Width}" />
-        <ColumnDefinition Width="{Binding Heads[1].Width}" />
-        <ColumnDefinition Width="{Binding Heads[2].Width}" />
-        <ColumnDefinition Width="{Binding Heads[3].Width}" />
-        <ColumnDefinition Width="{Binding Heads[4].Width}" MinWidth="80" />
-        <ColumnDefinition Width="{Binding Heads[5].Width}" />
-        <ColumnDefinition Width="{Binding Heads[6].Width}" />
-        <ColumnDefinition Width="{Binding Heads[7].Width}" />
-        <ColumnDefinition Width="{Binding Heads[8].Width}" />
+        <ColumnDefinition Width="{Binding Heads[0].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[1].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[2].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[3].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[4].Shown}" MinWidth="80" />
+        <ColumnDefinition Width="{Binding Heads[5].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[6].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[7].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[8].Shown}" />
       </Grid.ColumnDefinitions>
       <Grid.Styles>
         <!-- A column heading: plain text that can be clicked to sort -->
@@ -308,15 +311,15 @@
         <DataTemplate x:DataType="vm:ChannelRow">
           <Grid RowDefinitions="Auto,Auto" Classes.shaded="{Binding Shaded}">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="{Binding Heads[0].Width}" />
-              <ColumnDefinition Width="{Binding Heads[1].Width}" />
-              <ColumnDefinition Width="{Binding Heads[2].Width}" />
-              <ColumnDefinition Width="{Binding Heads[3].Width}" />
-              <ColumnDefinition Width="{Binding Heads[4].Width}" MinWidth="80" />
-              <ColumnDefinition Width="{Binding Heads[5].Width}" />
-              <ColumnDefinition Width="{Binding Heads[6].Width}" />
-              <ColumnDefinition Width="{Binding Heads[7].Width}" />
-              <ColumnDefinition Width="{Binding Heads[8].Width}" />
+              <ColumnDefinition Width="{Binding Heads[0].Shown}" />
+              <ColumnDefinition Width="{Binding Heads[1].Shown}" />
+              <ColumnDefinition Width="{Binding Heads[2].Shown}" />
+              <ColumnDefinition Width="{Binding Heads[3].Shown}" />
+              <ColumnDefinition Width="{Binding Heads[4].Shown}" MinWidth="80" />
+              <ColumnDefinition Width="{Binding Heads[5].Shown}" />
+              <ColumnDefinition Width="{Binding Heads[6].Shown}" />
+              <ColumnDefinition Width="{Binding Heads[7].Shown}" />
+              <ColumnDefinition Width="{Binding Heads[8].Shown}" />
             </Grid.ColumnDefinitions>
             <CheckBox Grid.Column="0" IsChecked="{Binding Scan}" MinWidth="0" MinHeight="0" ToolTip.Tip="Include this channel when scanning" />
             <TextBlock Grid.Column="1" Text="{Binding Frequency}" />
@@ -325,7 +328,7 @@
             <TextBlock Grid.Column="4" Text="{Binding Description}" />
             <TextBlock Grid.Column="5" Text="{Binding Tag}" />
             <TextBlock Grid.Column="6" Text="{Binding Format}" />
-            <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="2">
+            <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="2" ClipToBounds="True">
               <CheckBox IsChecked="{Binding ToneSquelch}" MinWidth="0" MinHeight="0"
                         ToolTip.Tip="Tone filter: with TSQL on, heard only when its signal carries this tone, code or NAC" />
               <TextBlock Text="{Binding Tone}" />

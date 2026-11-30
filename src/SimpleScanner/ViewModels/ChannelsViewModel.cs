@@ -213,7 +213,14 @@ public sealed partial class ColumnHead(string key, string title, double width) :
     /// <summary>The width the column starts with.</summary>
     public double NormalWidth { get; } = width;
     [ObservableProperty] private string _text = title;
+    /// <summary>The width chosen for the column (dragged, or its normal one): what is kept in the settings.</summary>
     [ObservableProperty] private GridLength _width = width > 0 ? new GridLength(width) : GridLength.Star;
+    /// <summary>
+    /// The width it is drawn at: its chosen width, or less where the list is too narrow for every column at its chosen
+    /// width (a small window), so that the headings and the rows still line up and nothing is drawn past the list.
+    /// The window works it out (ChannelsWindow.FitColumns).
+    /// </summary>
+    [ObservableProperty] private GridLength _shown = width > 0 ? new GridLength(width) : GridLength.Star;
 }
 
 /// <summary>A user group as the Groups editor lists it: its name and how many stored channels are in it.</summary>

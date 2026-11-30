@@ -36,8 +36,18 @@ public partial class ChannelsWindow : Window
         Activated += (_, _) => Vm?.ReloadIfChanged();
         DataContextChanged += (_, _) =>
         {
-            if (Vm is { } vm) vm.SelectRequested += Select;
+            if (Vm is not { } vm) return;
+            vm.SelectRequested += Select;
+            foreach (var head in vm.Heads)
+                head.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(ColumnHead.Width)) FitColumns();
+                };
+            FitColumns();
         };
+        List.SizeChanged += (_, _) => FitColumns();
+        // The fields at the right: 330 wide, down to 250 in a narrow window, which leaves the list the room.
+        SizeChanged += (_, e) => Side.Width = Math.Clamp(Math.Round(e.NewSize.Width * 0.27), 250, 330);
         Closed += (_, _) =>
         {
             _save.Stop();
@@ -76,14 +86,34 @@ public partial class ChannelsWindow : Window
     private const int DescriptionColumn = 4;
     private const double NarrowestDescription = 80;
 
+    /// <summary>
+    /// Draw each column at its chosen width where the list has room for them all with the description at its narrowest.
+    /// Where it has not (a narrow window, or columns made wide in a wider one) the widest are narrowed first, all to one
+    /// width, so that the narrow ones (Scan, MHz, Type) stay readable; the chosen widths, which are kept, are left as they are.
+    /// </summary>
+    private void FitColumns()
+    {
+        if (Vm is not { } vm || List.Bounds.Width <= 0) return;
+        // The rows' room: the list less its items' padding (8 a side), as the headings' margin is.
+        double room = List.Bounds.Width - 16 - NarrowestDescription;
+        var widths = vm.Heads.Select(h => h.Width.IsAbsolute ? h.Width.Value : 0).ToArray();
+        double cap = ColumnWidths.Cap(widths, room, ColumnHead.Narrowest);
+        for (int i = 0; i < widths.Length; i++)
+        {
+            var head = vm.Heads[i];
+            head.Shown = head.Width.IsAbsolute && head.Width.Value > cap ? new GridLength(Math.Floor(cap)) : head.Width;
+        }
+    }
+
     /// <summary>A heading's handle is being dragged. The column grows or shrinks and the description
     /// column, which takes the room that is left, gives or takes the difference. The handles of the
-    /// columns right of the description are on their left edge, so there the drag counts the other way.</summary>
+    /// columns right of the description are on their left edge, so there the drag counts the other way.
+    /// It starts from the width the column is drawn at, which in a narrow window may be less than the one chosen.</summary>
     private void OnHeadDrag(object? sender, VectorEventArgs e)
     {
         if (sender is not Thumb { DataContext: ColumnHead head } thumb) return;
         double change = thumb.HorizontalAlignment == Avalonia.Layout.HorizontalAlignment.Left ? -e.Vector.X : e.Vector.X;
-        double now = head.Width.Value;
+        double now = head.Shown.Value;
         double room = Math.Max(0, HeadGrid.ColumnDefinitions[DescriptionColumn].ActualWidth - NarrowestDescription);
         head.Width = new GridLength(Math.Round(Math.Clamp(now + change, Math.Min(now, ColumnHead.Narrowest), now + room)));
     }

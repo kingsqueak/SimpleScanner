@@ -551,8 +551,18 @@ public sealed partial class TrunkViewModel : ObservableObject
         WarningText = "";
     }
 
-    /// <summary>The system and site as the display's top line says them, in trunk mode.</summary>
-    public string BandText => _running is { } d ? $"{d.SystemName} · {d.SiteName}" : "";
+    /// <summary>
+    /// The system and site as the display's top line says them, in trunk mode. A site whose name already starts with the
+    /// system's ("Manchester Simulcast" of "Manchester") is said alone, so the system is not said twice.
+    /// </summary>
+    public string BandText => _running is { } d ? Title(d.SystemName, d.SiteName) : "";
+
+    internal static string Title(string system, string site)
+    {
+        if (string.IsNullOrWhiteSpace(site)) return system;
+        if (string.IsNullOrWhiteSpace(system) || site.StartsWith(system.Trim(), StringComparison.OrdinalIgnoreCase)) return site;
+        return $"{system} · {site}";
+    }
 
     /// <summary>Bring the tab up to date with the store and the radio. Called twenty times a second.</summary>
     public void Tick()

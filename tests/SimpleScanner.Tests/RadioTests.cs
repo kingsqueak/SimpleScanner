@@ -56,6 +56,164 @@ public unsafe class SdrPlayLayoutTests
         Assert.Equal(8, (int)Marshal.OffsetOf<AgcT>("AttackMs"));
         Assert.Equal(16, (int)Marshal.OffsetOf<AgcT>("SyncUpdate"));
     }
+
+    // sdrplay_api_rspDuo.h and sdrplay_api_DeviceT (API 3.15): the fields an RSPduo is set up with.
+    [Fact]
+    public void TheRspDuoFieldsMatchTheHeaders()
+    {
+        Assert.Equal(72, (int)Marshal.OffsetOf<DeviceT>("RspDuoMode"));
+        Assert.Equal(16, sizeof(RspDuoTunerParamsT));
+        Assert.Equal(4, (int)Marshal.OffsetOf<RspDuoTunerParamsT>("Tuner1AmPortSel"));
+        Assert.Equal(8, (int)Marshal.OffsetOf<RspDuoTunerParamsT>("Tuner1AmNotchEnable"));
+        Assert.Equal(9, (int)Marshal.OffsetOf<RspDuoTunerParamsT>("RfNotchEnable"));
+        Assert.Equal(11, (int)Marshal.OffsetOf<RspDuoTunerParamsT>("ResetSlaveFlags"));
+        Assert.Equal((1, 2, 4, 8), (Native.DuoSingleTuner, Native.DuoDualTuner, Native.DuoMaster, Native.DuoSlave));
+        Assert.Equal((1, 2), (Native.TunerA, Native.TunerB));
+        Assert.Equal((1, 0), (Native.DuoAmPortHiZ, Native.DuoAmPort50Ohm));
+        Assert.Equal(0x08000000u, (uint)Update.RspDuoBiasTControl);
+        Assert.Equal(0x10000000u, (uint)Update.RspDuoAmPortSelect);
+        Assert.Equal(0x20000000u, (uint)Update.RspDuoTuner1AmNotchControl);
+        Assert.Equal(0x40000000u, (uint)Update.RspDuoRfNotchControl);
+    }
+}
+
+/// <summary>The RSPduo as one receiver, and the other models' inputs and switches, without a radio.</summary>
+public unsafe class SdrPlayModelTests
+{
+    [Fact]
+    public void EachModelOffersItsOwnInputs()
+    {
+        Assert.Equal(["Antenna A", "Antenna B", "Antenna C"], SdrPlaySource.AntennasFor(Native.HwRspDx));
+        Assert.Equal(["Antenna A", "Antenna B", "Antenna C"], SdrPlaySource.AntennasFor(Native.HwRspDxR2));
+        Assert.Equal(["Tuner 1 50 Ω", "Tuner 1 Hi-Z", "Tuner 2 50 Ω"], SdrPlaySource.AntennasFor(Native.HwRspDuo));
+        foreach (byte hw in new[] { Native.HwRsp1, Native.HwRsp1a, Native.HwRsp1b, Native.HwRsp2 })
+            Assert.Equal(["Antenna"], SdrPlaySource.AntennasFor(hw));
+        Assert.Equal(Native.TunerA, SdrPlaySource.DuoTunerFor(SdrPlaySource.DuoTuner1));
+        Assert.Equal(Native.TunerA, SdrPlaySource.DuoTunerFor(SdrPlaySource.DuoTuner1HiZ));
+        Assert.Equal(Native.TunerB, SdrPlaySource.DuoTunerFor(SdrPlaySource.DuoTuner2));
+    }
+
+    // The RSPduo's table in section 5 of the API specification 3.15.
+    [Theory]
+    [InlineData(false, 7e6, 6)]
+    [InlineData(false, 59.9e6, 6)]
+    [InlineData(false, 60e6, 9)]
+    [InlineData(false, 155e6, 9)]
+    [InlineData(false, 460e6, 9)]
+    [InlineData(false, 1200e6, 8)]
+    [InlineData(true, 0.9e6, 4)]
+    [InlineData(true, 14e6, 4)]
+    [InlineData(true, 59.9e6, 4)]
+    [InlineData(true, 155e6, 9)]        // the Hi-Z table stops at 60 MHz
+    public void TheRspDuoLnaStatesFollowTheSpecification(bool hiZ, double hz, int most) =>
+        Assert.Equal(most, SdrPlaySource.MaxLnaState(Native.HwRspDuo, hiZ, hz));
+
+    [Fact]
+    public void TheOtherModelsKeepTheirLnaStates()
+    {
+        Assert.Equal(3, SdrPlaySource.MaxLnaState(Native.HwRsp1, false, 155e6));
+        Assert.Equal(8, SdrPlaySource.MaxLnaState(Native.HwRsp2, false, 155e6));
+        Assert.Equal(5, SdrPlaySource.MaxLnaState(Native.HwRsp2, false, 460e6));
+        Assert.Equal(6, SdrPlaySource.MaxLnaState(Native.HwRsp1a, false, 14e6));
+        Assert.Equal(9, SdrPlaySource.MaxLnaState(Native.HwRsp1a, false, 155e6));
+        Assert.Equal(26, SdrPlaySource.MaxLnaState(Native.HwRspDx, false, 155e6));
+        Assert.Equal(20, SdrPlaySource.MaxLnaState(Native.HwRspDx, false, 460e6));
+    }
+
+    [Fact]
+    public void BeforeTheRadioOpensTheInputChosenIsKeptForTheStart()
+    {
+        using var src = new SdrPlaySource();
+        Assert.Empty(src.Antennas);                  // not known until the model is
+        src.Antenna = "Tuner 2 50 Ω";
+        Assert.Equal("Tuner 2 50 Ω", src.Antenna);
+        Assert.True(src.HasBiasT);
+    }
+
+    // Settings as the API hands them out: one device part and a channel for each tuner.
+    private sealed class Params
+    {
+        public DevParamsT Dev;
+        public RxChannelParamsT A, B;
+    }
+
+    private static (Update, UpdateExt1) Write(SdrPlaySource src, Params prm, bool biasT, bool notch)
+    {
+        src.BiasT = biasT;
+        src.FmNotch = notch;
+        fixed (DevParamsT* dev = &prm.Dev)
+        fixed (RxChannelParamsT* a = &prm.A)
+        fixed (RxChannelParamsT* b = &prm.B)
+        {
+            var p = new DeviceParamsT { DevParams = dev, RxChannelA = a, RxChannelB = b };
+            if (biasT) { src.WriteBiasT(&p, out var r, out var e); return (r, e); }
+            src.WriteFmNotch(&p, out var r2, out var e2);
+            return (r2, e2);
+        }
+    }
+
+    [Fact]
+    public void TheRspDuoBiasTIsOnTuner2Only()
+    {
+        using var src = new SdrPlaySource();
+        src.PretendOpened(Native.HwRspDuo, SdrPlaySource.DuoTuner2);
+        Assert.Equal(Native.TunerB, src.Tuner);
+        var prm = new Params();
+        Assert.Equal((Update.RspDuoBiasTControl, UpdateExt1.None), Write(src, prm, biasT: true, notch: false));
+        Assert.Equal(1, prm.B.RspDuoTunerParams.BiasTEnable);
+        Assert.Equal(0, prm.A.RspDuoTunerParams.BiasTEnable);
+
+        using var one = new SdrPlaySource();
+        one.PretendOpened(Native.HwRspDuo, SdrPlaySource.DuoTuner1);
+        var prm1 = new Params();
+        Assert.Equal((Update.None, UpdateExt1.None), Write(one, prm1, biasT: true, notch: false));
+        Assert.Equal(0, prm1.A.RspDuoTunerParams.BiasTEnable);
+        Assert.Equal(0, prm1.B.RspDuoTunerParams.BiasTEnable);
+    }
+
+    [Theory]
+    [InlineData(SdrPlaySource.DuoTuner1, false, 0x40000000u)]     // MW/FM notch, tuner A
+    [InlineData(SdrPlaySource.DuoTuner1HiZ, false, 0x20000000u)]  // the Hi-Z input's MW notch
+    [InlineData(SdrPlaySource.DuoTuner2, true, 0x40000000u)]      // MW/FM notch, tuner B
+    public void TheRspDuoNotchGoesToTheInputInUse(string antenna, bool onB, uint flag)
+    {
+        using var src = new SdrPlaySource();
+        src.PretendOpened(Native.HwRspDuo, antenna);
+        var prm = new Params();
+        Assert.Equal(((Update)flag, UpdateExt1.None), Write(src, prm, biasT: false, notch: true));
+        var used = onB ? prm.B : prm.A;
+        var other = onB ? prm.A : prm.B;
+        Assert.Equal(1, used.RspDuoTunerParams.RfNotchEnable);
+        Assert.Equal(onB ? 0 : 1, used.RspDuoTunerParams.Tuner1AmNotchEnable);
+        Assert.Equal(0, other.RspDuoTunerParams.RfNotchEnable);
+    }
+
+    [Fact]
+    public void TheOtherModelsWriteTheirSwitchesWhereTheyDidBefore()
+    {
+        using var dx = new SdrPlaySource();
+        dx.PretendOpened(Native.HwRspDx, "Antenna B");
+        var p = new Params();
+        Assert.Equal((Update.None, UpdateExt1.RspDxBiasTControl), Write(dx, p, biasT: true, notch: false));
+        Assert.Equal(1, p.Dev.RspDxParams.BiasTEnable);
+        Assert.Equal((Update.None, UpdateExt1.RspDxRfNotchControl), Write(dx, p, biasT: false, notch: true));
+        Assert.Equal(1, p.Dev.RspDxParams.RfNotchEnable);
+
+        using var a = new SdrPlaySource();
+        a.PretendOpened(Native.HwRsp1a, "Antenna");
+        Assert.Equal(Native.TunerA, a.Tuner);
+        var q = new Params();
+        Assert.Equal((Update.Rsp1aBiasTControl, UpdateExt1.None), Write(a, q, biasT: true, notch: false));
+        Assert.Equal(1, q.A.Rsp1aTunerParams.BiasTEnable);
+        Assert.Equal((Update.Rsp1aRfNotchControl, UpdateExt1.None), Write(a, q, biasT: false, notch: true));
+        Assert.Equal(1, q.Dev.Rsp1aParams.RfNotchEnable);
+
+        using var two = new SdrPlaySource();
+        two.PretendOpened(Native.HwRsp2, "Antenna");
+        var r = new Params();
+        Assert.Equal((Update.Rsp2BiasTControl, UpdateExt1.None), Write(two, r, biasT: true, notch: false));
+        Assert.Equal(1, r.A.Rsp2TunerParams.BiasTEnable);
+    }
 }
 
 public class AutoGainStepTests

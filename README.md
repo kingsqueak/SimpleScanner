@@ -4,9 +4,6 @@ A desktop communications scanner for the SDRplay RSP series of receivers, for Wi
 (.NET 10, Avalonia). Early days: an analogue receiver with a fast scan, the first five
 digital voice modes, tone squelch, several radios at once, and P25 trunked systems (Phase 1 and Phase 2).
 
-> **Note:** the SDRplay **RSPduo is not properly supported yet.** It may open on its first tuner,
-> but it has not been made to work properly. Use another RSP model for now.
-
 <p align="center">
   <img src="docs/screenshots/main-window.png" width="820"
        alt="SimpleScanner with two radios: the RSPdx in trunk mode with Multi on, following a P25 call on the Manchester simulcast site with the talkgroup and radio ID decoded, and the RSP1 scanning in Multi Monitor, holding a fire dispatch channel for its reply; below, the Scan, Audio and Tune cards and the Trunk tab with the talkgroups and the recent calls">
@@ -228,7 +225,8 @@ lives in the same library, so a build without the library has no D-STAR speech e
 
 - An SDRplay RSPdx or RSPdx-R2 (other single-tuner RSPs stream too). Several can be used at once;
   an RSPdx and an RSP1 together are what has been tried
-- Not the RSPduo, for now: it is not properly supported yet
+- The RSPduo works as one receiver (single-tuner mode) with its three inputs: Tuner 1 50 Ω, Tuner 1 Hi-Z
+  and Tuner 2 50 Ω. Written from SDRplay's API specification; not yet tried on a real RSPduo
 - The SDRplay API 3.x, from <https://www.sdrplay.com/api/>. It is not included.
 
 ## Installing

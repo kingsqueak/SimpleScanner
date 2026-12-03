@@ -8,8 +8,6 @@ SimpleScanner is a communications scanner for SDRplay RSP receivers. It receives
 - The SDRplay API, version 3. It is SDRplay's own software and is not part of SimpleScanner: download its installer from sdrplay.com/api and run it before the first start.
 - For the RadioReference browser only: your own radioreference.com account with a Premium subscription (see **RadioReference**).
 
-> **The RSPduo is not properly supported yet.** It may open and stream on its first tuner, but it has not been made to work properly in SimpleScanner. Until it is, use another RSP model.
-
 ## The first start
 
 - **Mac** (macOS 14 or later; the arm64 disk image for Apple silicon, x64 for Intel): open the disk image and drag SimpleScanner to Applications. The app is not notarized by Apple, so macOS refuses it the first time. Open System Settings > Privacy & Security, find the line about SimpleScanner, and press **Open Anyway**. This is needed once.
@@ -24,7 +22,7 @@ SimpleScanner is a communications scanner for SDRplay RSP receivers. It receives
 - Press the round power button on the display. It turns green when the radio is running.
 - In the **Tune** box under the display, type a frequency in MHz and press Enter. A NOAA weather channel (162.400 to 162.550) or a broadcast FM station is a good first test.
 - Slide **Squelch** until the green mark on the level bar sits just above the bar's resting level. The RX lamp lights when the squelch opens.
-- Set **Volume**. On an RSPdx, check on the **Radio** tab that **Antenna** is the socket your antenna is on.
+- Set **Volume**. On an RSPdx or RSPduo, check on the **Radio** tab that **Antenna** is the socket your antenna is on.
 
 ## Then fill it with channels
 
@@ -373,12 +371,12 @@ The settings of one radio: the one chosen in the **Receiver** box, which is the 
 
 - **Receiver**: the radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it. A radio another program is using is not listed. For one plugged in but not running, see **Change over to this radio now** under **Several radios**.
 - **Use at start**: run this radio whenever it is plugged in (see **Several radios**). Takes effect at the next start.
-- **Antenna**: the antenna socket, on models with more than one that the app can switch (see **Hardware**).
+- **Antenna**: the antenna socket, on models with more than one that the app can switch (see **Hardware**). The list appears once the radio has started.
 - **Gain (LNA step)**: front-end attenuation; 0 is the most gain. With Auto gain on, this is the most gain the scanner may use. The number of steps depends on the model and the band: a band with fewer steps uses its highest one, and the step set here comes back on bands that have it, so a scan through such a band does not lower it. Each radio keeps its own step.
 - **Auto gain**: the scanner steps the radio's front-end attenuation up on overload and back down when it clears.
 - **Correction**: frequency correction in parts per million, a tenth at a time with − and +. Leave at 0 unless signals on known frequencies all read off by the same proportion.
 - **MW/FM notch**: switches in the radio's notch filters for the AM (medium wave, about 0.5 to 1.7 MHz) and FM (88 to 108 MHz) broadcast bands, so strong broadcast stations cannot overload it while it listens elsewhere. One switch covers both bands. Turn it off to listen to AM or FM broadcast stations.
-- **Bias-T**: puts DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only. Leave it off unless something on that socket needs the power.
+- **Bias-T**: puts DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only, on an RSPduo on Tuner 2 only. Leave it off unless something on that socket needs the power.
 - **Pan**: where this radio's sound sits between the left and right speaker.
 
 ## The Settings tab
@@ -401,9 +399,16 @@ SimpleScanner works SDRplay RSP receivers through SDRplay's API version 3. It do
 - **RSP1A** and **RSP1B**: one antenna socket; bias T and the MW/FM broadcast notch are supported.
 - **RSP1**: one antenna socket. It has no bias T and no notch filter.
 - **RSP2** and **RSP2pro**: received on Antenna A; the app does not switch to Antenna B or the Hi-Z port. Bias T is on Antenna B, so it is of no use here; the MW/FM broadcast notch is supported.
-- **RSPduo**: not properly supported yet (see the note below). Opened as one receiver, on its first tuner only; bias T and the notch are not offered.
+- **RSPduo**: used as one receiver, with its three inputs (see **The RSPduo** below).
 
-> **The RSPduo is not properly supported yet.** It may open and stream on its first tuner, but it has not been made to work properly in SimpleScanner. Until it is, use another RSP model.
+## The RSPduo
+
+- It runs as one receiver (its single-tuner mode), with the same coverage per scan step as the other models. The two tuners cannot be run as two receivers at once. Close any other program that uses the RSPduo first.
+- **Antenna** offers its three inputs. **Tuner 1 50 Ω** and **Tuner 2 50 Ω** are the two SMA sockets, for every band.
+- **Tuner 1 Hi-Z** is the high-impedance input, for long wire antennas on HF and medium wave, below 60 MHz. Use a 50 Ω input for VHF and UHF. On Hi-Z the gain has steps 0 to 4.
+- Moving between Tuner 1's two inputs is immediate. Moving to or from Tuner 2 switches the radio off and on again on the other tuner, which takes a second or two.
+- Bias T is on Tuner 2 only; it is not switched on while Tuner 1 is in use. The MW/FM broadcast notch works on every input (on Hi-Z it is the MW notch).
+- The RSPduo support follows SDRplay's API specification and has not yet been tried on a real RSPduo. If something does not work, SimpleScanner.log (in `~/Library/Logs` on macOS, in the settings folder on Windows and Linux) says what the radio offered, what it was asked for and what it refused; please send it with a report.
 
 ## What has been tried
 

@@ -804,7 +804,7 @@
                   <TextBlock Grid.Row="1" Text="Bias-T" Classes="label" />
                   <CheckBox Grid.Row="1" Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.BiasT}" IsEnabled="{Binding Radio.HasBiasT}"
                             Content="Powers a preamp on the antenna" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                            ToolTip.Tip="Put DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only. Leave it off unless something on that socket needs the power." />
+                            ToolTip.Tip="Put DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only, on an RSPduo on Tuner 2 only. Leave it off unless something on that socket needs the power." />
                   <TextBlock Grid.Row="2" Text="Pan" Classes="label" />
                   <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
                     <TextBlock Text="L" Classes="label" />

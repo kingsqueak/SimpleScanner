@@ -9,8 +9,9 @@ namespace SimpleScanner.Radio.SdrPlay;
 
 /// <summary>
 /// An SDRplay RSP through the vendor's API 3.x (written for the RSPdx and RSPdx-R2; the other
-/// single-tuner models stream too, without antenna selection). The API and its background
-/// service come from SDRplay's installer; this loads the library when first used.
+/// single-tuner models stream too, without antenna selection). The RSPduo is run as one receiver,
+/// in its single-tuner mode, on the tuner its chosen input belongs to (see <see cref="AntennasFor"/>).
+/// The API and its background service come from SDRplay's installer; this loads the library when first used.
 ///
 /// Gain: both parts are ours. The LNA state is fixed at <see cref="GainStep"/>, or with
 /// <see cref="AutoGain"/> moved by <see cref="AutoGainStep"/>. The IF gain reduction is set from the
@@ -87,6 +88,8 @@ public sealed unsafe class SdrPlaySource : IIqSource
     private double _ppm;
     private int _gainStep, _activeStep, _ifGr = 40;
     private string _antenna = "Antenna A";
+    private int _tuner = Native.TunerA;             // the tuner in use: B only on an RSPduo's Tuner 2
+    private readonly HashSet<string> _refused = []; // the kinds of update the API has refused since the start (logged once each)
     private volatile bool _retunePending, _announceRetune, _overloadAckPending, _overloaded;
     private long _retuneStart;
     private long _lastStream;                       // when the stream callback last ran (Stopwatch ticks)
@@ -177,13 +180,17 @@ public sealed unsafe class SdrPlaySource : IIqSource
     public event IqHandler? Samples;
     public event Action<string>? Failed;
 
-    public IReadOnlyList<string> Antennas { get; private set; } = ["Antenna A", "Antenna B", "Antenna C"];
+    /// <summary>The model's antenna inputs, known once the radio has been opened (none before: the choice
+    /// given then is kept, and checked against the model's inputs at the start).</summary>
+    public IReadOnlyList<string> Antennas { get; private set; } = [];
     // With our own IF gain the reduction just sent counts at once: the radio's report of it comes later.
     public double GainDb => IfAgc ? Volatile.Read(ref _gainDb) : Volatile.Read(ref _gainBase) - Volatile.Read(ref _grCmd);
     public bool Overloaded => _overloaded;
     public double LastRetuneMs => Volatile.Read(ref _lastRetuneMs);
     public int ActiveGainStep => _activeStep;
     public int MaxGainStep => MaxLnaState(CenterHz);
+    /// <summary>The tuner in use (<see cref="Native.TunerA"/>, or <see cref="Native.TunerB"/> on an RSPduo's Tuner 2).</summary>
+    internal int Tuner => _tuner;
     public int MostGainSteps => MostLnaStates();
     /// <summary>The IF gain reduction the service's AGC has settled on, in dB.</summary>
     public int IfGainReductionDb => _ifGr;
@@ -288,7 +295,9 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 if (pick < 0)
                     throw new InvalidOperationException("No SDRplay radio found. Check that it is plugged in and that no other program is using it.");
                 _device = devices[pick];
-                _device.Tuner = Native.TunerA;
+                _tuner = Native.TunerA;
+                if (_device.HwVer == Native.HwRspDuo) ChooseDuoMode(SerialOf(&devices[pick]));
+                _device.Tuner = _tuner;
                 fixed (DeviceT* d = &_device) Check(Native.SelectDevice(d), "open the radio");
             }
             finally { Native.UnlockDeviceApi(); }
@@ -298,13 +307,17 @@ public sealed unsafe class SdrPlaySource : IIqSource
             fixed (DeviceT* d = &_device) serial = SerialOf(d);
             Description = $"{ModelName(_device.HwVer)} {serial}";
             Radio = new RadioInfo(ModelName(_device.HwVer), serial);
-            Antennas = isDx ? ["Antenna A", "Antenna B", "Antenna C"] : ["Antenna"];
+            Antennas = AntennasFor(_device.HwVer);
             if (!Antennas.Contains(_antenna)) _antenna = Antennas[0];
+            _refused.Clear();
 
             try
             {
                 DeviceParamsT* p;
                 Check(Native.GetDeviceParams(_device.Dev, &p), "read the radio's settings");
+                // Null for an RSPduo slave (not used here) and never expected otherwise: said plainly, not a crash.
+                if (p == null || p->DevParams == null || (_tuner == Native.TunerB ? p->RxChannelB : p->RxChannelA) == null)
+                    throw new InvalidOperationException("Could not read the radio's settings: the API gave none for this tuner.");
                 _params = p;
                 SampleRate = sampleRate;
                 CenterHz = centerHz;
@@ -316,7 +329,9 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 WriteBiasT(p, out _, out _);
                 WriteFmNotch(p, out _, out _);
                 p->DevParams->Ppm = _ppm;
-                var ch = p->RxChannelA;
+                var ch = Ch;
+                if (IsDuo && _tuner == Native.TunerA)
+                    ch->RspDuoTunerParams.Tuner1AmPortSel = OnHiZ ? Native.DuoAmPortHiZ : Native.DuoAmPort50Ohm;
                 ch->TunerParams.BwType = BandwidthFor(sampleRate);
                 ch->TunerParams.IfType = 0;                       // zero IF
                 ch->TunerParams.RfFreq.RfHz = centerHz;
@@ -331,7 +346,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 _self = GCHandle.Alloc(this);
                 CallbackFnsT fns;
                 fns.StreamA = &OnStream;
-                fns.StreamB = &OnStreamB;
+                fns.StreamB = &OnStreamB;     // used in dual-tuner mode only, which is never asked for
                 fns.Event = &OnEvent;
                 _retunePending = false;
                 _announceRetune = true;
@@ -354,7 +369,8 @@ public sealed unsafe class SdrPlaySource : IIqSource
             _retunes = _timeouts = _refusals = _gainUpdates = _gainTrims = _lnaSteps = 0;
             _slowestCallMs = 0;
             _lastRetune = "none";
-            Log($"started at {sampleRate / 1e6:0.##} MS/s, {centerHz / 1e6:0.####} MHz");
+            Log($"started at {sampleRate / 1e6:0.##} MS/s, {centerHz / 1e6:0.####} MHz"
+                + (IsDuo ? $", {_antenna} (tuner {(_tuner == Native.TunerB ? 2 : 1)}, single-tuner mode)" : ""));
             _housekeeping = new Timer(_ => Housekeeping(), null, 100, 100);
         }
     }
@@ -456,16 +472,16 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 }
                 if (_grFor.TryGetValue(GrKey(centerHz), out int gr) && gr != _grCmd)
                 {
-                    _params->RxChannelA->TunerParams.Gain.GRdB = gr;
+                    Ch->TunerParams.Gain.GRdB = gr;
                     _grCmd = _ifGr = gr;
                     reason |= Update.TunerGr;
                 }
             }
             CenterHz = centerHz;
-            _params->RxChannelA->TunerParams.RfFreq.RfHz = centerHz;
+            Ch->TunerParams.RfFreq.RfHz = centerHz;
             _retuneStart = Stopwatch.GetTimestamp();
             _retunePending = true;
-            var err = Native.UpdateDevice(_device.Dev, Native.TunerA, reason, UpdateExt1.None);
+            var err = Native.UpdateDevice(_device.Dev, _tuner, reason, UpdateExt1.None);
             _tuneCallMs = Stopwatch.GetElapsedTime(_retuneStart).TotalMilliseconds;
             _retunes++;
             if ((reason & Update.TunerGr) != 0) _gainUpdates++;
@@ -493,21 +509,154 @@ public sealed unsafe class SdrPlaySource : IIqSource
         get => _antenna;
         set
         {
+            bool reopen = false;
             lock (_gate)
             {
-                if (!Antennas.Contains(value) || value == _antenna) return;
+                if (string.IsNullOrEmpty(value) || value == _antenna) return;
+                if (!_running)
+                {
+                    _antenna = value;        // checked against the model's inputs when the radio is opened
+                    return;
+                }
+                if (!Antennas.Contains(value) || Antennas.Count < 2) return;
+                string was = _antenna;
                 _antenna = value;
-                if (!_running || Antennas.Count < 2) return;
-                _params->DevParams->RspDxParams.AntennaSel = Antennas.ToList().IndexOf(value);
-                Native.UpdateDevice(_device.Dev, Native.TunerA, Update.None, UpdateExt1.RspDxAntennaControl);
-                _auto.Reset();
+                if (IsDuo)
+                {
+                    // Tuner 1's two inputs are switched while it runs; Tuner 2 is another tuner, opened afresh.
+                    reopen = DuoTunerFor(value) != _tuner;
+                    if (!reopen) SwitchDuoPort();
+                }
+                else
+                {
+                    _params->DevParams->RspDxParams.AntennaSel = Antennas.ToList().IndexOf(value);
+                    Send(Update.None, UpdateExt1.RspDxAntennaControl, "antenna");
+                    _auto.Reset();
+                }
+                Log($"antenna {was} -> {value}{(reopen ? ": opening the radio again on the other tuner" : "")}");
             }
+            if (reopen) ThreadPool.QueueUserWorkItem(_ => ReopenOnOtherTuner());
         }
     }
 
-    // No bias T on the RSP1; the RSPduo has it on tuner 2 only, which the scanner does not use.
-    // Before the radio is found the model is not known (0), and the answer is yes.
-    public bool HasBiasT => _device.HwVer is not (Native.HwRsp1 or Native.HwRspDuo);
+    // ---- the RSPduo --------------------------------------------------------------------------
+
+    internal const string DuoTuner1 = "Tuner 1 50 Ω", DuoTuner1HiZ = "Tuner 1 Hi-Z", DuoTuner2 = "Tuner 2 50 Ω";
+
+    /// <summary>The antenna inputs of a model, as offered in the window.</summary>
+    internal static IReadOnlyList<string> AntennasFor(byte hwVer) => hwVer switch
+    {
+        Native.HwRspDx or Native.HwRspDxR2 => ["Antenna A", "Antenna B", "Antenna C"],
+        // Tuner 1 has a 50 Ω input and the Hi-Z input (for below 60 MHz); Tuner 2 a 50 Ω input, with the bias T.
+        Native.HwRspDuo => [DuoTuner1, DuoTuner1HiZ, DuoTuner2],
+        _ => ["Antenna"],
+    };
+
+    /// <summary>The RSPduo tuner an input belongs to.</summary>
+    internal static int DuoTunerFor(string antenna) => antenna == DuoTuner2 ? Native.TunerB : Native.TunerA;
+
+    private bool IsDuo => _device.HwVer == Native.HwRspDuo;
+
+    /// <summary>For testing without a radio: as if a radio of that model had been opened on that input
+    /// (the model, the input list and the tuner set as the start sets them; nothing is sent).</summary>
+    internal void PretendOpened(byte hwVer, string antenna)
+    {
+        _device.HwVer = hwVer;
+        Antennas = AntennasFor(hwVer);
+        _antenna = Antennas.Contains(antenna) ? antenna : Antennas[0];
+        _tuner = hwVer == Native.HwRspDuo ? DuoTunerFor(_antenna) : Native.TunerA;
+    }
+    private bool OnHiZ => IsDuo && _antenna == DuoTuner1HiZ;
+
+    // The settings of the tuner in use: tuner B's are a channel of their own (API spec, the example in section 4).
+    private RxChannelParamsT* Ch => _tuner == Native.TunerB ? _params->RxChannelB : _params->RxChannelA;
+
+    /// <summary>
+    /// Before SelectDevice, for an RSPduo: GetDevices gave the modes and tuners free as bit fields, and the
+    /// app must set one of each (API spec 2.1 and section 4). Left as they came, what the service does is
+    /// undefined; that is what the scanner did up to 0.5.0. Run as one receiver: single-tuner mode, which has
+    /// the same sample rates and filters as the other models (spec section 1: "just like an RSP2"), on the
+    /// tuner of the chosen input. Under the API's lock, inside the start.
+    /// </summary>
+    private void ChooseDuoMode(string serial)
+    {
+        var antennas = AntennasFor(Native.HwRspDuo);
+        if (!antennas.Contains(_antenna)) _antenna = antennas[0];
+        int want = DuoTunerFor(_antenna);
+        RadioLog.Write($"RSPduo {serial}: free tuners 0x{_device.Tuner:x2}, free modes 0x{_device.RspDuoMode:x2}; "
+            + $"opening tuner {(want == Native.TunerB ? 2 : 1)} ({_antenna}) in single-tuner mode");
+        // Only Slave free: another program runs it as the master of two receivers.
+        if ((_device.RspDuoMode & (Native.DuoSingleTuner | Native.DuoMaster)) == 0)
+            throw new InvalidOperationException(
+                "The RSPduo is in use by another program, as one of two receivers. Close it there, then start again.");
+        if (_device.Tuner != 0 && (_device.Tuner & want) == 0)
+            throw new InvalidOperationException(
+                $"Tuner {(want == Native.TunerB ? 2 : 1)} of the RSPduo is in use by another program. Close it there, then start again.");
+        _device.RspDuoMode = Native.DuoSingleTuner;
+        _device.RspDuoSampleFreq = 0;                // set only by a master
+        _tuner = want;
+    }
+
+    // Between Tuner 1's 50 Ω and Hi-Z inputs while it runs (Update_RspDuo_AmPortSelect). The Hi-Z input has
+    // fewer LNA states below 60 MHz: the state is brought within them before the switch, so each update is one
+    // the radio can take on the input it is on at the time. Under _gate.
+    private void SwitchDuoPort()
+    {
+        if (_activeStep > MaxLnaState(CenterHz)) SetLna(MaxLnaState(CenterHz));
+        Ch->RspDuoTunerParams.Tuner1AmPortSel = OnHiZ ? Native.DuoAmPortHiZ : Native.DuoAmPort50Ohm;
+        Send(Update.RspDuoAmPortSelect, UpdateExt1.None, "antenna");
+        if (_fmNotch)
+        {
+            // Each input has its own notch (MW on Hi-Z, MW/FM on 50 Ω): switched in on the one now in use.
+            WriteFmNotch(_params, out Update reason, out UpdateExt1 ext);
+            Send(reason, ext, "MW/FM notch");
+        }
+        _auto.Reset();
+        if (!_autoGain) SetLna(Math.Min(_gainStep, MaxLnaState(CenterHz)));
+    }
+
+    // Tuner 1 and Tuner 2 of an RSPduo: the radio is stopped and opened again on the other tuner, where the
+    // start sends every setting to that tuner's own channel. (SwapRspDuoActiveTuner would keep it running, but
+    // what it does with the other channel's settings is not said.) On a thread-pool thread.
+    private void ReopenOnOtherTuner()
+    {
+        string? failed = null;
+        lock (_lifecycle)
+        {
+            bool needed;
+            lock (_gate) needed = _running && _wanted && DuoTunerFor(_antenna) != _tuner;
+            if (!needed) return;        // stopped meanwhile (the next start opens the right tuner), or changed back
+            double rate = SampleRate;
+            try
+            {
+                StopRadio();
+                Thread.Sleep(1000);         // as for a restart after a failure: the service lets go of the radio
+                StartIfWanted(rate, CenterHz, once: false);     // where the scan has got to meanwhile
+            }
+            catch (Exception e)
+            {
+                Log($"could not open the other tuner: {e.Message}");
+                failed = $"The RSPduo did not start again on {_antenna}: {e.Message}";
+            }
+        }
+        if (failed is not null) Failed?.Invoke(failed);
+    }
+
+    /// <summary>
+    /// Sends an update to the tuner in use. A refusal is written to the radio log, once for each kind of update
+    /// until the next start, so a user's log says what the radio would not take. Under _gate.
+    /// </summary>
+    private Err Send(Update reason, UpdateExt1 ext, string what)
+    {
+        var err = Native.UpdateDevice(_device.Dev, _tuner, reason, ext);
+        if (err != Err.Success && _refused.Add(what))
+            Log($"the API refused a change of {what} (update 0x{(uint)reason:x8}, ext 0x{(uint)ext:x8}): {Native.ErrorText(err)}");
+        return err;
+    }
+
+    // No bias T on the RSP1. The RSPdx and RSP2 have it on Antenna B, the RSPduo on Tuner 2: it is switched on
+    // only there. Before the radio is found the model is not known (0), and the answer is yes.
+    public bool HasBiasT => _device.HwVer is not Native.HwRsp1;
 
     public bool BiasT
     {
@@ -521,36 +670,42 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 if (!_running) return;
                 WriteBiasT(_params, out Update reason, out UpdateExt1 ext);
                 if (reason != Update.None || ext != UpdateExt1.None)
-                    Native.UpdateDevice(_device.Dev, Native.TunerA, reason, ext);
+                    Send(reason, ext, "bias T");
             }
         }
     }
 
     /// <summary>Puts the bias T switch into the radio's settings, in the place this model keeps it,
     /// and says which update tells a running radio about it (none on a model without one).</summary>
-    private void WriteBiasT(DeviceParamsT* p, out Update reason, out UpdateExt1 ext)
+    internal void WriteBiasT(DeviceParamsT* p, out Update reason, out UpdateExt1 ext)
     {
         byte on = (byte)(_biasT ? 1 : 0);
         reason = Update.None;
         ext = UpdateExt1.None;
+        var ch = _tuner == Native.TunerB ? p->RxChannelB : p->RxChannelA;
         switch (_device.HwVer)
         {
+            case Native.HwRspDuo:                         // on Tuner 2: left alone while Tuner 1 is in use
+                if (_tuner != Native.TunerB) break;
+                ch->RspDuoTunerParams.BiasTEnable = on;
+                reason = Update.RspDuoBiasTControl;
+                break;
             case Native.HwRspDx or Native.HwRspDxR2:      // on Antenna B
                 p->DevParams->RspDxParams.BiasTEnable = on;
                 ext = UpdateExt1.RspDxBiasTControl;
                 break;
             case Native.HwRsp1a or Native.HwRsp1b:
-                p->RxChannelA->Rsp1aTunerParams.BiasTEnable = on;
+                ch->Rsp1aTunerParams.BiasTEnable = on;
                 reason = Update.Rsp1aBiasTControl;
                 break;
             case Native.HwRsp2:                           // on Antenna B
-                p->RxChannelA->Rsp2TunerParams.BiasTEnable = on;
+                ch->Rsp2TunerParams.BiasTEnable = on;
                 reason = Update.Rsp2BiasTControl;
                 break;
         }
     }
 
-    // Same models as the bias T: the RSP1 has no notch, and the RSPduo is not catered for.
+    // Same models as the bias T: the RSP1 has no notch.
     public bool HasFmNotch => HasBiasT;
 
     public bool FmNotch
@@ -565,19 +720,27 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 if (!_running) return;
                 WriteFmNotch(_params, out Update reason, out UpdateExt1 ext);
                 if (reason != Update.None || ext != UpdateExt1.None)
-                    Native.UpdateDevice(_device.Dev, Native.TunerA, reason, ext);
+                    Send(reason, ext, "MW/FM notch");
                 _auto.Reset();      // what overloads the radio has changed
             }
         }
     }
 
-    private void WriteFmNotch(DeviceParamsT* p, out Update reason, out UpdateExt1 ext)
+    internal void WriteFmNotch(DeviceParamsT* p, out Update reason, out UpdateExt1 ext)
     {
         byte on = (byte)(_fmNotch ? 1 : 0);
         reason = Update.None;
         ext = UpdateExt1.None;
+        var ch = _tuner == Native.TunerB ? p->RxChannelB : p->RxChannelA;
         switch (_device.HwVer)
         {
+            case Native.HwRspDuo:
+                // The MW/FM notch of the 50 Ω inputs, and Tuner 1's MW notch on its Hi-Z input: both set, the
+                // one for the input in use sent.
+                ch->RspDuoTunerParams.RfNotchEnable = on;
+                if (_tuner == Native.TunerA) ch->RspDuoTunerParams.Tuner1AmNotchEnable = on;
+                reason = OnHiZ ? Update.RspDuoTuner1AmNotchControl : Update.RspDuoRfNotchControl;
+                break;
             case Native.HwRspDx or Native.HwRspDxR2:
                 p->DevParams->RspDxParams.RfNotchEnable = on;
                 ext = UpdateExt1.RspDxRfNotchControl;
@@ -587,7 +750,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 reason = Update.Rsp1aRfNotchControl;
                 break;
             case Native.HwRsp2:
-                p->RxChannelA->Rsp2TunerParams.RfNotchEnable = on;
+                ch->Rsp2TunerParams.RfNotchEnable = on;
                 reason = Update.Rsp2RfNotchControl;
                 break;
         }
@@ -604,7 +767,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 _ppm = value;
                 if (!_running) return;
                 _params->DevParams->Ppm = value;
-                Native.UpdateDevice(_device.Dev, Native.TunerA, Update.DevPpm, UpdateExt1.None);
+                Send(Update.DevPpm, UpdateExt1.None, "ppm");
             }
         }
     }
@@ -640,12 +803,12 @@ public sealed unsafe class SdrPlaySource : IIqSource
     private void SetLna(int state)
     {
         if (state == _activeStep) return;
-        _params->RxChannelA->TunerParams.Gain.LnaState = (byte)state;
+        Ch->TunerParams.Gain.LnaState = (byte)state;
         _lnaSteps++;
-        if (Native.UpdateDevice(_device.Dev, Native.TunerA, Update.TunerGr, UpdateExt1.None) == Err.Success)
+        if (Send(Update.TunerGr, UpdateExt1.None, $"LNA state (to {state})") == Err.Success)
             _activeStep = state;
         else
-            _params->RxChannelA->TunerParams.Gain.LnaState = (byte)_activeStep;
+            Ch->TunerParams.Gain.LnaState = (byte)_activeStep;
     }
 
     // Ten times a second: acknowledge overload reports (the API stops reporting until we do),
@@ -666,7 +829,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
             if (_overloadAckPending)
             {
                 _overloadAckPending = false;
-                Native.UpdateDevice(_device.Dev, Native.TunerA, Update.CtrlOverloadMsgAck, UpdateExt1.None);
+                Send(Update.CtrlOverloadMsgAck, UpdateExt1.None, "overload acknowledgement");
             }
             if (_retunePending && Stopwatch.GetElapsedTime(_retuneStart).TotalMilliseconds > RetuneTimeoutMs)
             {
@@ -684,12 +847,12 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 int gr = NextIfGr(_grCmd, dbfs);
                 if (gr != _grCmd)
                 {
-                    _params->RxChannelA->TunerParams.Gain.GRdB = gr;
+                    Ch->TunerParams.Gain.GRdB = gr;
                     _gainTrims++;
-                    if (Native.UpdateDevice(_device.Dev, Native.TunerA, Update.TunerGr, UpdateExt1.None) == Err.Success)
+                    if (Send(Update.TunerGr, UpdateExt1.None, "IF gain") == Err.Success)
                         _grCmd = _ifGr = gr;
                     else
-                        _params->RxChannelA->TunerParams.Gain.GRdB = _grCmd;
+                        Ch->TunerParams.Gain.GRdB = _grCmd;
                 }
             }
             // Not in the middle of a retune: a gain change sent then holds it up.
@@ -876,7 +1039,16 @@ public sealed unsafe class SdrPlaySource : IIqSource
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnStreamB(short* xi, short* xq, StreamCbParamsT* p, uint numSamples, uint reset, void* context) { }
+    private static void OnStreamB(short* xi, short* xq, StreamCbParamsT* p, uint numSamples, uint reset, void* context)
+    {
+        // The spec gives tuner B's samples here in dual-tuner mode only; in single-tuner mode both tuners use A.
+        // Taken the same way, in case a version of the API sends a single tuner B here.
+        try
+        {
+            if (GCHandle.FromIntPtr((nint)context).Target is SdrPlaySource self) self.Stream(xi, xq, p, (int)numSamples);
+        }
+        catch { }
+    }
 
     private void Stream(short* xi, short* xq, StreamCbParamsT* p, int n)
     {
@@ -936,6 +1108,10 @@ public sealed unsafe class SdrPlaySource : IIqSource
                     self._overloaded = *(int*)eventParams == 0;      // 0 detected, 1 corrected
                     self._overloadAckPending = true;
                     break;
+                case EventId.RspDuoModeChange:
+                    // Master/slave news, not expected in single-tuner mode: logged, for a user's report.
+                    self.Log($"RSPduo mode change event {*(int*)eventParams} on tuner {tuner}");
+                    break;
                 case EventId.DeviceRemoved:
                 case EventId.DeviceFailure:
                     // Recover from another thread: Uninit cannot be called from inside a callback.
@@ -969,13 +1145,17 @@ public sealed unsafe class SdrPlaySource : IIqSource
         return best;
     }
 
+    private int MaxLnaState(double hz) => MaxLnaState(_device.HwVer, OnHiZ, hz);
+
     /// <summary>The highest LNA state at a frequency, from the gain tables of the API's specification
-    /// (RSPdx as on Antenna A or B). A state the model does not have is refused by the API.</summary>
-    private int MaxLnaState(double hz)
+    /// (RSPdx as on Antenna A or B; <paramref name="hiZ"/>: an RSPduo on Tuner 1's Hi-Z input, whose
+    /// table covers 0 to 60 MHz). A state the model does not have is refused by the API.</summary>
+    internal static int MaxLnaState(byte hwVer, bool hiZ, double hz)
     {
-        if (_device.HwVer == Native.HwRsp1) return 3;
-        if (_device.HwVer == Native.HwRsp2) return hz < 420e6 ? 8 : 5;
-        if (_device.HwVer is not (Native.HwRspDx or Native.HwRspDxR2))
+        if (hwVer == Native.HwRsp1) return 3;
+        if (hwVer == Native.HwRsp2) return hz < 420e6 ? 8 : 5;
+        if (hwVer == Native.HwRspDuo && hiZ && hz < 60e6) return 4;
+        if (hwVer is not (Native.HwRspDx or Native.HwRspDxR2))
             return hz < 60e6 ? 6 : hz < 1000e6 ? 9 : 8;
         return hz < 12e6 ? 18 : hz < 50e6 ? 19 : hz < 60e6 ? 24 : hz < 250e6 ? 26 : hz < 420e6 ? 27 : hz < 1000e6 ? 20 : 18;
     }

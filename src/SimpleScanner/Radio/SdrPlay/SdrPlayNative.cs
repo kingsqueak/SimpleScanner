@@ -26,6 +26,8 @@ internal enum Update : uint
     None = 0, DevFs = 0x1, DevPpm = 0x2, Rsp1aBiasTControl = 0x10, Rsp1aRfNotchControl = 0x20, Rsp2BiasTControl = 0x80,
     Rsp2RfNotchControl = 0x400, TunerGr = 0x8000, TunerFrf = 0x20000, TunerBwType = 0x40000,
     CtrlAgc = 0x01000000, CtrlOverloadMsgAck = 0x04000000,
+    RspDuoBiasTControl = 0x08000000, RspDuoAmPortSelect = 0x10000000, RspDuoTuner1AmNotchControl = 0x20000000,
+    RspDuoRfNotchControl = 0x40000000,
 }
 
 [Flags]
@@ -124,7 +126,11 @@ internal unsafe struct CallbackFnsT
 internal static unsafe partial class Native
 {
     private const string Lib = "sdrplay_api";
-    public const int TunerA = 1;
+    public const int TunerA = 1, TunerB = 2;
+    /// <summary>sdrplay_api_RspDuoModeT: from GetDevices a bit field of the modes free; set to one before SelectDevice.</summary>
+    public const int DuoSingleTuner = 1, DuoDualTuner = 2, DuoMaster = 4, DuoSlave = 8;
+    /// <summary>sdrplay_api_RspDuo_AmPortSelectT: port 1 is tuner 1's Hi-Z input, port 2 its 50 Ω input.</summary>
+    public const int DuoAmPortHiZ = 1, DuoAmPort50Ohm = 0;
     public const int HwRsp1 = 1, HwRsp2 = 2, HwRspDuo = 3, HwRspDx = 4, HwRsp1b = 6, HwRspDxR2 = 7, HwRsp1a = 255;
 
     static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Resolve);

@@ -4,6 +4,11 @@ A desktop communications scanner for the SDRplay RSP series of receivers, for Wi
 (.NET 10, Avalonia). Early days: an analogue receiver with a fast scan, the first five
 digital voice modes, tone squelch, several radios at once, and P25 trunked systems (Phase 1 and Phase 2).
 
+> **RSPduo owners: testers wanted.** From 0.6.0 the RSPduo is supported as one receiver, with its
+> three inputs. It was written from SDRplay's API specification and has not yet been tried on a
+> real RSPduo. If you have one, please try it and report what works and what doesn't in
+> [Issues](https://github.com/kingsqueak/SimpleScanner/issues); see [The RSPduo](#the-rspduo) for what to try.
+
 <p align="center">
   <img src="docs/screenshots/main-window.png" width="820"
        alt="SimpleScanner with two radios: the RSPdx in trunk mode with Multi on, following a P25 call on the Manchester simulcast site with the talkgroup and radio ID decoded, and the RSP1 scanning in Multi Monitor, holding a fire dispatch channel for its reply; below, the Scan, Audio and Tune cards and the Trunk tab with the talkgroups and the recent calls">
@@ -174,6 +179,31 @@ With one radio the window is as it was, with the one large display. Another radi
 in use can be taken in its place at once: choose it in the Receiver box on the Radio tab and press
 "Change over to this radio now".
 
+### The RSPduo
+
+From 0.6.0 the RSPduo runs as one receiver, in its single-tuner mode, with the same sample rate and
+filters as the other models (about 6.4 MHz watched from one tuning). Its two tuners cannot yet be
+run as two receivers at once.
+
+- The Radio tab's Antenna offers its three inputs: **Tuner 1 50 Ω**, **Tuner 1 Hi-Z** (for HF and
+  medium wave below 60 MHz, with gain steps 0 to 4) and **Tuner 2 50 Ω**.
+- Tuner 1's two inputs switch at once; moving to or from Tuner 2 opens the radio again on the other
+  tuner, which takes a second or two.
+- Bias T is on Tuner 2 only. The MW/FM broadcast notch works on every input.
+- The log (`SimpleScanner.log`: in `~/Library/Logs` on macOS, the settings folder on Windows and
+  Linux) records what the radio offered at the start, the tuner and input used, and any change the
+  radio refused.
+
+**Not yet tried on a real RSPduo.** Reports from owners are what will settle it. Please try:
+
+1. receiving on each of the three inputs;
+2. changing the input while the radio is running;
+3. moving the gain slider with Auto gain off, on a 50 Ω input and on Hi-Z;
+4. bias T on Tuner 2, and the MW/FM notch;
+
+and open an [issue](https://github.com/kingsqueak/SimpleScanner/issues) with what happened and the
+log attached.
+
 ### Multi Monitor
 
 With the Multi button on (each radio has its own), a scan or search that finds several active
@@ -225,8 +255,8 @@ lives in the same library, so a build without the library has no D-STAR speech e
 
 - An SDRplay RSPdx or RSPdx-R2 (other single-tuner RSPs stream too). Several can be used at once;
   an RSPdx and an RSP1 together are what has been tried
-- The RSPduo works as one receiver (single-tuner mode) with its three inputs: Tuner 1 50 Ω, Tuner 1 Hi-Z
-  and Tuner 2 50 Ω. Written from SDRplay's API specification; not yet tried on a real RSPduo
+- The RSPduo works as one receiver (single-tuner mode) with its three inputs, from 0.6.0. Not yet
+  tried on a real RSPduo: owners' reports are wanted (see [The RSPduo](#the-rspduo))
 - The SDRplay API 3.x, from <https://www.sdrplay.com/api/>. It is not included.
 
 ## Installing

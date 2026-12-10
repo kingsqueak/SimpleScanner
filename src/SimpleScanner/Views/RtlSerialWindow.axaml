@@ -1,0 +1,25 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 KC2RGW Chris -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SimpleScanner.Views.RtlSerialWindow"
+        Icon="avares://SimpleScanner/Assets/icon.png"
+        Title="SimpleScanner: RTL-SDR serial numbers" Width="440" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="16" Spacing="12">
+    <TextBlock TextWrapping="Wrap"
+               Text="Dongles that share a serial number (most leave the factory as 00000001) can swap places when plugged in again, and with them their settings and the trunk pairing. Give each its own number." />
+    <TextBlock Classes="label" TextWrapping="Wrap"
+               Text="Switch off any radio in SimpleScanner using the dongle first. After writing, unplug it and plug it in again." />
+    <DockPanel>
+      <Button DockPanel.Dock="Right" Classes="seg" Content="Refresh" Click="OnRefresh" Margin="6,0,0,0" />
+      <TextBlock Classes="head" Text="DONGLES" VerticalAlignment="Center" />
+    </DockPanel>
+    <ListBox x:Name="Dongles" Background="{DynamicResource PanelBg}" CornerRadius="8" MinHeight="60" SelectionChanged="OnSelected" />
+    <DockPanel>
+      <Button x:Name="WriteButton" DockPanel.Dock="Right" Classes="seg" Content="Write serial number" Click="OnWrite" IsDefault="True" Margin="6,0,0,0" />
+      <TextBox x:Name="NewSerial" PlaceholderText="New serial number, such as TRUNK1" MaxLength="16" />
+    </DockPanel>
+    <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" />
+  </StackPanel>
+</Window>

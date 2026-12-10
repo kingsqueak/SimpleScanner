@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 KC2RGW Chris -->
+<!--
+  Windows Installer package (MSI) for SimpleScanner, WiX Toolset 5. Built by CI after scripts/make-windows.sh:
+    wix build -arch x64 -d AppVersion=<ver> -d SourceDir=<program folder> scripts/windows-installer.wxs -o <file>.msi
+  Run from the top of the repository: the icon's path is relative to it.
+  Output: artifacts/SimpleScanner-<ver>-win-x64.msi
+
+  Beside the setup program (windows-installer.iss), for those who deploy with MSIs. It installs for every user of the
+  computer, in Program Files\SimpleScanner (so it asks for an administrator), with a Start menu entry; a newer MSI
+  replaces an older one. The two are separate installs: use one or the other. Settings and stored channels live in
+  %LOCALAPPDATA%\SimpleScanner, outside the program folder, so upgrades keep them and uninstalling leaves them.
+  Not code-signed: SmartScreen warns the first time. The SDRplay API, libiio and librtlsdr are not included.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- The UpgradeCode identifies SimpleScanner's MSI to Windows across versions: never change it. -->
+  <Package Name="SimpleScanner" Manufacturer="KC2RGW" Version="$(var.AppVersion)"
+           UpgradeCode="92F21CCA-BFC3-4ECD-A695-1ED78D2917BD" Scope="perMachine" Compressed="yes" InstallerVersion="500">
+    <SummaryInformation Description="SimpleScanner $(var.AppVersion)" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of SimpleScanner is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="SimpleScanner.ico" SourceFile="src\SimpleScanner\Assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="SimpleScanner.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/kingsqueak/SimpleScanner" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/kingsqueak/SimpleScanner/issues" />
+    <!-- Windows 10 or later. -->
+    <Launch Condition="Installed OR VersionNT >= 603" Message="SimpleScanner needs Windows 10 or later." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="SimpleScanner" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="SimpleScanner" Level="1">
+      <!-- Every file of the program folder, but the program itself, which carries the Start menu entry. -->
+      <Files Directory="INSTALLFOLDER" Include="$(var.SourceDir)\**">
+        <Exclude Files="$(var.SourceDir)\SimpleScanner.exe" />
+      </Files>
+      <Component Directory="INSTALLFOLDER">
+        <File Id="SimpleScannerExe" Source="$(var.SourceDir)\SimpleScanner.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut" Name="SimpleScanner" Directory="ProgramMenuFolder"
+                    WorkingDirectory="INSTALLFOLDER" Icon="SimpleScanner.ico" Advertise="no" />
+        </File>
+      </Component>
+    </Feature>
+  </Package>
+</Wix>

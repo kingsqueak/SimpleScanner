@@ -603,6 +603,14 @@
                       MinWidth="52" Height="28" Margin="6,0,0,0"
                       ToolTip.Tip="Hold: follow only the talkgroup of the call being followed (or of the last one), until Hold is pressed again. The ticks are kept as they are." />
             </Grid>
+            <!-- A second radio: the one that takes the calls this radio cannot reach (see TrunkPartnerLink), and what is still to do for it -->
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+              <TextBlock DockPanel.Dock="Left" Text="Second radio" Classes="label" VerticalAlignment="Center" Margin="0,0,8,0" />
+              <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding PartnerChoices}" SelectedItem="{Binding ShownPartner}" MinWidth="200" Height="28"
+                        ToolTip.Tip="Second radio: in trunk mode it takes the calls this radio cannot reach without leaving the control channel, and waits over the site's other voice frequencies between calls. Two RTL-SDR dongles so cover a site wider than one. Every radio plugged in is offered; one not running yet runs beside this one from the next start. Given over to trunk mode while this radio trunks." />
+              <TextBlock Text="{Binding PartnerNote}" TextWrapping="Wrap" Foreground="{DynamicResource WarnText}" FontWeight="SemiBold"
+                         VerticalAlignment="Center" Margin="10,0,0,0" />
+            </DockPanel>
             <!-- What the site says: one line, always there -->
             <DockPanel DockPanel.Dock="Top" Height="18" Margin="2,0,2,6">
               <TextBlock DockPanel.Dock="Right" Text="{Binding Radio.Trunk.WarningText}" Foreground="{DynamicResource WarnText}" FontSize="12"
@@ -726,6 +734,15 @@
                   </ComboBox>
                   <TextBlock Classes="head" Text="RECEIVER" />
                 </DockPanel>
+                <Button Classes="seg" Content="RTL-SDR serial numbers…" Click="OnRtlSerials" HorizontalAlignment="Left"
+                        ToolTip.Tip="Give each RTL-SDR dongle a serial number of its own, so two or more can be told apart (most leave the factory as 00000001)." />
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Classes="seg" Content="Look" Click="OnPlutoAddresses" Margin="6,0,0,0"
+                          ToolTip.Tip="Look for PlutoSDRs at these network addresses (a PlutoSky R2 or Pluto+ on Ethernet). Those that answer are added to the Receiver box, and the addresses are kept." />
+                  <TextBox Text="{Binding PlutoAddressesText}" PlaceholderText="PlutoSDR network address, such as 192.168.1.10" />
+                </DockPanel>
+                <TextBlock Text="{Binding PlutoStatus}" TextWrapping="Wrap" Classes="label"
+                           IsVisible="{Binding PlutoStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
                   <TextBlock Text="Use at start" Classes="label" />
                   <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding ShownUse}" IsEnabled="{Binding CanSetUse}"

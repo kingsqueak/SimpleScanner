@@ -11,7 +11,9 @@ PARTICULAR PURPOSE. See the file LICENSE for the full text.
 
 It includes or links the third-party software below, each under its own
 licence. The SDRplay API is not included: it is SDRplay's own software,
-installed from sdrplay.com/api.
+installed from sdrplay.com/api. Nor is libiio (Analog Devices, LGPL-2.1), used
+for PlutoSDR radios, nor librtlsdr (osmocom, GPL-2.0-or-later), used for
+RTL-SDR dongles, each when it is installed on the computer.
 
 PATENT NOTICE (AMBE): the AMBE and AMBE+2 speech decoders (mbelib, in the
 ss_ambe library) implement vocoders that may be covered by patents in some

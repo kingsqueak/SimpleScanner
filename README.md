@@ -1,6 +1,7 @@
 # SimpleScanner
 
-A desktop communications scanner for the SDRplay RSP series of receivers, for Windows, macOS and Linux
+A desktop communications scanner for the SDRplay RSP series of receivers, PlutoSDR-type radios
+(ADALM-PLUTO, PlutoSky R2 and kin) and RTL-SDR dongles, for Windows, macOS and Linux
 (.NET 10, Avalonia). Early days: an analogue receiver with a fast scan, the first five
 digital voice modes, tone squelch, several radios at once, and P25 trunked systems (Phase 1 and Phase 2).
 
@@ -144,7 +145,9 @@ to a ticked talkgroup, and comes back after it.
   heard, busy (another call was being followed), not ticked, encrypted, lost (followed, no speech
   came) or no voice codec (a Phase 2 call in a build without AMBE+2).
 - One radio does both: it is placed to hold the control channel and as many of the site's voice
-  frequencies as fit in its 6.4 MHz, and retunes to a call outside that and back.
+  frequencies as fit in its 6.4 MHz, and retunes to a call outside that and back. Or a second radio
+  takes the calls outside, so the first never leaves the control channel ("Second radio" on the
+  Trunk tab; two RTL-SDR dongles of 2 MHz each, say).
 - With Multi on, trunk mode follows up to four calls at once, each in a row and place of its own
   as in Multi Monitor. A conversation keeps its row through the Multi hang time; a call outside
   the 6.4 MHz is followed only when no other is held.
@@ -258,6 +261,13 @@ lives in the same library, so a build without the library has no D-STAR speech e
 - The RSPduo works as one receiver (single-tuner mode) with its three inputs, from 0.6.0. Not yet
   tried on a real RSPduo: owners' reports are wanted (see [The RSPduo](#the-rspduo))
 - The SDRplay API 3.x, from <https://www.sdrplay.com/api/>. It is not included.
+- Or, instead or as well: a PlutoSDR-type radio (ADALM-PLUTO, OpenSourceSDRLab PlutoSky R2, Pluto+
+  and the like) on USB or the network, with libiio 0.25 or 0.26 installed. Not yet tried with a
+  radio; see "PlutoSDR and PlutoSky R2" in the Help for setting it up, its tuning range and limits.
+- Or: RTL-SDR dongles (RTL2832U), with librtlsdr installed. Not yet tried with a dongle. Two of them
+  can work one trunked site together (one holds the control channel, the other takes the calls
+  outside its 2 MHz), and the Radio tab has an editor to give each dongle its own serial number.
+  See "RTL-SDR dongles" and "A second radio" in the Help.
 
 ## Installing
 
@@ -269,7 +279,9 @@ Install the SDRplay API first, on every system.
   open System Settings > Privacy & Security and press **Open Anyway**.
 - **Windows 10 or 11 (x64)**: `SimpleScanner-<version>-win-x64-setup.exe` installs for your user
   only, with no administrator password. It is not code-signed, so SmartScreen warns the first time
-  (More info > Run anyway).
+  (More info > Run anyway). Or `SimpleScanner-<version>-win-x64.msi`, a Windows Installer package for
+  every user of the computer, in Program Files (it asks for an administrator; for deployment with
+  MSIs, e.g. `msiexec /i SimpleScanner-<version>-win-x64.msi /qn`). Use one or the other.
 - **Linux, x86-64 or arm64** (arm64 includes a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS):
   the `.deb` for Debian, Ubuntu and Raspberry Pi OS (`sudo apt install ./simplescanner_*.deb`), the
   `.rpm` for Fedora and openSUSE, the `.pkg.tar.zst` for Arch. The command is `simplescanner`.

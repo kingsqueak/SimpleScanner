@@ -42,7 +42,7 @@
         <Image Source="avares://SimpleScanner/Assets/icon.png" Width="64" Height="64" VerticalAlignment="Center" />
         <StackPanel Spacing="2" VerticalAlignment="Center">
           <TextBlock Text="SimpleScanner" FontSize="22" FontWeight="SemiBold" />
-          <TextBlock Text="A scanner for SDRplay RSP receivers" FontSize="13" />
+          <TextBlock Text="A scanner for SDRplay RSPs, PlutoSDRs and RTL-SDRs" FontSize="13" />
           <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,2,0,0">
             <TextBlock x:Name="VersionText" Classes="label" FontSize="12" VerticalAlignment="Center" />
             <HyperlinkButton x:Name="CheckButton" Content="Check for updates" FontSize="12" VerticalAlignment="Center"
@@ -58,7 +58,7 @@
       <StackPanel Margin="0,0,10,0">
         <TextBlock Classes="head" Text="SimpleScanner" />
         <TextBlock Classes="text"
-                   Text="A desktop communications scanner for the SDRplay RSP receivers, on macOS, Windows and Linux. Stored channels in groups, a fast scan and a search, several radios at once, and Multi Monitor, which plays up to four active channels at once. Channels come from RadioReference or are typed in, and P25, DMR, NXDN and D-STAR digital voice is decoded." />
+                   Text="A desktop communications scanner for the SDRplay RSP receivers, PlutoSDR-type radios and RTL-SDR dongles, on macOS, Windows and Linux. Stored channels in groups, a fast scan and a search, several radios at once, and Multi Monitor, which plays up to four active channels at once. Channels come from RadioReference or are typed in, and P25, DMR, NXDN and D-STAR digital voice is decoded." />
         <StackPanel Orientation="Horizontal" Spacing="18" Margin="0,6,0,0">
           <HyperlinkButton Content="Project page" NavigateUri="https://github.com/kingsqueak/SimpleScanner" />
           <HyperlinkButton Content="Bug reports and suggestions" NavigateUri="https://github.com/kingsqueak/SimpleScanner/issues" />

@@ -96,6 +96,13 @@ internal sealed class ReceiverHost
                     break;
                 case "stopTrunk": _rx.StopTrunk(); break;
                 case "setTrunkFilter": _rx.SetTrunkFilter(m.Arg!.Value.Deserialize<Trunk.TrunkFilter>(WireMessage.Json)!); break;
+                case "setTrunkPartner": _rx.SetTrunkPartner(m.Arg!.Value.GetDouble()); break;
+                case "partnerVoice": _rx.PartnerVoice(m.Arg!.Value.Deserialize<Trunk.TrunkFollowing>(WireMessage.Json)!); break;
+                case "followTrunk":
+                    var follow = m.Arg!.Value.Deserialize<FollowArg>(WireMessage.Json)!;
+                    _rx.FollowTrunk(follow.Call, follow.ParkHz);
+                    break;
+                case "stopFollowingTrunk": _rx.StopFollowingTrunk(); break;
                 case "simulateStall":            // for testing the hand-over to a new helper
                     if (_rx.Source is Radio.SdrPlay.SdrPlaySource sdr) sdr.SimulateStall = true;
                     break;
@@ -169,7 +176,7 @@ internal sealed class ReceiverHost
         var now = rx is Receiver real ? real.ReadStatus()
             : new ReceiverReading(rx.FrequencyHz, rx.Mode, rx.BandwidthHz, rx.LevelDb, rx.SquelchOpen, rx.Blocked, rx.Stereo,
                 rx.Digital, rx.Scanning, rx.ScanListening, rx.ScanChannel, rx.ScanPasses, rx.ScanWindows, rx.AvoidedCount,
-                rx.MultiMonitor, rx.Slots, rx.Trunk, rx.Heard);
+                rx.MultiMonitor, rx.Slots, rx.Trunk, rx.Heard, rx.Following);
         var digital = now.Digital;
         var p25 = digital as Digital.P25Status;
         return new ReceiverStatus
@@ -214,6 +221,7 @@ internal sealed class ReceiverHost
             MultiHangSeconds = rx.MultiHangSeconds,
             Slots = [.. now.Slots],
             Trunk = now.Trunk,
+            Following = now.Following,
             DroppedBlocks = rx.DroppedBlocks,
             Description = src.Description,
             RadioModel = radio?.Model,

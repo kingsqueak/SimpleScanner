@@ -284,6 +284,24 @@ public partial class MainWindow : Window
         if (ReferenceEquals(Tabs.SelectedItem, RadioTab) && DataContext is MainViewModel main) main.RefreshRadios();
     }
 
+    private RtlSerialWindow? _rtlSerials;
+
+    /// <summary>Open the RTL-SDR serial number editor, or bring it forward if it is already open.</summary>
+    /// <summary>Look for PlutoSDRs at the network addresses typed, and keep them.</summary>
+    private void OnPlutoAddresses(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        (DataContext as MainViewModel)?.ApplyPlutoAddresses();
+
+    private void OnRtlSerials(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_rtlSerials is null)
+        {
+            _rtlSerials = new RtlSerialWindow();
+            _rtlSerials.Closed += (_, _) => _rtlSerials = null;
+            _rtlSerials.Show(this);
+        }
+        else _rtlSerials.Activate();
+    }
+
     private HelpWindow? _help;
 
     /// <summary>Open the Help, or bring it forward if it is already open; at this section, when one is named.</summary>

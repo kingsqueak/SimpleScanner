@@ -210,6 +210,37 @@ jobs:
       - name: Start it
         shell: pwsh
         run: ./scripts/smoke-windows.ps1 "$env:LOCALAPPDATA\Programs\SimpleScanner" "$pwd/windows-screenshot.png"
+      - name: Build the MSI
+        # WiX 5 (no EULA step, unlike WiX 6). Beside the setup program, for those who deploy with MSIs.
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $dir = (Get-Item artifacts/win/SimpleScanner-*).FullName
+          $ver = (Select-Xml -Path src/SimpleScanner/SimpleScanner.csproj -XPath '//Version').Node.InnerText
+          wix build -arch x64 -d "AppVersion=$ver" -d "SourceDir=$dir" scripts/windows-installer.wxs -o "artifacts/SimpleScanner-$ver-win-x64.msi"
+          if ($LASTEXITCODE -ne 0) { throw "wix failed: $LASTEXITCODE" }
+          Get-Item artifacts/*.msi | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simplescanner-windows-x64-msi
+          path: artifacts/*.msi
+          if-no-files-found: error
+      - name: Install and remove the MSI
+        shell: pwsh
+        run: |
+          $msi = (Get-Item artifacts/*.msi).FullName
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', '/l*v', 'msi-install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi-install.log -Tail 40; throw "msiexec /i failed: $($p.ExitCode)" }
+          $dir = "$env:ProgramFiles\SimpleScanner"
+          foreach ($f in 'SimpleScanner.exe', 'ss_audio.dll', 'ss_digital.dll', 'ss_ambe.dll') {
+            if (-not (Test-Path "$dir\$f")) { throw "the MSI left out $f" }
+          }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\SimpleScanner.lnk")) { throw 'the MSI made no Start menu entry' }
+          ./scripts/smoke-windows.ps1 $dir "$pwd/windows-msi-screenshot.png"
+          $p = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec /x failed: $($p.ExitCode)" }
+          if (Test-Path "$dir\SimpleScanner.exe") { throw 'removing the MSI left the program behind' }
+          Write-Host "MSI installed in $dir, started, and removed"
       - name: Uninstall it
         shell: pwsh
         run: |

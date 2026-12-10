@@ -19,6 +19,12 @@ namespace SimpleScanner;
 /// channel is not heard meanwhile. A Phase 2 (TDMA) call is received on its slot with the system's scrambling, from what the
 /// control channel said of the site (<see cref="DigitalVoice.Expect"/>).
 ///
+/// With a partner radio (<see cref="SetTrunkPartner"/>, a second radio the window links to this one) a call outside the span
+/// is not hopped to: it is handed to the partner (<see cref="TrunkStatus.Handoff"/>), which receives it while this radio stays
+/// on the control channel, and what the partner hears of it comes back (<see cref="PartnerVoice"/>) for the engine. One call
+/// at a time is handed; another outside the span meanwhile is busy. Between calls the partner waits centred on the site's
+/// voice frequencies this radio cannot hold (<see cref="TrunkStatus.PartnerParkHz"/>), so that most calls need no retune there.
+///
 /// Everything here runs on the DSP thread under the receiver's lock, or under that lock from the caller's thread.
 /// <see cref="StartScan"/>, tuning by hand and a new mode end trunk mode; starting it ends a scan.
 /// </summary>
@@ -36,6 +42,19 @@ public sealed partial class Receiver
     // What each lane's voice channel says, for a step; and the lane's version its slot was last put on.
     private readonly TrunkVoice[] _trunkVoices = new TrunkVoice[TrunkController.MostLanes];
     private readonly int[] _laneSeen = new int[TrunkController.MostLanes];
+    // The partner radio: its usable span (0 for none), the lane whose call it has (-1 for none) and that call, and what it
+    // last said it hears of it, and when.
+    private double _partnerSpan;
+    private int _handLane = -1;
+    private long _handVersion;
+    private TrunkHandoff? _handoff;
+    private TrunkFollowing? _partnerHeard;
+    private long _partnerHeardAt;
+    // Where the partner waits, worked out once for a control frequency and the two spans.
+    private (double Control, double Span, double Partner) _parkFor = (double.NaN, 0, 0);
+    private double? _park;
+    /// <summary>How long what the partner said it hears stands without a newer word.</summary>
+    internal const double PartnerVoiceSeconds = 0.6;
 
     /// <summary>The trunk engine as it stands, or null outside trunk mode.</summary>
     public TrunkStatus? Trunk
@@ -113,6 +132,82 @@ public sealed partial class Receiver
         made?.Dispose();
     }
 
+    /// <summary>A partner radio with this usable span (Hz) takes the calls this one cannot reach; 0 for none. See the class remarks.</summary>
+    public void SetTrunkPartner(double partnerUsableHz)
+    {
+        lock (_cfg)
+        {
+            _partnerSpan = partnerUsableHz > 0 ? partnerUsableHz : 0;
+            if (_partnerSpan == 0 && _handLane >= 0)
+            {
+                // The partner gone: the call it had is lost here.
+                int lane = _handLane;
+                ClearHandLocked();
+                if (_trunk is { } trunk)
+                {
+                    var action = trunk.Drop(lane);
+                    _laneSeen[lane] = trunk.LaneVersion(lane);
+                    ApplyTrunkLocked(action);
+                }
+            }
+        }
+    }
+
+    /// <summary>What the partner hears of the call handed to it; a word about an older call is not taken.</summary>
+    public void PartnerVoice(TrunkFollowing following)
+    {
+        lock (_cfg)
+        {
+            if (_handoff is not { } h || following.Version != h.Version) return;
+            _partnerHeard = following;
+            _partnerHeardAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+    }
+
+    private void ClearHandLocked()
+    {
+        _handLane = -1;
+        _handoff = null;
+        _partnerHeard = null;
+    }
+
+    // What the partner hears of the lane's call, while its word is fresh; else nothing heard.
+    private TrunkVoice PartnerVoiceLocked() =>
+        _partnerHeard is { } f && _handoff is { } h && f.Version == h.Version
+        && System.Diagnostics.Stopwatch.GetElapsedTime(_partnerHeardAt).TotalSeconds < PartnerVoiceSeconds ? f.Voice : default;
+
+    // Where the partner waits: centred to hold as many as it can of the site's voice frequencies this radio's span leaves out.
+    private double? PartnerParkLocked()
+    {
+        if (_partnerSpan <= 0 || _trunk is not { } trunk) return null;
+        double usable = _source.UsableBandwidthHz;
+        if (_parkFor != (trunk.ControlHz, usable, _partnerSpan))
+        {
+            double site = SiteCentreLocked();
+            var far = trunk.Def.VoiceHz.Where(hz => !ScanPlan.Fits(hz - site, BandPlan.NfmNarrow, usable)).ToList();
+            _park = PartnerCentre(far, _partnerSpan);
+            _parkFor = (trunk.ControlHz, usable, _partnerSpan);
+        }
+        return _park;
+    }
+
+    /// <summary>The centre for a partner with this span that holds the most of these frequencies; null for none.</summary>
+    internal static double? PartnerCentre(IReadOnlyList<double> far, double span)
+    {
+        double? best = null;
+        int most = -1;
+        foreach (double anchor in far)
+        {
+            double centre = ScanPlan.CenterFor(anchor, far, BandPlan.NfmNarrow, span, out int held);
+            if (held > most)
+            {
+                most = held;
+                best = centre;
+            }
+        }
+        return best;
+    }
+
     /// <summary>Leave trunk mode. The receiver stays where it is: on the control channel, or on the call it was following.</summary>
     public void StopTrunk()
     {
@@ -165,10 +260,13 @@ public sealed partial class Receiver
 
     private void EndTrunkLocked()
     {
+        EndFollowingLocked();
         if (_trunk is null) return;
         _trunk.Stop();
         _trunk = null;
         _trunkAway = false;
+        ClearHandLocked();
+        _parkFor = (double.NaN, 0, 0);
         var slots = _slots;
         // The receiver stays on a call it was following: the lowest slot holding one becomes the first, so its sound goes on.
         if (slots[0].State != SlotState.Listen)
@@ -222,7 +320,8 @@ public sealed partial class Receiver
             for (int k = 0; k < lanes.Length; k++) lanes[k] = t.LaneCall(k);
         }
         return new TrunkStatus(t.State, t.Def.SystemId, t.Def.SiteId, t.ControlHz, _trunkLevel, s.Nac, s.SystemId, s.Wacn, s.Rfss, s.Site,
-            s.MatchesSite, t.BlocksPerSecond, s.Messages, _trunkHops, t.Active, [.. t.Calls], s.Neighbours(TrunkStatus.MostNeighbours), lanes);
+            s.MatchesSite, t.BlocksPerSecond, s.Messages, _trunkHops, t.Active, [.. t.Calls], s.Neighbours(TrunkStatus.MostNeighbours), lanes,
+            _handoff, t.State is TrunkState.Control or TrunkState.Call or TrunkState.Hang ? PartnerParkLocked() : null);
     }
 
     // Once a block in trunk mode, before the slots: the control channel (when the radio holds it), then a step of the engine.
@@ -246,7 +345,8 @@ public sealed partial class Receiver
         var slots = _slots;
         int lanes = trunk.Lanes;
         for (int k = 0; k < lanes; k++)
-            _trunkVoices[k] = k < slots.Length && slots[k].State == SlotState.Listen ? VoiceOf(slots[k]) : default;
+            _trunkVoices[k] = k == _handLane ? PartnerVoiceLocked()
+                : k < slots.Length && slots[k].State == SlotState.Listen ? VoiceOf(slots[k]) : default;
         ApplyTrunkLocked(trunk.Step(_trunkClock, tsbks, heard, _trunkVoices.AsSpan(0, lanes)));
     }
 
@@ -272,6 +372,7 @@ public sealed partial class Receiver
         for (int k = 0; k < slots.Length && k < _laneSeen.Length; k++)
         {
             if (trunk.LaneCall(k) is not null) continue;
+            if (_handLane == k) ClearHandLocked();
             if (slots[k].State == SlotState.Listen) ReleaseLaneLocked(k);
             _laneSeen[k] = trunk.LaneVersion(k);
         }
@@ -280,7 +381,7 @@ public sealed partial class Receiver
         {
             if (trunk.LaneCall(k) is not { } call) continue;
             int version = trunk.LaneVersion(k);
-            if (version == _laneSeen[k] && slots[k].State == SlotState.Listen) continue;
+            if (version == _laneSeen[k] && (slots[k].State == SlotState.Listen || _handLane == k)) continue;
             _laneSeen[k] = version;
             FollowLocked(k, call);
         }
@@ -315,8 +416,9 @@ public sealed partial class Receiver
         return _trunkCenter;
     }
 
-    // With several lanes: a voice frequency can be received with the radio on the site's centre.
-    private bool ReachableLocked(double hz) => ScanPlan.Fits(hz - SiteCentreLocked(), BandPlan.NfmNarrow, _source.UsableBandwidthHz);
+    // With several lanes: a voice frequency can be received with the radio on the site's centre, or the partner is free to take it.
+    private bool ReachableLocked(double hz) =>
+        ScanPlan.Fits(hz - SiteCentreLocked(), BandPlan.NfmNarrow, _source.UsableBandwidthHz) || (_partnerSpan > 0 && _handLane < 0);
 
     // The radio to a new centre: the slots holding calls keep their frequencies (their filters move), one fading out is cut.
     private void RetuneTrunkLocked(double center)
@@ -369,6 +471,25 @@ public sealed partial class Receiver
         var slots = _slots;
         var slot = slots[lane];
         double hz = call.Hz, bw = slot.Channel.BandwidthHz, usable = _source.UsableBandwidthHz, offset = hz - _source.CenterHz;
+        if (_partnerSpan > 0 && !ScanPlan.Fits(hz - SiteCentreLocked(), bw, usable))
+        {
+            // Out of the site's span with a partner: handed to it, unless it has another lane's call (then busy here). This
+            // radio stays on the site.
+            if (_handLane >= 0 && _handLane != lane)
+            {
+                trunk.Drop(lane);
+                _laneSeen[lane] = trunk.LaneVersion(lane);
+                if (slot.State == SlotState.Listen) ReleaseLaneLocked(lane);
+                return;
+            }
+            if (slot.State == SlotState.Listen) ReleaseLaneLocked(lane);
+            _handLane = lane;
+            _handoff = new TrunkHandoff(++_handVersion, hz, call.Phase, call.Phase == 2 ? Phase2Params(trunk, call) : null, call.Talkgroup);
+            _partnerHeard = null;
+            return;
+        }
+        // A call the partner had, now within the span: this radio takes it back.
+        if (_handLane == lane) ClearHandLocked();
         if (!ScanPlan.Fits(offset, bw, usable))
         {
             bool others = false;

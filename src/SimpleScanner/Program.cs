@@ -31,14 +31,14 @@ internal static class Program
     {
         var output = Console.OpenStandardOutput();
         Console.SetOut(Console.Error);       // nothing else may write among the messages
-        int at = Array.IndexOf(args, "--rate");
-        double rate = at >= 0 && at + 1 < args.Length
-            ? double.Parse(args[at + 1], System.Globalization.CultureInfo.InvariantCulture) : Receiver.DefaultSampleRate;
-        // A stalled radio is restarted in a new helper (see SdrPlaySource.HandOverStalls).
+        // An SDRplay radio or a PlutoSDR, by its serial number (see RadioCatalog), each at its own rate unless one is given.
+        // A stalled SDRplay radio is restarted in a new helper (see SdrPlaySource.HandOverStalls).
         bool any = args.Contains("--any") || serial.Length == 0;
-        var source = new SdrPlaySource { Serial = serial.Length > 0 ? serial : null, OnlyThisRadio = !any, HandOverStalls = true };
+        var (source, rate) = Radio.RadioCatalog.Create(serial.Length > 0 ? serial : null, any, helper: true);
+        int at = Array.IndexOf(args, "--rate");
+        if (at >= 0 && at + 1 < args.Length) rate = double.Parse(args[at + 1], System.Globalization.CultureInfo.InvariantCulture);
         ReceiverHost.Run(new Receiver(source, sampleRate: rate), Console.OpenStandardInput(), output,
-            handOver: ask => source.HandOver += ask);
+            handOver: source is SdrPlaySource sdr ? ask => sdr.HandOver += ask : null);
     }
 
     public static AppBuilder BuildAvaloniaApp() =>

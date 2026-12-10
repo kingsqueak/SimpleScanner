@@ -17,6 +17,8 @@ namespace SimpleScanner.Remote;
 //                  MultiMonitor and MultiHangSeconds among them)
 //                  setMode, startScan, stopScan, skip, skipSlot (Arg the slot, 0 to 3), clearAvoided,
 //                  startTrunk (Arg a TrunkArg: the site and the filter), stopTrunk, setTrunkFilter (Arg the filter),
+//                  setTrunkPartner (Arg the partner's usable span, 0 for none), partnerVoice (Arg a TrunkFollowing),
+//                  followTrunk (Arg a FollowArg: the call handed, or null, and where to wait), stopFollowingTrunk,
 //                  simulateStall (testing) (not answered)
 // From the helper: reply (Error is the reason when it failed; Arg any result; Status a report made after the work)
 //                  status (twenty times a second: everything the window shows, Multi Monitor's four slots and the
@@ -43,6 +45,8 @@ internal sealed class WireMessage
 internal sealed record ModeArg(Mode Mode, double BandwidthHz);
 
 internal sealed record TrunkArg(TrunkSiteDef Site, TrunkFilter Filter);
+
+internal sealed record FollowArg(TrunkHandoff? Call, double? ParkHz);
 
 /// <summary>Everything about a receiver and its radio that can be read, as it stood when <see cref="Seq"/> was the last message handled.</summary>
 internal sealed record ReceiverStatus
@@ -90,6 +94,8 @@ internal sealed record ReceiverStatus
     public SlotStatus[] Slots { get; init; } = EmptySlots;
     /// <summary>Trunk mode's state and recent calls; null outside it.</summary>
     public TrunkStatus? Trunk { get; init; }
+    /// <summary>As a partner radio: what it hears of the call handed to it; null otherwise.</summary>
+    public TrunkFollowing? Following { get; init; }
     public long DroppedBlocks { get; init; }
 
     // The radio

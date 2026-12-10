@@ -11,6 +11,8 @@ public sealed class RadioSettings
 {
     /// <summary>Run this radio when it is plugged in. With several marked, each runs at once.</summary>
     public bool Use { get; set; }
+    /// <summary>In trunk mode, the serial number of the radio that takes the calls this one cannot reach (see TrunkPartnerLink); null for none.</summary>
+    public string? TrunkPartner { get; set; }
     public string Antenna { get; set; } = "Antenna A";
     public bool BiasT { get; set; }
     public bool FmNotch { get; set; }
@@ -94,6 +96,9 @@ public sealed class Settings
     public double LevelOffsetDb { get; set; }
     /// <summary>Each radio's own settings, by its serial number.</summary>
     public Dictionary<string, RadioSettings> Radios { get; set; } = [];
+    /// <summary>Network addresses of PlutoSDRs (a PlutoSky R2 or Pluto+ on Ethernet, say), host names or IP addresses.
+    /// Those that answer are offered with the radios on USB.</summary>
+    public List<string>? PlutoAddresses { get; set; } = [];
     /// <summary>The radio a scan group is given to: group name to serial number. A group not here goes to any radio.</summary>
     public Dictionary<string, string> GroupRadio { get; set; } = [];
     /// <summary>The memory group shown, which is also the one scanned.</summary>

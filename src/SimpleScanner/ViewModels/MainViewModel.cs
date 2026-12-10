@@ -391,6 +391,159 @@ public sealed partial class MainViewModel : ObservableObject
 
     // ---- several radios ----------------------------------------------------------------------
 
+    // ---- PlutoSDRs on the network ----------------------------------------------------------------
+
+    private string? _plutoText;
+    private string _plutoStatus = "";
+
+    /// <summary>The network addresses of PlutoSDRs, as typed: several separated by commas.</summary>
+    public string PlutoAddressesText
+    {
+        get => _plutoText ??= string.Join(", ", _settings.PlutoAddresses ?? []);
+        set
+        {
+            _plutoText = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>What looking at those addresses found; empty before.</summary>
+    public string PlutoStatus
+    {
+        get => _plutoStatus;
+        private set
+        {
+            _plutoStatus = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// Keep the addresses typed, look for PlutoSDRs there, and list those that answer in the Receiver box. Says which
+    /// answered, which did not, and what is missing when libiio is not installed.
+    /// </summary>
+    public void ApplyPlutoAddresses()
+    {
+        var hosts = (_plutoText ?? "").Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(global::SimpleScanner.Radio.Pluto.PlutoSource.HostOf).Where(h => h.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        _settings.PlutoAddresses = hosts;
+        _settings.Save();
+        global::SimpleScanner.Radio.Pluto.PlutoSource.NetworkAddresses = hosts;
+        _plutoText = string.Join(", ", hosts);
+        OnPropertyChanged(nameof(PlutoAddressesText));
+        if (hosts.Count == 0)
+        {
+            PlutoStatus = "";
+            RefreshRadios();
+            return;
+        }
+        try { global::SimpleScanner.Radio.Pluto.Iio.Ensure(); }
+        catch (InvalidOperationException e)
+        {
+            PlutoStatus = e.Message;
+            return;
+        }
+        var answer = hosts.Where(h => global::SimpleScanner.Radio.Pluto.PlutoSource.Answers(h, TimeSpan.FromMilliseconds(800))).ToList();
+        var silent = hosts.Except(answer).ToList();
+        RefreshRadios();
+        PlutoStatus = string.Join(" ", new[]
+        {
+            answer.Count > 0 ? $"Found: choose PlutoSDR {string.Join(" or ", answer.Select(h => global::SimpleScanner.Radio.Pluto.PlutoSource.NetworkPrefix + h))} in the Receiver box." : null,
+            silent.Count > 0 ? $"No answer from {string.Join(", ", silent)} (libiio's port 30431): check the address, that the radio is on, and that it is on this network." : null,
+        }.Where(t => t is not null));
+    }
+
+    // ---- a second radio for trunk mode -----------------------------------------------------------
+
+    private readonly Dictionary<RadioViewModel, TrunkPartnerLink> _partners = [];
+    private const string NoPartner = "None";
+
+    private static string PartnerLabel(RadioInfo r) => $"{r.Model} {r.Serial}";
+
+    // Every other radio plugged in, running here or not, and the partner kept for this one though it is not plugged in now.
+    private List<RadioInfo> PartnerRadios()
+    {
+        var list = ReceiverChoices.Where(r => r.Serial is { Length: > 0 } && r.Serial != Radio.Serial).ToList();
+        if (Radio.TrunkPartner is { Length: > 0 } kept && !list.Any(r => r.Serial == kept)) list.Add(new RadioInfo("Not plugged in:", kept));
+        return list;
+    }
+
+    /// <summary>
+    /// For the radio selected: None, or another radio to take the calls it cannot reach in trunk mode. Every radio plugged
+    /// in is offered, running here or not: one not running is started beside this one at the next start.
+    /// </summary>
+    public IReadOnlyList<string> PartnerChoices => [NoPartner, .. PartnerRadios().Select(PartnerLabel)];
+
+    /// <summary>
+    /// The radio selected's partner in trunk mode. A radio is the partner of one other at most: given to this one, it is
+    /// taken from any other. Both are marked to be used at start, so the pair runs together from then on.
+    /// </summary>
+    public string ShownPartner
+    {
+        get => PartnerRadios().FirstOrDefault(x => x.Serial == Radio.TrunkPartner) is { } p ? PartnerLabel(p) : NoPartner;
+        set
+        {
+            if (value is null) return;          // the list being remade
+            var partner = PartnerRadios().FirstOrDefault(p => PartnerLabel(p) == value);
+            if (partner is null && value != NoPartner) return;
+            if (Radio.TrunkPartner == partner?.Serial) return;
+            if (partner is not null)
+            {
+                foreach (var other in RadioList)
+                    if (other != Radio && other.TrunkPartner == partner.Serial)
+                    {
+                        other.TrunkPartner = null;
+                        other.Dirty = true;
+                    }
+                // Both at the next start, whichever were before.
+                if (Radio.Serial is { Length: > 0 } mine) _settings.Entry(mine).Use = true;
+                _settings.Entry(partner.Serial).Use = true;
+                _settings.Save();
+            }
+            Radio.TrunkPartner = partner?.Serial;
+            Radio.Dirty = true;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(PartnerNote));
+        }
+    }
+
+    /// <summary>What is still to do for the pair to work: empty when the partner is running here, or there is none.</summary>
+    public string PartnerNote
+    {
+        get
+        {
+            if (Radio.TrunkPartner is not { Length: > 0 } serial || RadioList.Any(r => r != Radio && r.Serial == serial)) return "";
+            var info = ReceiverChoices.FirstOrDefault(r => r.Serial == serial);
+            return info is null
+                ? $"The second radio, {serial}, is not plugged in. Plug it in and start SimpleScanner again."
+                : $"Close SimpleScanner and start it again: {PartnerLabel(info)} then runs beside this radio, and in trunk mode takes the calls this one cannot reach.";
+        }
+    }
+
+    partial void OnReceiverChoicesChanged(IReadOnlyList<RadioInfo> value)
+    {
+        OnPropertyChanged(nameof(PartnerChoices));
+        OnPropertyChanged(nameof(ShownPartner));
+        OnPropertyChanged(nameof(PartnerNote));
+    }
+
+    // Each trunking radio with a partner here: their link made (or remade, when the partner changed), and stepped.
+    private void StepPartners()
+    {
+        foreach (var r in RadioList)
+        {
+            var partner = r.TrunkPartner is { Length: > 0 } serial ? RadioList.FirstOrDefault(p => p != r && p.Serial == serial) : null;
+            if (_partners.TryGetValue(r, out var link) && link.Partner != partner?.TrunkReceiver)
+            {
+                link.Dispose();
+                _partners.Remove(r);
+                link = null;
+            }
+            if (partner is not null && link is null) _partners[r] = link = new TrunkPartnerLink(r.TrunkReceiver, partner.TrunkReceiver);
+            link?.Step();
+        }
+    }
+
     private static RadioInfo? InfoOf(RadioViewModel r) =>
         r.Serial is { Length: > 0 } serial ? new RadioInfo(r.Model ?? "Radio", serial) : null;
 
@@ -407,6 +560,9 @@ public sealed partial class MainViewModel : ObservableObject
         // The ticks are the selected radio's own.
         RefreshMemories(_groups[newValue]);
         OnPropertyChanged(nameof(GroupsTitle));
+        OnPropertyChanged(nameof(PartnerChoices));
+        OnPropertyChanged(nameof(ShownPartner));
+        OnPropertyChanged(nameof(PartnerNote));
         _loading = true;
         ShownReceiver = InfoOf(newValue);
         _loading = false;
@@ -1021,6 +1177,7 @@ public sealed partial class MainViewModel : ObservableObject
             _trunks.ReloadIfChangedOnDisk();
         }
         foreach (var r in RadioList) r.Tick();
+        StepPartners();
         if (++_ticks % 100 == 0 && (_dirty || RadioList.Any(r => r.Dirty))) Save();
     }
 

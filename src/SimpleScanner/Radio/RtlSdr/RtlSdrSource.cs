@@ -256,6 +256,9 @@ public sealed unsafe class RtlSdrSource : IIqSource
 
         _tuner = RtlSdrNative.GetTunerType(dev);
         _range = RangeOf(_tuner);
+        if (_tuner == 0)
+            throw new InvalidOperationException("The RTL-SDR's tuner did not answer (librtlsdr found no tuner). Unplug it and plug it in again; if it stays so, "
+                + "use the RTL-SDR Blog edition of rtlsdr.dll (an RTL-SDR Blog V4 needs it).");
         int n = RtlSdrNative.GetTunerGains(dev, null);
         if (n > 0)
         {
@@ -270,7 +273,13 @@ public sealed unsafe class RtlSdrSource : IIqSource
 
         if (!(centerHz >= _range.Low && centerHz <= _range.High))
             throw new InvalidOperationException(RangeText(centerHz));
-        Check(RtlSdrNative.SetCenterFreq(dev, (uint)Math.Round(centerHz)), "tune the radio");
+        int tuned = TuneTries(dev, centerHz);
+        Log($"opened: {TunerName(_tuner)} tuner, {_gainsDesc.Length} gain steps, {SampleRate / 1e6:0.###} MS/s; tune to {centerHz / 1e6:0.####} MHz: "
+            + (tuned >= 0 ? "done" : $"refused (error {tuned})"));
+        if (tuned < 0)
+            throw new InvalidOperationException($"The RTL-SDR's {TunerName(_tuner)} tuner would not tune to {centerHz / 1e6:0.####} MHz (librtlsdr error {tuned}). "
+                + (_tuner == 6 ? "An R828D (RTL-SDR Blog V4) needs the RTL-SDR Blog edition of rtlsdr.dll. " : "")
+                + "Unplug the dongle and plug it in again, and close other programs that may have it (SDRTrunk, SDR#).");
         CenterHz = centerHz;
         _activeStep = _autoGain && _stepFor.TryGetValue(Key(centerHz), out int s) ? Math.Max(s, _gainStep) : _gainStep;
         WriteGain(_activeStep);
@@ -346,7 +355,7 @@ public sealed unsafe class RtlSdrSource : IIqSource
                 _stepFor[Key(CenterHz)] = _activeStep;
             }
             int step = _autoGain && _stepFor.TryGetValue(Key(centerHz), out int s) ? Math.Max(s, _gainStep) : _gainStep;
-            int r = RtlSdrNative.SetCenterFreq(_dev, (uint)Math.Round(centerHz));
+            int r = TuneTries(_dev, centerHz);
             CenterHz = centerHz;
             if (r < 0)
             {
@@ -361,6 +370,19 @@ public sealed unsafe class RtlSdrSource : IIqSource
             Volatile.Write(ref _tunedAt, Stopwatch.GetTimestamp());
             Interlocked.Increment(ref _tuneGen);
         }
+    }
+
+    // The R820T/R828D's PLL sometimes fails to lock at the first try (librtlsdr then returns -1): a few tries, a moment apart.
+    private static int TuneTries(nint dev, double hz)
+    {
+        int r = -1;
+        for (int k = 0; k < 3; k++)
+        {
+            r = RtlSdrNative.SetCenterFreq(dev, (uint)Math.Round(hz));
+            if (r >= 0) return r;
+            Thread.Sleep(15);
+        }
+        return r;
     }
 
     private string RangeText(double hz) =>

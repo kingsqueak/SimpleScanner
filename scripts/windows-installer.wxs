@@ -4,6 +4,7 @@
 <!--
   Windows Installer package (MSI) for SimpleScanner, WiX Toolset 5. Built by CI after scripts/make-windows.sh:
     wix build -arch x64 -d AppVersion=<ver> -d SourceDir=<program folder> scripts/windows-installer.wxs -o <file>.msi
+  Run from the top of the repository: the icon's path is relative to it.
   Output: artifacts/SimpleScanner-<ver>-win-x64.msi
 
   Beside the setup program (windows-installer.iss), for those who deploy with MSIs. It installs for every user of the
@@ -20,7 +21,7 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of SimpleScanner is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <Icon Id="SimpleScanner.ico" SourceFile="..\src\SimpleScanner\Assets\icon.ico" />
+    <Icon Id="SimpleScanner.ico" SourceFile="src\SimpleScanner\Assets\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="SimpleScanner.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/kingsqueak/SimpleScanner" />
     <Property Id="ARPHELPLINK" Value="https://github.com/kingsqueak/SimpleScanner/issues" />

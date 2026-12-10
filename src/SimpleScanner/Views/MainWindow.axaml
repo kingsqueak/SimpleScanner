@@ -602,13 +602,15 @@
                       Command="{Binding Radio.Trunk.ToggleHoldCommand}" IsEnabled="{Binding Radio.Trunk.CanHold}" ToolTip.ShowOnDisabled="True"
                       MinWidth="52" Height="28" Margin="6,0,0,0"
                       ToolTip.Tip="Hold: follow only the talkgroup of the call being followed (or of the last one), until Hold is pressed again. The ticks are kept as they are." />
-              <!-- With several radios: the one that takes the calls this radio cannot reach (see TrunkPartnerLink) -->
-              <StackPanel Grid.Column="6" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6" Margin="10,0,0,0" IsVisible="{Binding IsMulti}">
-                <TextBlock Text="Second radio" Classes="label" VerticalAlignment="Center" />
-                <ComboBox ItemsSource="{Binding PartnerChoices}" SelectedItem="{Binding ShownPartner}" Width="170" Height="28"
-                          ToolTip.Tip="Second radio: in trunk mode it takes the calls this radio cannot reach without leaving the control channel, and waits over the site's other voice frequencies between calls. Two RTL-SDR dongles so cover a site wider than one. Given over to trunk mode while this radio trunks." />
-              </StackPanel>
             </Grid>
+            <!-- A second radio: the one that takes the calls this radio cannot reach (see TrunkPartnerLink), and what is still to do for it -->
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+              <TextBlock DockPanel.Dock="Left" Text="Second radio" Classes="label" VerticalAlignment="Center" Margin="0,0,8,0" />
+              <ComboBox DockPanel.Dock="Left" ItemsSource="{Binding PartnerChoices}" SelectedItem="{Binding ShownPartner}" MinWidth="200" Height="28"
+                        ToolTip.Tip="Second radio: in trunk mode it takes the calls this radio cannot reach without leaving the control channel, and waits over the site's other voice frequencies between calls. Two RTL-SDR dongles so cover a site wider than one. Every radio plugged in is offered; one not running yet runs beside this one from the next start. Given over to trunk mode while this radio trunks." />
+              <TextBlock Text="{Binding PartnerNote}" TextWrapping="Wrap" Foreground="{DynamicResource WarnText}" FontWeight="SemiBold"
+                         VerticalAlignment="Center" Margin="10,0,0,0" />
+            </DockPanel>
             <!-- What the site says: one line, always there -->
             <DockPanel DockPanel.Dock="Top" Height="18" Margin="2,0,2,6">
               <TextBlock DockPanel.Dock="Right" Text="{Binding Radio.Trunk.WarningText}" Foreground="{DynamicResource WarnText}" FontSize="12"

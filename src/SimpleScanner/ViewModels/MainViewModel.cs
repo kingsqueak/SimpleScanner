@@ -458,37 +458,73 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Dictionary<RadioViewModel, TrunkPartnerLink> _partners = [];
     private const string NoPartner = "None";
 
-    private static string PartnerLabel(RadioViewModel r) => $"{r.Name} {r.Serial}";
+    private static string PartnerLabel(RadioInfo r) => $"{r.Model} {r.Serial}";
 
-    /// <summary>For the radio selected: None, or another radio here to take the calls it cannot reach in trunk mode.</summary>
-    public IReadOnlyList<string> PartnerChoices =>
-        [NoPartner, .. RadioList.Where(r => r != Radio && r.Serial is { Length: > 0 }).Select(PartnerLabel)];
+    // Every other radio plugged in, running here or not, and the partner kept for this one though it is not plugged in now.
+    private List<RadioInfo> PartnerRadios()
+    {
+        var list = ReceiverChoices.Where(r => r.Serial is { Length: > 0 } && r.Serial != Radio.Serial).ToList();
+        if (Radio.TrunkPartner is { Length: > 0 } kept && !list.Any(r => r.Serial == kept)) list.Add(new RadioInfo("Not plugged in:", kept));
+        return list;
+    }
+
+    /// <summary>
+    /// For the radio selected: None, or another radio to take the calls it cannot reach in trunk mode. Every radio plugged
+    /// in is offered, running here or not: one not running is started beside this one at the next start.
+    /// </summary>
+    public IReadOnlyList<string> PartnerChoices => [NoPartner, .. PartnerRadios().Select(PartnerLabel)];
 
     /// <summary>
     /// The radio selected's partner in trunk mode. A radio is the partner of one other at most: given to this one, it is
-    /// taken from any other.
+    /// taken from any other. Both are marked to be used at start, so the pair runs together from then on.
     /// </summary>
     public string ShownPartner
     {
-        get => RadioList.FirstOrDefault(x => x != Radio && x.Serial is { Length: > 0 } s && s == Radio.TrunkPartner) is { } p
-            ? PartnerLabel(p) : NoPartner;
+        get => PartnerRadios().FirstOrDefault(x => x.Serial == Radio.TrunkPartner) is { } p ? PartnerLabel(p) : NoPartner;
         set
         {
             if (value is null) return;          // the list being remade
-            var partner = RadioList.FirstOrDefault(p => p != Radio && PartnerLabel(p) == value);
+            var partner = PartnerRadios().FirstOrDefault(p => PartnerLabel(p) == value);
             if (partner is null && value != NoPartner) return;
+            if (Radio.TrunkPartner == partner?.Serial) return;
             if (partner is not null)
+            {
                 foreach (var other in RadioList)
                     if (other != Radio && other.TrunkPartner == partner.Serial)
                     {
                         other.TrunkPartner = null;
                         other.Dirty = true;
                     }
-            if (Radio.TrunkPartner == partner?.Serial) return;
+                // Both at the next start, whichever were before.
+                if (Radio.Serial is { Length: > 0 } mine) _settings.Entry(mine).Use = true;
+                _settings.Entry(partner.Serial).Use = true;
+                _settings.Save();
+            }
             Radio.TrunkPartner = partner?.Serial;
             Radio.Dirty = true;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(PartnerNote));
         }
+    }
+
+    /// <summary>What is still to do for the pair to work: empty when the partner is running here, or there is none.</summary>
+    public string PartnerNote
+    {
+        get
+        {
+            if (Radio.TrunkPartner is not { Length: > 0 } serial || RadioList.Any(r => r != Radio && r.Serial == serial)) return "";
+            var info = ReceiverChoices.FirstOrDefault(r => r.Serial == serial);
+            return info is null
+                ? $"The second radio, {serial}, is not plugged in. Plug it in and start SimpleScanner again."
+                : $"Close SimpleScanner and start it again: {PartnerLabel(info)} then runs beside this radio, and in trunk mode takes the calls this one cannot reach.";
+        }
+    }
+
+    partial void OnReceiverChoicesChanged(IReadOnlyList<RadioInfo> value)
+    {
+        OnPropertyChanged(nameof(PartnerChoices));
+        OnPropertyChanged(nameof(ShownPartner));
+        OnPropertyChanged(nameof(PartnerNote));
     }
 
     // Each trunking radio with a partner here: their link made (or remade, when the partner changed), and stepped.
@@ -526,6 +562,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(GroupsTitle));
         OnPropertyChanged(nameof(PartnerChoices));
         OnPropertyChanged(nameof(ShownPartner));
+        OnPropertyChanged(nameof(PartnerNote));
         _loading = true;
         ShownReceiver = InfoOf(newValue);
         _loading = false;

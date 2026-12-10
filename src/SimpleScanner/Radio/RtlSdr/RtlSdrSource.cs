@@ -174,7 +174,20 @@ public sealed unsafe class RtlSdrSource : IIqSource
         {
             if (_running) return;
             RtlSdrNative.Ensure();
-            var dongle = Resolve();
+            var candidates = Candidates(Dongles(), Serial);
+            if (candidates.Count == 0)
+                throw new InvalidOperationException(Serial is { Length: > 0 } wanted
+                    ? $"RTL-SDR {wanted[Prefix.Length..]} not found. Check that it is plugged in and that no other program is using it."
+                    : "No RTL-SDR found. Check that it is plugged in.");
+            // The first that opens: one already open elsewhere (in another helper) is passed by.
+            InvalidOperationException? busy = null;
+            Dongle? dongle = null;
+            foreach (var c in candidates)
+            {
+                try { if (OpenDevice(c)) { dongle = c; break; } }
+                catch (InvalidOperationException e) { busy = e; }
+            }
+            if (dongle is null) throw busy ?? new InvalidOperationException("No RTL-SDR could be opened.");
             try { Open(dongle, sampleRate, centerHz); }
             catch
             {
@@ -196,25 +209,44 @@ public sealed unsafe class RtlSdrSource : IIqSource
         }
     }
 
-    private Dongle Resolve()
+    /// <summary>
+    /// The dongles that may be the one asked for, to be opened in this order until one opens: the one named so now, then
+    /// the others with its serial number, then those whose serial number could not be read. A dongle open in another
+    /// helper cannot be opened again, and on Windows not even read: so with two that share a serial number, the second
+    /// helper is not misled by the first having taken "its" place in the list, and takes the one that is free.
+    /// </summary>
+    internal static List<Dongle> Candidates(IReadOnlyList<Dongle> all, string? wanted)
     {
-        var all = Dongles();
-        if (Serial is { Length: > 0 } wanted)
-            return all.FirstOrDefault(d => d.Id == wanted)
-                ?? throw new InvalidOperationException($"RTL-SDR {wanted[Prefix.Length..]} not found. Check that it is plugged in and that no other program is using it.");
-        return all.Count > 0 ? all[0] : throw new InvalidOperationException("No RTL-SDR found. Check that it is plugged in.");
+        if (wanted is not { Length: > 0 }) return [.. all];
+        string serial = wanted.StartsWith(Prefix, StringComparison.Ordinal) ? wanted[Prefix.Length..] : wanted;
+        int hash = serial.LastIndexOf('#');
+        if (hash > 0) serial = serial[..hash];
+        if (serial == "?") serial = "";
+        var list = all.Where(d => d.Id == wanted).ToList();
+        list.AddRange(all.Where(d => d.Serial == serial && !list.Contains(d)));
+        list.AddRange(all.Where(d => d.Serial.Length == 0 && !list.Contains(d)));
+        return list;
     }
 
-    private void Open(Dongle dongle, double sampleRate, double centerHz)
+    // Opens the dongle; throws, saying what may be wrong, when it cannot be.
+    private bool OpenDevice(Dongle dongle)
     {
         nint dev;
         int r = RtlSdrNative.Open(&dev, dongle.Index);
         if (r < 0 || dev == 0)
-            throw new InvalidOperationException($"Could not open the RTL-SDR {dongle.Serial} (error {r}). Another program may be using it"
+            throw new InvalidOperationException($"Could not open the RTL-SDR {(dongle.Serial.Length > 0 ? dongle.Serial : "")} (error {r}). Another program may be using it"
                 + (OperatingSystem.IsWindows() ? ", or it needs the WinUSB driver (Zadig)." : (OperatingSystem.IsLinux() ? ", or the dvb_usb_rtl28xxu driver has it (blacklist that)." : ".")));
         _dev = dev;
-        Radio = new RadioInfo(dongle.SharedSerial ? "RTL-SDR (serial shared)" : "RTL-SDR", dongle.Id);
-        Description = $"RTL-SDR {dongle.Id[Prefix.Length..]}";
+        return true;
+    }
+
+    private void Open(Dongle dongle, double sampleRate, double centerHz)
+    {
+        nint dev = _dev;
+        // Named as asked for (the window keeps its settings under that name), else as found.
+        string id = Serial is { Length: > 0 } wanted ? wanted : dongle.Id;
+        Radio = new RadioInfo(dongle.SharedSerial || id.Contains('#') ? "RTL-SDR (serial shared)" : "RTL-SDR", id);
+        Description = $"RTL-SDR {id[Prefix.Length..]}";
 
         Check(RtlSdrNative.SetSampleRate(dev, (uint)sampleRate), "set the sample rate");
         uint actual = RtlSdrNative.GetSampleRate(dev);

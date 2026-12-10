@@ -19,6 +19,25 @@ public class RtlSdrTests
         Assert.Equal(RadioCatalog.Kind.RtlSdr, RadioCatalog.KindOf("rtl:SCAN2"));
     }
 
+    private static RtlSdrSource.Dongle D(uint k, string id, string serial) => new(k, id, "Realtek", "RTL2838UHIDIR", serial, false);
+
+    [Fact]
+    public void TheSecondOfTwoWithTheSameSerialFindsTheOneThatIsFree()
+    {
+        // On Windows a dongle open in the other helper cannot even be read: its serial number comes back empty.
+        var whileFirstIsOpen = new[] { D(0, "rtl:?", ""), D(1, "rtl:00000001", "00000001") };
+        Assert.Equal([1u, 0u], RtlSdrSource.Candidates(whileFirstIsOpen, "rtl:00000001#2").Select(d => d.Index));
+        // Both readable: the one named first, then the other of that number.
+        var both = new[] { D(0, "rtl:00000001", "00000001"), D(1, "rtl:00000001#2", "00000001") };
+        Assert.Equal([1u, 0u], RtlSdrSource.Candidates(both, "rtl:00000001#2").Select(d => d.Index));
+        Assert.Equal([0u, 1u], RtlSdrSource.Candidates(both, "rtl:00000001").Select(d => d.Index));
+        // Serial numbers of their own: only that one (and those unread), never another's.
+        var own = new[] { D(0, "rtl:TRUNK1", "TRUNK1"), D(1, "rtl:TRUNK2", "TRUNK2"), D(2, "rtl:?", "") };
+        Assert.Equal([1u, 2u], RtlSdrSource.Candidates(own, "rtl:TRUNK2").Select(d => d.Index));
+        Assert.Empty(RtlSdrSource.Candidates([D(0, "rtl:TRUNK1", "TRUNK1")], "rtl:TRUNK2"));
+        Assert.Equal(3, RtlSdrSource.Candidates(own, null).Count);
+    }
+
     [Fact]
     public void TunerRanges()
     {

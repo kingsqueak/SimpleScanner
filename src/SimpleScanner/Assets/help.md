@@ -1,11 +1,13 @@
 # Getting started
 
-SimpleScanner is a communications scanner for SDRplay RSP receivers. It receives AM, narrow FM and broadcast FM, decodes five digital voice modes, keeps your channels in groups, scans them quickly, follows P25 trunked systems (Phase 1 and Phase 2), and can run several radios at once.
+SimpleScanner is a communications scanner for SDRplay RSP receivers, PlutoSDR-type radios such as the PlutoSky R2, and RTL-SDR dongles. It receives AM, narrow FM and broadcast FM, decodes five digital voice modes, keeps your channels in groups, scans them quickly, follows P25 trunked systems (Phase 1 and Phase 2), and can run several radios at once.
 
 ## What you need
 
-- An SDRplay RSP receiver and an antenna (see **Hardware**).
-- The SDRplay API, version 3. It is SDRplay's own software and is not part of SimpleScanner: download its installer from sdrplay.com/api and run it before the first start.
+- An SDRplay RSP receiver, a PlutoSDR-type radio (a PlutoSky R2, say) or an RTL-SDR dongle, and an antenna (see **Hardware**).
+- For an RSP: the SDRplay API, version 3. It is SDRplay's own software and is not part of SimpleScanner: download its installer from sdrplay.com/api and run it before the first start.
+- For a PlutoSDR: libiio 0.25 or 0.26 (see **PlutoSDR and PlutoSky R2** under **Hardware**).
+- For an RTL-SDR: librtlsdr (see **RTL-SDR dongles** under **Hardware**).
 - For the RadioReference browser only: your own radioreference.com account with a Premium subscription (see **RadioReference**).
 
 ## The first start
@@ -232,6 +234,15 @@ With **Multi** on, trunk mode follows up to four calls at once, as Multi Monitor
 - Each call takes a share of the computer's time, a Phase 2 call a little more; switching **Multi** off goes back to one call at a time without stopping trunk mode.
 - A radio in trunk mode when the app closes, or when its power button stops it, starts in trunk mode again on the same site, if that site is still stored.
 
+## A second radio (two dongles for one site)
+
+One radio watches only so much at once: about 6.4 MHz for an RSP, 3 MHz for a PlutoSDR, 2 MHz for an RTL-SDR. A site whose voice frequencies spread wider makes it leave the control channel for the calls outside, as SDRTrunk does with one tuner. With a second radio it need not, as SDRTrunk does with two.
+
+- **Setting it up.** With two radios running, select the one to trunk and choose the other under **Second radio** on the Trunk tab. Two RTL-SDR dongles need serial numbers of their own first (see **RTL-SDR dongles** under **Hardware**), or they may swap places when plugged in again.
+- **What the second radio does.** While the first is in trunk mode, the second is given over to it: between calls it waits, silent, over the site's voice frequencies the first cannot hold; a call there is received on it while the first stays on the control channel. Its sound is its own, at its volume and place between the speakers. Trunk mode stopped, or the second radio switched off, it is an ordinary radio again.
+- **One call at a time** on the second radio. Another call outside the first radio's span meanwhile is logged as **busy**; the first radio never leaves the control channel for it. Calls inside the first radio's span are followed there as always, with **Multi** several at once.
+- A call handed to the second radio is not a hop: the count of retunes on the Trunk tab stays at nought.
+
 ## The Trunk tab
 
 - **The status line**: what trunk mode is doing (looking for the control channel, on it, following a call, waiting for a reply), then the control frequency, what the site says of itself (NAC, WACN and system in hex, RFSS and site), and the control channel's messages a second. Its tip lists the neighbouring sites the control channel names. **Not the site chosen** appears when the control channel heard is another site's or system's.
@@ -252,7 +263,7 @@ What became of a call:
 ## Good to know
 
 - A conversation is one call. Each transmission of it is granted again, often on another frequency, and the radio follows it there. A voice that drops out for a moment on a weak signal does not end the call while the control channel still says it is on.
-- The radio watches about 6.4 MHz from one tuning. It is placed to hold the control channel and as many of the site's voice frequencies as fit. A call outside that stretch is reached by retuning to it and back (its row's tip says so); the control channel is not heard meanwhile.
+- The radio watches about 6.4 MHz from one tuning (less on a PlutoSDR or RTL-SDR). It is placed to hold the control channel and as many of the site's voice frequencies as fit. A call outside that stretch is reached by retuning to it and back (its row's tip says so); the control channel is not heard meanwhile. A **second radio** takes such calls instead (see above).
 
 # Digital voice
 
@@ -391,7 +402,7 @@ For the whole app.
 
 # Hardware
 
-SimpleScanner works SDRplay RSP receivers through SDRplay's API version 3. It does not work other makes of SDR (RTL-SDR, Airspy, HackRF and so on).
+SimpleScanner works SDRplay RSP receivers through SDRplay's API version 3, PlutoSDR-type radios through libiio and RTL-SDR dongles through librtlsdr (see **PlutoSDR and PlutoSky R2** and **RTL-SDR dongles** below). It does not work other makes of SDR (Airspy, HackRF and so on).
 
 ## The RSP models
 
@@ -421,6 +432,38 @@ An RSPdx alone, and an RSPdx with an RSP1 as two radios, are what the app has be
 - The computer needs the SDRplay API installed and its service running. If the app says the API is not installed or its service is not answering, install it from sdrplay.com/api, or restart the service or the computer.
 - Several radios at once need USB bandwidth for each (see **Several radios**).
 
+## PlutoSDR and PlutoSky R2
+
+Radios built like ADI's ADALM-PLUTO (an AD9363 or AD9361 behind a Zynq, running Pluto firmware) are worked through libiio: the PlutoSDR itself, OpenSourceSDRLab's PlutoSky R2, P1 and 7020, the Pluto+ and others. They can be used alongside RSPs, each as a radio of its own.
+
+**Not yet tried with a radio.** The PlutoSDR support was written against the libiio API and the AD9361 driver's documentation; reports are welcome.
+
+- **Software.** libiio 0.25 or 0.26 (not 1.x). Linux: `sudo apt install libiio0 libiio-utils` (Debian, Ubuntu, Raspberry Pi OS). macOS: the libiio package from Analog Devices' GitHub releases, or `brew install libiio`. Windows: the libiio installer and the PlutoSDR USB drivers from Analog Devices. `iio_info -s` lists what libiio can see.
+- **On USB** it appears in the **Receiver** box as "PlutoSDR" (or the name its firmware gives) with "pluto:" and its serial number.
+- **On the network** (the PlutoSky R2 and Pluto+ have Ethernet): there is no box for the address yet. Close SimpleScanner and add the address to settings.json in the settings folder (see **Files and privacy**), for example `"PlutoAddresses": ["192.168.1.10"]`. Once it answers it is listed as "ip:" and its address.
+- **Tuning range.** The AD9363 on most of these boards is set by its firmware to 325 to 3800 MHz, which leaves out VHF (136 to 174 MHz). Most boards take the well-known setting that opens 70 MHz to 6 GHz: log in to the radio over SSH (user root, password analog) and run `fw_setenv attr_name compatible`, `fw_setenv attr_val ad9364`, then `reboot`. Within the app the top is 2000 MHz, as for every radio. Below 70 MHz a PlutoSDR does not receive. A channel outside the radio's range is silent, and the range is written to SimpleScanner.log.
+- **Bandwidth.** It runs at 3.84 MS/s, so about 3 MHz is received at once (an RSP takes about 7): a scan over a wide spread of frequencies retunes more often.
+- **Gain.** In 3 dB steps: step 0 is the most gain (71 dB), each step 3 dB less. Auto gain keeps the level of the samples below overload and never uses more gain than the step set. Signal levels are not calibrated as an RSP's are: use **Level offset** to match.
+- **Antenna.** RX1. RX2 is offered too where the firmware runs both receive channels (Pluto's "2r2t" mode).
+- No bias T and no broadcast notch. **PPM** corrects the radio's reference oscillator.
+
+## RTL-SDR dongles
+
+Dongles with the RTL2832U chip (the RTL-SDR Blog V3 and V4, NooElec and the rest) are worked through librtlsdr. Each runs at 2.4 MS/s: about 2 MHz is received at once.
+
+**Not yet tried with a dongle.** The RTL-SDR support was written against librtlsdr's API; reports are welcome.
+
+- **Software.** Linux: `sudo apt install librtlsdr2 rtl-sdr` (librtlsdr0 on older systems), and the DVB-T driver kept off the dongle (`rtl_test` says so if it has it). macOS: `brew install librtlsdr`. Windows: rtlsdr.dll beside SimpleScanner, and the dongle given the WinUSB driver with Zadig.
+- **In the Receiver box** each is "RTL-SDR" and its serial number. The RTL-SDR Blog's bias tee is under **Bias T**; **PPM** is in whole parts per million.
+- **Tuning range**: 24 to 1766 MHz with an R820T or R828D tuner (most dongles), up to the app's 2000 MHz with an E4000. A channel outside the range is silent.
+- **Gain** is the tuner's own steps (29 on an R820T, from 49.6 dB); auto gain keeps the level below overload and never uses more gain than the step set. Signal levels are not calibrated as an RSP's are: use **Level offset** to match.
+
+**Serial numbers.** Most dongles leave the factory with the same serial number, 00000001. Two such are told apart only by the order they were found in ("00000001#2"), which can change when they are plugged in again, and with it their settings and which is the **second radio**. **RTL-SDR serial numbers…** on the Radio tab lists the dongles and writes a new number to the one chosen, as rtl_eeprom does:
+
+- Switch off any radio in SimpleScanner using that dongle first, and close other programs that may have it.
+- Up to 11 letters, digits, '-' or '_' on most dongles (the room left after the maker's names in its EEPROM).
+- Only the serial number is changed. Unplug the dongle and plug it in again: it is then listed with its new number. A dongle without an EEPROM cannot be given one.
+
 ## Antennas
 
 A scanner is only as good as its antenna. A discone or a wideband scanner antenna outdoors and clear of the building does far more than any setting in the app. If strong broadcast stations nearby cause OVERLOAD, switch on the MW/FM broadcast notch and leave Auto gain on.
@@ -429,6 +472,8 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 
 - **"No SDRplay radio found"**: check the cable, and that no other program (or another copy of SimpleScanner) has the radio.
 - **"The SDRplay API is not installed"**: install it from sdrplay.com/api and start again.
+- **"No RTL-SDR found"**, **"librtlsdr is not installed"** or **"Could not open the RTL-SDR"**: see **RTL-SDR dongles** under **Hardware**. `rtl_test` in a terminal shows whether the dongle can be opened.
+- **"No PlutoSDR found"** or **"libiio is not installed"**: see **PlutoSDR and PlutoSky R2** under **Hardware**. `iio_info -s` in a terminal shows whether libiio sees the radio. A PlutoSDR that scans in UHF but is silent in VHF needs its tuning range opened (same place).
 - **Running but silent**: check Mute, Volume, the Output device on Settings, and that the squelch mark is below the signal. Check the Antenna socket chosen on the Radio tab.
 - **The scan never stops, or stops on noise**: the squelch mark is too high, or too low. Set it just above the bar's resting level, or switch on Auto squelch.
 - **OVERLOAD shows often**: leave Auto gain on, raise the LNA step, and switch on the MW/FM broadcast notch.

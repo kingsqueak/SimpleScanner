@@ -89,6 +89,24 @@ public interface IReceiver : IDisposable
     /// <summary>The trunk engine as it stands, with its recent calls; null outside trunk mode.</summary>
     TrunkStatus? Trunk { get; }
 
+    /// <summary>
+    /// Trunk mode with a partner radio, whose usable span is given (0: none). Calls this radio cannot reach without leaving
+    /// the control channel are handed to the partner (<see cref="TrunkStatus.Handoff"/>) instead of hopped to. The window
+    /// passes them on (<see cref="TrunkPartnerLink"/>).
+    /// </summary>
+    void SetTrunkPartner(double partnerUsableHz) { }
+    /// <summary>What the partner hears of the call handed to it.</summary>
+    void PartnerVoice(TrunkFollowing following) { }
+    /// <summary>
+    /// As a partner radio: receive this call handed by a trunking radio (null: none), waiting between calls with the radio
+    /// centred on <paramref name="parkHz"/> (null: where it is). Ends a scan and trunk mode; they, tuning by hand and a new
+    /// mode end it.
+    /// </summary>
+    void FollowTrunk(TrunkHandoff? call, double? parkHz) { }
+    void StopFollowingTrunk() { }
+    /// <summary>As a partner radio: what it hears of the call handed to it; null when not a partner.</summary>
+    TrunkFollowing? Following => null;
+
     /// <summary>Blocks of samples thrown away because the processing had fallen behind (since the start).</summary>
     long DroppedBlocks { get; }
 }

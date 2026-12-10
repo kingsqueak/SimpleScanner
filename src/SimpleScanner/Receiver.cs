@@ -35,7 +35,7 @@ public sealed record SlotStatus(int Seat, bool Holding, ScanChannel? Channel, do
 internal sealed record ReceiverReading(double FrequencyHz, Mode Mode, double BandwidthHz, double LevelDb, bool SquelchOpen,
     bool Blocked, bool Stereo, IDigitalStatus? Digital, bool Scanning, bool ScanListening, ScanChannel? ScanChannel,
     long ScanPasses, int ScanWindows, int AvoidedCount, bool MultiMonitor, IReadOnlyList<SlotStatus> Slots, Trunk.TrunkStatus? Trunk,
-    ToneCode? Heard = null);
+    ToneCode? Heard = null, Trunk.TrunkFollowing? Following = null);
 
 /// <summary>
 /// The receiver: a radio, one channel taken out of its wide IQ stream, squelch and the speaker.
@@ -696,7 +696,7 @@ public sealed partial class Receiver : IReceiver
             return new ReceiverReading(main.FrequencyHz, main.Channel.Mode, main.Channel.BandwidthHz, Volatile.Read(ref _level),
                 SquelchOpen, _slots[0].Blocked, main.Channel.Stereo, ShownDigital,
                 _scan != ScanState.Off, ScanListening, ScanChannelLocked(), Interlocked.Read(ref _passes), _plan.Count,
-                AvoidedCountLocked(), _multi, SlotsLocked(), TrunkStatusLocked(), HeardLocked(main));
+                AvoidedCountLocked(), _multi, SlotsLocked(), TrunkStatusLocked(), HeardLocked(main), FollowingLocked());
         }
     }
 

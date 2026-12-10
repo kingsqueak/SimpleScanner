@@ -172,6 +172,12 @@ public sealed partial class RadioViewModel : ObservableObject
     /// <summary>Something here has changed that is kept between runs, and has not been saved yet.</summary>
     public bool Dirty { get; set; }
 
+    /// <summary>The receiver, for the window's link between a trunking radio and its partner.</summary>
+    internal IReceiver TrunkReceiver => _rx;
+
+    /// <summary>In trunk mode, the serial number of the radio that takes the calls this one cannot reach; null for none.</summary>
+    public string? TrunkPartner { get; set; }
+
     /// <summary>This radio runs in a helper program that keeps the one radio it was started for (one for a further
     /// radio; the window's own receiver can be changed to another radio, in a helper or not).</summary>
     public bool IsHelper => _rx is Remote.RemoteReceiver { CanChangeRadio: false };
@@ -204,6 +210,7 @@ public sealed partial class RadioViewModel : ObservableObject
         _memories = memories;
         _post = post ?? (a => Dispatcher.UIThread.Post(a));
         _levelOffsetDb = settings.LevelOffsetDb;
+        TrunkPartner = settings.TrunkPartner;
         Trunk = new TrunkViewModel(receiver, trunks ?? TrunkStore.Load(memories.FilePath), settings, listenUnknown, () => Dirty = true);
         _resumeTrunk = settings.Trunking;
         Trunk.PropertyChanged += (_, e) =>
@@ -304,6 +311,7 @@ public sealed partial class RadioViewModel : ObservableObject
         s.FmNotch = FmNotch;
         s.Ppm = (double)(Ppm ?? 0);
         s.LevelOffsetDb = _levelOffsetDb;
+        s.TrunkPartner = TrunkPartner;
         s.MultiMonitor = MultiMonitor;
         Trunk.WriteTo(s);
         // Stopped (or not yet started) while in trunk mode: it is taken up again next time.

@@ -602,6 +602,12 @@
                       Command="{Binding Radio.Trunk.ToggleHoldCommand}" IsEnabled="{Binding Radio.Trunk.CanHold}" ToolTip.ShowOnDisabled="True"
                       MinWidth="52" Height="28" Margin="6,0,0,0"
                       ToolTip.Tip="Hold: follow only the talkgroup of the call being followed (or of the last one), until Hold is pressed again. The ticks are kept as they are." />
+              <!-- With several radios: the one that takes the calls this radio cannot reach (see TrunkPartnerLink) -->
+              <StackPanel Grid.Column="6" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6" Margin="10,0,0,0" IsVisible="{Binding IsMulti}">
+                <TextBlock Text="Second radio" Classes="label" VerticalAlignment="Center" />
+                <ComboBox ItemsSource="{Binding PartnerChoices}" SelectedItem="{Binding ShownPartner}" Width="170" Height="28"
+                          ToolTip.Tip="Second radio: in trunk mode it takes the calls this radio cannot reach without leaving the control channel, and waits over the site's other voice frequencies between calls. Two RTL-SDR dongles so cover a site wider than one. Given over to trunk mode while this radio trunks." />
+              </StackPanel>
             </Grid>
             <!-- What the site says: one line, always there -->
             <DockPanel DockPanel.Dock="Top" Height="18" Margin="2,0,2,6">
@@ -726,6 +732,8 @@
                   </ComboBox>
                   <TextBlock Classes="head" Text="RECEIVER" />
                 </DockPanel>
+                <Button Classes="seg" Content="RTL-SDR serial numbers…" Click="OnRtlSerials" HorizontalAlignment="Left"
+                        ToolTip.Tip="Give each RTL-SDR dongle a serial number of its own, so two or more can be told apart (most leave the factory as 00000001)." />
                 <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
                   <TextBlock Text="Use at start" Classes="label" />
                   <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding ShownUse}" IsEnabled="{Binding CanSetUse}"

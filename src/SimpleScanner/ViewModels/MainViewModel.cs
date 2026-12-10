@@ -391,6 +391,61 @@ public sealed partial class MainViewModel : ObservableObject
 
     // ---- several radios ----------------------------------------------------------------------
 
+    // ---- a second radio for trunk mode -----------------------------------------------------------
+
+    private readonly Dictionary<RadioViewModel, TrunkPartnerLink> _partners = [];
+    private const string NoPartner = "None";
+
+    private static string PartnerLabel(RadioViewModel r) => $"{r.Name} {r.Serial}";
+
+    /// <summary>For the radio selected: None, or another radio here to take the calls it cannot reach in trunk mode.</summary>
+    public IReadOnlyList<string> PartnerChoices =>
+        [NoPartner, .. RadioList.Where(r => r != Radio && r.Serial is { Length: > 0 }).Select(PartnerLabel)];
+
+    /// <summary>
+    /// The radio selected's partner in trunk mode. A radio is the partner of one other at most: given to this one, it is
+    /// taken from any other.
+    /// </summary>
+    public string ShownPartner
+    {
+        get => RadioList.FirstOrDefault(x => x != Radio && x.Serial is { Length: > 0 } s && s == Radio.TrunkPartner) is { } p
+            ? PartnerLabel(p) : NoPartner;
+        set
+        {
+            if (value is null) return;          // the list being remade
+            var partner = RadioList.FirstOrDefault(p => p != Radio && PartnerLabel(p) == value);
+            if (partner is null && value != NoPartner) return;
+            if (partner is not null)
+                foreach (var other in RadioList)
+                    if (other != Radio && other.TrunkPartner == partner.Serial)
+                    {
+                        other.TrunkPartner = null;
+                        other.Dirty = true;
+                    }
+            if (Radio.TrunkPartner == partner?.Serial) return;
+            Radio.TrunkPartner = partner?.Serial;
+            Radio.Dirty = true;
+            OnPropertyChanged();
+        }
+    }
+
+    // Each trunking radio with a partner here: their link made (or remade, when the partner changed), and stepped.
+    private void StepPartners()
+    {
+        foreach (var r in RadioList)
+        {
+            var partner = r.TrunkPartner is { Length: > 0 } serial ? RadioList.FirstOrDefault(p => p != r && p.Serial == serial) : null;
+            if (_partners.TryGetValue(r, out var link) && link.Partner != partner?.TrunkReceiver)
+            {
+                link.Dispose();
+                _partners.Remove(r);
+                link = null;
+            }
+            if (partner is not null && link is null) _partners[r] = link = new TrunkPartnerLink(r.TrunkReceiver, partner.TrunkReceiver);
+            link?.Step();
+        }
+    }
+
     private static RadioInfo? InfoOf(RadioViewModel r) =>
         r.Serial is { Length: > 0 } serial ? new RadioInfo(r.Model ?? "Radio", serial) : null;
 
@@ -407,6 +462,8 @@ public sealed partial class MainViewModel : ObservableObject
         // The ticks are the selected radio's own.
         RefreshMemories(_groups[newValue]);
         OnPropertyChanged(nameof(GroupsTitle));
+        OnPropertyChanged(nameof(PartnerChoices));
+        OnPropertyChanged(nameof(ShownPartner));
         _loading = true;
         ShownReceiver = InfoOf(newValue);
         _loading = false;
@@ -1021,6 +1078,7 @@ public sealed partial class MainViewModel : ObservableObject
             _trunks.ReloadIfChangedOnDisk();
         }
         foreach (var r in RadioList) r.Tick();
+        StepPartners();
         if (++_ticks % 100 == 0 && (_dirty || RadioList.Any(r => r.Dirty))) Save();
     }
 

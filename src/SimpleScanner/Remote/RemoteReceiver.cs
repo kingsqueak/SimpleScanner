@@ -538,6 +538,15 @@ public sealed class RemoteReceiver : IReceiver
         Send("setTrunkFilter", arg: filter, argType: typeof(TrunkFilter));
     }
 
+    // A trunking radio and its partner, linked by the window (TrunkPartnerLink), which sends these again now and then: so a
+    // helper started anew picks them up. They change no report: the next one says how things stand.
+    public void SetTrunkPartner(double partnerUsableHz) => Send("setTrunkPartner", arg: partnerUsableHz, argType: typeof(double));
+    public void PartnerVoice(TrunkFollowing following) => Send("partnerVoice", arg: following, argType: typeof(TrunkFollowing));
+    public void FollowTrunk(TrunkHandoff? call, double? parkHz) =>
+        Send("followTrunk", arg: new FollowArg(call, parkHz), argType: typeof(FollowArg));
+    public void StopFollowingTrunk() => Send("stopFollowingTrunk");
+    public TrunkFollowing? Following => Status.Following;
+
     public ScanChannel? AvoidSlot(int slot)
     {
         if (_gone) return null;

@@ -111,10 +111,13 @@ public sealed record TrunkCall(long Seq, int Talkgroup, int Source, double Hz, i
 /// being followed, the last <see cref="MostCalls"/> finished calls, oldest first, and the neighbouring sites the control channel
 /// names (at most <see cref="MostNeighbours"/>; null or empty before any). With several calls followed at once (Multi Monitor)
 /// <see cref="Lanes"/> has each lane's call, or null for a free one, in lane (seat) order; null with one lane.
+/// With a partner radio (<see cref="IReceiver.SetTrunkPartner"/>): <see cref="Handoff"/> is the call handed to it, or null
+/// for none, and <see cref="PartnerParkHz"/> where it should wait between calls (null: anywhere).
 /// </summary>
 public sealed record TrunkStatus(TrunkState State, long SystemKey, long SiteKey, double ControlHz, double ControlLevelDb, int? Nac,
     int? SysId, int? Wacn, int? Rfss, int? Site, bool? MatchesSite, double BlocksPerSecond, long Messages, int Hops, TrunkCall? Active,
-    TrunkCall[] Calls, TrunkAdjacentSite[]? Neighbours = null, TrunkCall?[]? Lanes = null)
+    TrunkCall[] Calls, TrunkAdjacentSite[]? Neighbours = null, TrunkCall?[]? Lanes = null, TrunkHandoff? Handoff = null,
+    double? PartnerParkHz = null)
 {
     public const int MostCalls = 24;
     public const int MostNeighbours = 8;
@@ -123,3 +126,13 @@ public sealed record TrunkStatus(TrunkState State, long SystemKey, long SiteKey,
     public static TrunkStatus Starting(TrunkSiteDef site) => new(TrunkState.Hunt, site.SystemId, site.SiteId,
         site.ControlHz.Count > 0 ? site.ControlHz[0] : 0, -140, null, null, null, null, null, null, 0, 0, 0, null, []);
 }
+
+/// <summary>
+/// A call handed by a trunking radio to its partner radio: one it cannot reach without leaving the control channel.
+/// <see cref="Version"/> grows with every call handed (and with a call that moves); <see cref="Phase2"/> is the slot and
+/// scrambling of a Phase 2 call, null for Phase 1.
+/// </summary>
+public sealed record TrunkHandoff(long Version, double Hz, int Phase, Digital.P25Phase2Params? Phase2, int Talkgroup);
+
+/// <summary>What a partner radio hears of the call it was handed (<see cref="TrunkHandoff.Version"/>), for the trunk engine.</summary>
+public sealed record TrunkFollowing(long Version, TrunkVoice Voice);

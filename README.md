@@ -279,7 +279,9 @@ Install the SDRplay API first, on every system.
   open System Settings > Privacy & Security and press **Open Anyway**.
 - **Windows 10 or 11 (x64)**: `SimpleScanner-<version>-win-x64-setup.exe` installs for your user
   only, with no administrator password. It is not code-signed, so SmartScreen warns the first time
-  (More info > Run anyway).
+  (More info > Run anyway). Or `SimpleScanner-<version>-win-x64.msi`, a Windows Installer package for
+  every user of the computer, in Program Files (it asks for an administrator; for deployment with
+  MSIs, e.g. `msiexec /i SimpleScanner-<version>-win-x64.msi /qn`). Use one or the other.
 - **Linux, x86-64 or arm64** (arm64 includes a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS):
   the `.deb` for Debian, Ubuntu and Raspberry Pi OS (`sudo apt install ./simplescanner_*.deb`), the
   `.rpm` for Fedora and openSUSE, the `.pkg.tar.zst` for Arch. The command is `simplescanner`.

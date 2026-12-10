@@ -68,7 +68,8 @@ public sealed unsafe class PlutoSource : IIqSource
         return a;
     }
 
-    private static bool Answers(string host, TimeSpan wait)
+    /// <summary>Something answers on libiio's network port (30431) at this host within the wait.</summary>
+    internal static bool Answers(string host, TimeSpan wait)
     {
         try
         {

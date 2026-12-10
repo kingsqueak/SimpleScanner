@@ -734,6 +734,13 @@
                 </DockPanel>
                 <Button Classes="seg" Content="RTL-SDR serial numbers…" Click="OnRtlSerials" HorizontalAlignment="Left"
                         ToolTip.Tip="Give each RTL-SDR dongle a serial number of its own, so two or more can be told apart (most leave the factory as 00000001)." />
+                <DockPanel>
+                  <Button DockPanel.Dock="Right" Classes="seg" Content="Look" Click="OnPlutoAddresses" Margin="6,0,0,0"
+                          ToolTip.Tip="Look for PlutoSDRs at these network addresses (a PlutoSky R2 or Pluto+ on Ethernet). Those that answer are added to the Receiver box, and the addresses are kept." />
+                  <TextBox Text="{Binding PlutoAddressesText}" PlaceholderText="PlutoSDR network address, such as 192.168.1.10" />
+                </DockPanel>
+                <TextBlock Text="{Binding PlutoStatus}" TextWrapping="Wrap" Classes="label"
+                           IsVisible="{Binding PlutoStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
                   <TextBlock Text="Use at start" Classes="label" />
                   <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding ShownUse}" IsEnabled="{Binding CanSetUse}"

@@ -391,6 +391,68 @@ public sealed partial class MainViewModel : ObservableObject
 
     // ---- several radios ----------------------------------------------------------------------
 
+    // ---- PlutoSDRs on the network ----------------------------------------------------------------
+
+    private string? _plutoText;
+    private string _plutoStatus = "";
+
+    /// <summary>The network addresses of PlutoSDRs, as typed: several separated by commas.</summary>
+    public string PlutoAddressesText
+    {
+        get => _plutoText ??= string.Join(", ", _settings.PlutoAddresses ?? []);
+        set
+        {
+            _plutoText = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>What looking at those addresses found; empty before.</summary>
+    public string PlutoStatus
+    {
+        get => _plutoStatus;
+        private set
+        {
+            _plutoStatus = value;
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// Keep the addresses typed, look for PlutoSDRs there, and list those that answer in the Receiver box. Says which
+    /// answered, which did not, and what is missing when libiio is not installed.
+    /// </summary>
+    public void ApplyPlutoAddresses()
+    {
+        var hosts = (_plutoText ?? "").Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(global::SimpleScanner.Radio.Pluto.PlutoSource.HostOf).Where(h => h.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        _settings.PlutoAddresses = hosts;
+        _settings.Save();
+        global::SimpleScanner.Radio.Pluto.PlutoSource.NetworkAddresses = hosts;
+        _plutoText = string.Join(", ", hosts);
+        OnPropertyChanged(nameof(PlutoAddressesText));
+        if (hosts.Count == 0)
+        {
+            PlutoStatus = "";
+            RefreshRadios();
+            return;
+        }
+        try { global::SimpleScanner.Radio.Pluto.Iio.Ensure(); }
+        catch (InvalidOperationException e)
+        {
+            PlutoStatus = e.Message;
+            return;
+        }
+        var answer = hosts.Where(h => global::SimpleScanner.Radio.Pluto.PlutoSource.Answers(h, TimeSpan.FromMilliseconds(800))).ToList();
+        var silent = hosts.Except(answer).ToList();
+        RefreshRadios();
+        PlutoStatus = string.Join(" ", new[]
+        {
+            answer.Count > 0 ? $"Found: choose PlutoSDR {string.Join(" or ", answer.Select(h => global::SimpleScanner.Radio.Pluto.PlutoSource.NetworkPrefix + h))} in the Receiver box." : null,
+            silent.Count > 0 ? $"No answer from {string.Join(", ", silent)} (libiio's port 30431): check the address, that the radio is on, and that it is on this network." : null,
+        }.Where(t => t is not null));
+    }
+
     // ---- a second radio for trunk mode -----------------------------------------------------------
 
     private readonly Dictionary<RadioViewModel, TrunkPartnerLink> _partners = [];

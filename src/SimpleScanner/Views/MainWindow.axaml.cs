@@ -287,6 +287,10 @@ public partial class MainWindow : Window
     private RtlSerialWindow? _rtlSerials;
 
     /// <summary>Open the RTL-SDR serial number editor, or bring it forward if it is already open.</summary>
+    /// <summary>Look for PlutoSDRs at the network addresses typed, and keep them.</summary>
+    private void OnPlutoAddresses(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        (DataContext as MainViewModel)?.ApplyPlutoAddresses();
+
     private void OnRtlSerials(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (_rtlSerials is null)

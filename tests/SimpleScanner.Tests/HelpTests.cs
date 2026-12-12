@@ -17,6 +17,11 @@ public class HelpTests
             help[0].Blocks);
         Assert.Equal([("a ", false), ("bold", true), (" bullet", false)], help[0].Blocks[2].Runs());
         Assert.Equal([new HelpBlock(HelpKind.Paragraph, "last")], help[1].Blocks);
+
+        // A smaller heading, and a bullet under a bullet.
+        var more = Help.Parse("# Three\n### Small\n- top\n  - under it\n- top again");
+        Assert.Equal([new(HelpKind.Heading, "Small"), new(HelpKind.Bullet, "top"), new(HelpKind.SubBullet, "under it"),
+            new(HelpKind.Bullet, "top again")], more[0].Blocks);
     }
 
     [Fact]

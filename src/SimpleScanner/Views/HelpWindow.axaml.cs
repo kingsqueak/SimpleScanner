@@ -53,9 +53,11 @@ public partial class HelpWindow : Window
                     TextWrapping = TextWrapping.Wrap,
                 };
             case HelpKind.Bullet:
+            case HelpKind.SubBullet:
             {
-                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("18,*") };
-                row.Children.Add(new TextBlock { Text = "•", FontSize = 13, LineHeight = 20, Foreground = Brush("TextMuted") });
+                bool sub = block.Kind == HelpKind.SubBullet;
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("18,*"), Margin = new Thickness(sub ? 18 : 0, 0, 0, 0) };
+                row.Children.Add(new TextBlock { Text = sub ? "◦" : "•", FontSize = 13, LineHeight = 20, Foreground = Brush("TextMuted") });
                 var text = Text(block);
                 Grid.SetColumn(text, 1);
                 row.Children.Add(text);

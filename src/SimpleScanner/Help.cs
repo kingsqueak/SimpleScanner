@@ -18,7 +18,7 @@ public static class AppInfo
 }
 
 /// <summary>What a piece of the Help text is.</summary>
-public enum HelpKind { Heading, Paragraph, Bullet, Note }
+public enum HelpKind { Heading, Paragraph, Bullet, Note, SubBullet }
 
 /// <summary>One piece of a section. Its text may hold **bold** runs.</summary>
 public sealed record HelpBlock(HelpKind Kind, string Text)
@@ -37,7 +37,8 @@ public sealed record HelpSection(string Title, IReadOnlyList<HelpBlock> Blocks);
 
 /// <summary>
 /// The Help text. It is written in Assets/help.md in a small part of Markdown: "# " starts a
-/// section, "## " a heading inside it, "- " a bullet, "> " a note, and anything else is a
+/// section, "## " (or "### ") a heading inside it, "- " a bullet ("  - ", indented, one under the bullet
+/// before it), "> " a note, and anything else is a
 /// paragraph, ended by an empty line. **Two stars** each side make bold.
 /// </summary>
 public static class Help
@@ -72,7 +73,8 @@ public static class Help
             }
             else if (line.Length == 0) EndParagraph();
             else if (line.StartsWith("## ")) Add(HelpKind.Heading, 3);
-            else if (line.StartsWith("- ")) Add(HelpKind.Bullet, 2);
+            else if (line.StartsWith("### ")) Add(HelpKind.Heading, 4);
+            else if (line.StartsWith("- ")) Add(raw.StartsWith(' ') || raw.StartsWith('\t') ? HelpKind.SubBullet : HelpKind.Bullet, 2);
             else if (line.StartsWith("> ")) Add(HelpKind.Note, 2);
             else paragraph.Add(line);
 

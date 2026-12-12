@@ -2,6 +2,8 @@
 
 SimpleScanner is a communications scanner for SDRplay RSP receivers. It receives AM, narrow FM and broadcast FM, decodes five digital voice modes, keeps your channels in groups, scans them quickly, follows P25 trunked systems (Phase 1 and Phase 2), and can run several radios at once.
 
+It can also shape the sound with an EQ and a compressor, hunt the bands for signals you do not know yet and log them, and send each radio's sound to a phone or another computer on your network, or to an Icecast server or a Broadcastify feed.
+
 ## What you need
 
 - An SDRplay RSP receiver and an antenna (see **Hardware**).
@@ -87,10 +89,23 @@ What is used less, or takes more setting up, is in the tabs below them: **Groups
 
 The **Sound** tab shapes the sound before the volume: an EQ to take out what you do not want to hear (CTCSS tones, rumble, hiss) and lift what you do, and a compressor that brings loud and quiet transmissions closer to one level. The settings are the same for every radio; each radio switches them on with its own **EQ** button on the Audio card. They start off.
 
-- **Presets**: **Flat** turns every EQ band off. **Speech clarity** cuts below 250 Hz, takes a little boom out around 450 Hz and lifts 2.5 kHz for the consonants. **Cut hiss** cuts above 3.2 kHz, where a weak FM signal is mostly hiss. These three change the EQ only. **Hard level 12:1** sets both: PL tones cut, a dip in the low middle, a lift at 2.75 kHz, and a hard 13:1 compressor that brings quiet digital voice, loud squelch tails and tone bursts to one level.
-- **EQ**: six bands, each on or off. A **Bell** lifts or cuts around its frequency (**Gain**, and **Q** for how narrow); a **Low shelf** or **High shelf** lifts or cuts everything below or above it; a **Low cut** or **High cut** takes out everything below or above it, 12 dB an octave. The curve shows what the bands that are on do together, each marked with its number. Changes are heard at once and glide, so nothing clicks.
-- **Compressor**: **One knob** sets everything from one **Amount**: 0% changes nothing, and further up louder passages are turned down nearer the quiet ones and the whole is made up again. The line under the knob says what it stands for. **Full controls** sets **Threshold** (above this the sound is turned down), **Ratio** (how hard), **Attack** and **Release** (how quickly it turns down, and lets back up) and **Make-up** (gain after it) each on its own.
-- **Reduction** shows how far the compressor is turning the radio selected down.
+- **Where it starts**: a radio's **EQ** button starts off, so nothing changes until you press it. The first time you do, the Sound tab is set to the **Speech clarity** curve and the compressor's **One knob** at 50%, a moderate setting for speech.
+- The line under the presets says whether the radio selected has its EQ button on ("On for …", or "Off for …: switch it on with EQ on the Audio card").
+- **Presets**: one click sets a starting point, which you can then change.
+  - **Flat** turns every EQ band off.
+  - **Speech clarity** cuts below 250 Hz, takes a little boom out around 450 Hz and lifts 2.5 kHz for the consonants.
+  - **Cut hiss** cuts below 200 Hz and above 3.2 kHz and softens the top from 2.2 kHz, where a weak FM signal is mostly hiss.
+  - These three change the EQ only (and switch the EQ in, if it was left out); the compressor stays as it was.
+  - **Hard level 12:1** sets both: the low end cut to take out PL tones, a dip in the low middle, a lift at 2.75 kHz, and a hard compressor under **Full controls** (threshold −32.3 dB, ratio 13.2:1, attack 0.89 ms, release 335 ms, make-up 20.6 dB) that brings quiet digital voice, loud squelch tails and tone bursts to one level.
+- **EQ**: six bands, **Band 1** to **Band 6**, each with **On**, a **Type**, a **Frequency** (20 to 20,000 Hz), a **Gain** (−24 to +24 dB) and a **Q** (0.1 to 10).
+  - A **Bell** lifts or cuts around its frequency: **Gain** says how much, **Q** how narrow (a higher Q touches fewer neighbouring frequencies).
+  - A **Low shelf** or **High shelf** lifts or cuts everything below or above its frequency by the **Gain**.
+  - A **Low cut** or **High cut** takes out everything below or above its frequency, 12 dB an octave; it has no Gain.
+  - The curve above shows what the bands that are on do together, each marked with its number in its colour. Changes are heard at once and glide, so nothing clicks.
+- **Compressor**: it turns loud passages down so they sit nearer the quiet ones, then turns the whole up again.
+  - **One knob** sets everything from one **Amount**, 0 to 100%. At 0% it changes nothing ("No compression"); further up it starts turning down sooner and harder, up to 6:1 above −35 dB at 100%. The line under the knob says what the setting stands for: at 50%, "3.5:1 above -22 dB, make-up 8.0 dB".
+  - **Full controls** sets each part on its own: **Threshold** (−60 to 0 dB: sound above it is turned down), **Ratio** (1:1 to 30:1: how hard; 4:1 lets 1 dB through for every 4 dB over the threshold), **Attack** (how quickly it turns down, 0.1 to 100 ms), **Release** (how quickly it lets back up, 20 ms to 2 s) and **Make-up** (0 to 40 dB of gain after it).
+- **Reduction** shows how far the compressor is turning the radio selected down at this moment, from 0 to 30 dB. It shows "—" when that radio's EQ button is off or the compressor is left out.
 - The switch beside **EQ** and **COMPRESSOR** leaves either one out while the other works.
 - The compressor works on the radio's whole sound, after the Multi Monitor channels are put together, with one gain for left and right, so each channel stays in its place between the speakers. The volume comes after it, so the volume knob works as before and the compressor's threshold stays where it was set. Between transmissions it lets go, as a studio compressor does, so a loud squelch tail does not leave the next quiet call turned down.
 - It works on every mode, broadcast FM too.
@@ -195,28 +210,42 @@ With **Multi** on, a scan that finds several active channels in the stretch of b
 The **Search** tab looks through a range of frequencies for anything above the squelch mark.
 
 - Type the lowest and the highest frequency in MHz and press the search button.
-- **Quick ranges** fill in a range with one click. The app starts with airband, the 2 m and 70 cm amateur bands, VHF high, marine, NOAA weather and UHF.
-- **Edit…** beside them opens the list: add your own ranges, change a name or the frequencies, delete one, or move one up or down with ▲ and ▼. **Add** starts from the range in the From and To boxes. Frequencies are in MHz, from 0.1 to 2000. **Restore defaults** puts back the seven the app came with. Nothing changes until **Save**.
+- **Quick ranges** fill in a range with one click. The app starts with seven: Airband 118–137, 2 m 144–148, VHF high 148–174, Marine 156–162, NOAA 162.40–162.55, 70 cm 420–450 and UHF 450–470 (all in MHz).
+- **Edit…** beside them opens the **Quick ranges** window, a list with a name and the two frequencies of each range. Change any of them by typing in it.
+  - **Add** makes a new range from what is in the From and To boxes of the Search tab, named after them (such as "144–148"); give it a better name if you like. With those boxes empty it starts blank.
+  - **▲** and **▼** move a range up or down: the buttons on the Search tab follow the same order. **✕** deletes it.
+  - Frequencies are in MHz, from 0.1 to 2000, and the first must be lower than the second. A comma works as the decimal point too.
+  - A range with something wrong says what under it ("Give it a name", "The second frequency must be above the first" and so on), and **Save** stays grey until it is put right.
+  - **Restore defaults** puts back the seven the app came with, in place of the list.
+  - Nothing changes until **Save**. **Cancel** leaves the list as it was.
+- You may delete every range: the Search tab then says so and offers **Edit…** to add one.
 - It uses the band's usual channel spacing unless a Step is chosen in Tune.
 - **Skip** leaves a frequency out for ten minutes. **Store** keeps the one it has stopped on: it opens Channels with the name box ready.
 
 ## Signal Hunter: what a search finds, and the hunt
 
-With **Log what it finds** ticked on the Search tab, every frequency a search stops on that is not among your stored channels or trunked systems goes in a log of its own, with what was heard there: how often and for how long, how strong, the CTCSS tone, DCS code or P25 NAC, and the digital format (with DMR's colour code or NXDN's RAN). While it searches, tones and codes are decoded whether or not TSQL is on.
+With **Log what it finds** ticked on the Search tab (it is ticked to begin with), every frequency a search stops on that is not among your stored channels or trunked systems goes in a log of its own, with what was heard there: how often and for how long, how strong, the CTCSS tone, DCS code or P25 NAC, and the digital format (with DMR's colour code or NXDN's RAN). While it searches, tones and codes are decoded whether or not TSQL is on.
 
 - A stored frequency heard with a tone, code or NAC that none of the channels on it has is logged too, marked **New tone/NAC**: the stored tone may be out of date, or someone else shares the frequency.
-- **Found…** opens the log. Click a column's heading to sort by it; **Show** and the filter box narrow the list.
+- **Found…** opens the log; it reads **Found (3 new)…** when there are new frequencies to look at. It is beside **Log what it finds** and in the Signal Hunter card.
+- The log is a list, one frequency a line: **MHz**, **Mode**, **Tone/code**, **Digital** (the format; "control" for a P25 control channel, "enc" when encrypted), **Times** heard, **Heard for** (all together), **Peak dB**, **Last heard** and **Notes** (your note, what RadioReference says, and marks such as **New tone/NAC**, **Saved**, **Ignored** or **Steady carrier**). Click a column's heading to sort by it.
+- **Show** picks which part of the log is listed: **New** (to begin with), **New and saved**, **New tones/NACs on stored channels**, **Saved**, **Ignored** or **Everything**. The filter box narrows it further by frequency, mode, tone or code, format or note. The line at the right counts what is shown, what is new and what is in the log.
+- Click a line to pick it; Shift-click or Ctrl-click (⌘-click on a Mac) picks several. The buttons work on all those picked.
 - **Tune** (or a double-click) puts the radio selected in the main window on the frequency, in the mode it was heard in.
-- **Ignore** keeps a frequency in the log, so it is not offered as new again, but out of the list. **Back to new** undoes it. **Delete** takes it out of the log altogether; heard again, it comes back as new.
-- **Note** is your own words on a frequency. **Save to group** adds the frequencies picked to your stored channels in the group named (a new name makes a new group), each with its mode and the tone heard most; a note becomes the channel's name. Nothing else of the log goes into your channels.
+- **Ignore** keeps a frequency in the log, so it is not offered as new again, but out of the list. **Back to new** puts ignored or saved frequencies back among the new ones. **Delete** takes it out of the log altogether; heard again, it comes back as new.
+- **Note**: with one frequency picked, type your own words on it ("Who it might be") and press **Keep note**.
+- **Save to group**: choose a group from the list, or type a new name (it starts as "Found"), and press **Save**. The frequencies picked are added to your stored channels in that group, each with its mode, the tone or code heard most, and "Found by the Signal Hunter" and the date as its description; a note becomes the channel's name. A frequency already stored joins the group instead of being stored twice. They are then marked **Saved** in the log. Nothing else of the log goes into your channels.
 - The log is kept in its own file, hunter.db, beside the app's settings.
 
 ### What RadioReference says
 
 **Fill in from RadioReference…**, in the log window, fetches the conventional frequencies of your county from RadioReference into the hunter's own file, so that the log can say whose a frequency heard may be. Your stored channels are not touched.
 
-- It uses the account of the RadioReference window: sign in there once with **Remember** ticked, and choose your state and county (or look up your ZIP code). That county is the home county.
-- Tick any neighbouring counties to fetch as well. A county takes one request for each of its lists and for each agency listed in it; statewide and nationwide agencies are left out. **At most … requests** stops a fetch there; what was fetched in the last week costs nothing, so **Fetch** again carries on. **Forget** takes a county's frequencies out again.
+- It uses the account of the RadioReference window: sign in there once with **Remember user name and password** ticked, and choose your state and county (or look up your ZIP code). That county is the home county, and is always ticked.
+- The window lists your state's counties, with **Find a county** to find one by name. Tick any neighbouring counties to fetch as well; each line says how many frequencies are kept for it and when they were fetched.
+- **Fetch** fetches the counties ticked, with a bar showing how far it has got; it turns into **Stop** while it runs. A county takes one request for each of its lists and for each agency listed in it; statewide and nationwide agencies are left out.
+- **At most [200] requests** stops a fetch there (10 to 5000), to go easy on RadioReference. What was fetched in the last week costs nothing, so **Fetch** again carries on where it stopped.
+- **Forget** takes the ticked counties' frequencies out of the hunter's file again.
 - Each frequency of the log with an entry there shows it in its Notes ("RR: Manchester: Police Dispatch · 136.5 PL · FMN"). With one frequency picked, the **RadioReference** list under the log gives every entry on it, likeliest first: the one with the tone or code heard, then one of the digital format heard, then the home county's.
 - With **Save with its details** ticked, a frequency saved to a group takes RadioReference's entry (the one chosen, or the likeliest when several frequencies are saved): its name, agency, tone, format and location, as the RadioReference window would load it. A frequency already among your channels from RadioReference joins the group instead of being stored twice.
 - A frequency RadioReference has nothing on: **Look it up** opens your county's page on radioreference.com with the frequency on the clipboard, to find there or in its wiki.
@@ -231,7 +260,8 @@ With **Log what it finds** ticked on the Search tab, every frequency a search st
 - Of neighbouring channels that hear one strong signal, only the strongest is taken.
 - Your stored frequencies with no tone or code stored are not stopped on: nothing heard there would be new. Stored frequencies with a tone or code are, so that a new tone is found.
 - A carrier that is there the whole stop with nothing on it (no sound, tone or code) is passed by for five minutes. Heard that way three times and never otherwise, it is marked **Steady carrier** in the log and later hunts leave it out, as they do what you ignore. Such carriers are often made by the radio itself ("birdies") or by equipment nearby.
-- Each radio hunts on its own: one can hunt while another scans or listens. The radio's display shows how many signals it has found and the last one.
+- Each radio hunts on its own: one can hunt while another scans or listens. The radio's display shows how fast it is going and how many signals it has found ("Hunting · 12 passes/s · 5 signals"), and the last one found.
+- When it starts, the radio's status line says how many channels it will look at and how many it passes by (stored without a tone, ignored, or steady carriers). "Everything in these ranges is stored or passed by" means there is nothing left in those ranges it could find new.
 - **Stop hunt**, tuning the radio, or starting a scan ends the hunt.
 
 > P25 Phase 2 (TDMA) cannot be told on a frequency nothing is known about: such a signal is logged as heard, without a digital format. Very short transmissions can be missed between two passes of the search.
@@ -419,19 +449,24 @@ SimpleScanner can serve each radio's sound on your network, with what it is rece
 
 ## Switching it on
 
-- On the **Settings** tab, under **Listen from another device**, choose **On**. The card then lists the addresses to open, such as `http://192.168.1.20:8090/`: type one into the browser of a phone or computer on the same network. **Open the page** opens it on this computer.
+- On the **Settings** tab, in the **Listen from another device** card, set **Stream server** to **On**. The card then lists the addresses to open, such as `http://192.168.1.20:8090/`: type one into the browser of a phone or computer on the same network. **Open the page** opens it on this computer.
 - **Port**: the TCP port it is served on, 8090 unless another program uses it. A port that is taken is said under the settings; choose another.
 - **Password**: asked for by the page and by players, with any user name. Leave it empty and anyone on your network can listen. It is kept where your system keeps passwords (see **Files and privacy**).
-- **Quality**: the stream's bitrate, mono at 22 kHz. **32 kbps** is clear speech and about 14 MB an hour for each listener; **16 kbps** uses half that, and is what Broadcastify feeds use.
+- **Quality**: the stream's bitrate, mono at 22 kHz: 16, 24, 32 (to begin with), 48 or 64 kbps. **32 kbps** is clear speech and about 14 MB an hour for each listener; **16 kbps** uses half that, and is what Broadcastify feeds use. Higher is no clearer for radio speech.
+- A changed port or password takes effect a moment after you stop typing.
+- The line under the card says how it is doing: on which port, with a password or not, and how many are listening; or, in amber, what is wrong (a port in use by another program, a password that could not be read, and so on).
+- While it runs, **Open the page** opens it in this computer's browser.
 - On macOS the first time, the system may ask whether SimpleScanner may accept incoming network connections: allow it, or nothing can connect.
 
 ## The page
 
-- A card for each radio, with **Listen** to hear it, its own volume, what its display says (the channel's name, the agency and the frequency; in trunk mode the talkgroup and the system), its signal level, and the calls heard lately with the time and how long each lasted.
-- **Scan** (**Stop** while it scans, searches or hunts), **Skip** and **Avoid** work that radio as the same buttons in the window do: Scan scans the ticked channels of that radio's groups. Skip and Avoid are grey when there is nothing to leave; Avoid is not used in Multi Monitor (each row in the window has its own) or in trunk mode. **Multi** and **Trunk** are set in the window only.
+- A card for each radio, with **Listen** to hear it (**Stop** to stop; **Retry** if the sound broke off), a volume slider for that device only, what its display says (the channel's name, the agency and the frequency; in trunk mode the talkgroup and the system), its signal level, and the calls heard lately with the time and how long each lasted.
+- **Scan** (**Stop** while it scans, searches or hunts), **Skip** and **Avoid** work that radio as the same buttons in the window do: Scan scans the ticked channels of that radio's groups, and in trunk mode Skip leaves the call being followed. When the scanner cannot do what was asked, a line under the buttons says why for a few seconds. Skip and Avoid are grey when there is nothing to leave; Avoid is not used in Multi Monitor (each row in the window has its own) or in trunk mode. **Multi** and **Trunk** are set in the window only.
 - Anyone who can open the page can press these buttons: set a password if others share your network.
 - The text changes as the sound it describes is heard: it is held back by as much as the browser has buffered, a few seconds. The buttons follow the scanner at once.
+- If the scanner stops answering (closed, or the network went), a line at the top says so and the page keeps trying.
 - A phone's browser may stop playing when its screen locks. A player app (such as VLC) keeps going.
+- Up to 20 players can listen at once, over all the radios together. A player that stops taking the sound for ten seconds is let go.
 
 ## In a player
 
@@ -455,14 +490,14 @@ A feed sends one radio to an Icecast server, or to your Broadcastify feed, for a
 
 ## Setting up a feed
 
-- On the **Settings** tab, under **Send to a server**, press **Add a feed**. It starts off; fill it in, then choose **On**.
+- On the **Settings** tab, under **Send to a server**, press **Add a feed**. It is added for the radio selected, and starts off; fill it in, then set **Feed** to **On**. With several feeds, pick one in the list to see and change its settings.
 - **Server kind**: **Icecast** for any Icecast server (your own, or a mount someone gave you); **Broadcastify** for a Broadcastify feed.
 - **Radio**: the radio it sends.
-- **Server** and **Mount**: where it goes. For Broadcastify, copy the **Server**, **Mount** and **Password** from your feed's technical details on Broadcastify (on the feed's owner page). An address pasted in whole, such as `http://audio9.example.com/`, is taken apart.
+- **Server** and **Mount**: where it goes. For Broadcastify, copy the **Server**, **Mount** and **Password** from your feed's technical details on Broadcastify (on the feed's owner page). An address pasted in whole, such as `http://audio9.example.com/` or `example.org:8000`, is taken apart. The mount starts as `/scanner`; a `/` is put in front if you leave it out.
 - **Port** and **User name** (Icecast only): Icecast's own port is 8000, and its source user name is `source` unless the server's owner gave another.
 - **Password**: the source password for the mount. It is kept where your system keeps passwords (see **Files and privacy**).
 - **Quality** (Icecast only): the bitrate, mono at 22 kHz. A Broadcastify feed is always 16 kbps mono at 22,050 Hz, the format Broadcastify asks for.
-- **Titles**: send what the display says (channel · agency · frequency, or talkgroup · system) as the stream's title, by Icecast's metadata call, when it changes and at most every few seconds. Listeners whose player shows titles see it.
+- **Titles** ("Send what the display says as the stream's title", ticked to begin with): send what the display says (channel · agency · frequency, or talkgroup · system) as the stream's title, by Icecast's metadata call, when it changes and at most every few seconds. Listeners whose player shows titles see it.
 
 ## While it runs
 
@@ -502,6 +537,10 @@ For the whole app.
 - **Avoid for** and **Resume after**: see **Scanning and searching**. **Multi hang time**: see **Multi Monitor** under **Scanning and searching**.
 - **Listen from another device**: the stream server; see **Listening from another device**.
 - **Send to a server**: feeds to Icecast and Broadcastify; see **Sending to a server**.
+
+## The Sound tab
+
+The EQ and compressor, the same for every radio; see **EQ and compressor** under **Tuning and listening**.
 
 # Hardware
 
@@ -551,17 +590,27 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 - **A radio stops by itself after a while** (most often an original RSP1, after half an hour or more of scanning): its USB link has jammed, or the SDRplay software reports it unplugged. The app notices within a few seconds, resets the radio's USB connection, and starts it again in a fresh helper with the same settings and the same scan or trunk mode; the sound drops for about fifteen seconds, and the window stays as it was, scanning or trunking, meanwhile. Switch the radio off while this is going on and it stays off. If it stops again within a minute the app gives up and says so: unplug the radio, plug it back in, and switch it on. Each event is written to SimpleScanner.log: in `~/Library/Logs` on macOS, in the settings folder (see **Files and privacy**) on Windows and Linux. The USB reset is done on macOS only; elsewhere the radio is started again without it.
 - **Switching a radio on takes half a minute**: the radio was left jammed, and the app is resetting its USB connection before it starts it (macOS). It waits up to 45 seconds; if the radio has not started by then it says so and leaves the radio off.
 - **Avoid does nothing**: the radio is not answering at that moment (it may be about to be restarted). Press it again once the scan is running.
-- **A feed will not go on air**: its line in the list says why. "Refused the user name or password": check the password (and for Icecast the user name) against what the server's owner or Broadcastify gave. "Refused the mount": another source may be sending to it, or the mount is not one the server knows. "Not found" or "could not be reached": check the server's name and port, and this computer's connection.
+- **A feed will not go on air**: the status under its settings says why, and when it will try again.
+  - "The server refused the user name or password": check the password (and for Icecast the user name) against what the server's owner or Broadcastify gave.
+  - "The server refused the mount": another source may be sending to it already.
+  - "The server has no such mount": check the mount's spelling, with its `/`.
+  - "The server's name was not found", "Nothing is listening at that port" or "The server could not be reached": check the server's name and port, and this computer's connection.
+  - "Radio 2 is not connected": the feed's radio is not running in SimpleScanner; it starts sending once the radio is.
 - **Another device cannot open the stream page**: check that it is on the same network, that the address is one the Settings card lists, and that the computer's firewall lets SimpleScanner accept connections (System Settings → Network → Firewall on macOS). A guest Wi-Fi network often keeps its devices apart.
+- **The sound pumps, or noise rises between calls, with EQ on**: the compressor is set hard. Lower **Amount**, or with **Full controls** raise **Threshold** or lower **Make-up**. **Hard level 12:1** is meant to be hard; the other presets change the EQ only.
+- **Everything sounds thin or muffled with EQ on**: a band is cutting too much. Press **Flat**, then try **Speech clarity**. The **EQ** button on a radio's Audio card switches it all off for that radio to compare.
+- **Log what it finds logs nothing**: only frequencies the search stops on are logged, and only those not among your stored channels and trunked systems (or heard with a new tone or NAC). Check the squelch mark is just above the resting level, as for a search.
+- **A hunt finds the same useless signal again and again**: if it is a carrier with nothing on it, three hunts mark it **Steady carrier** by themselves. Otherwise pick it in **Found…** and press **Ignore**.
 - **The RadioReference browser will not sign in**: it needs a Premium subscription, and a copy of SimpleScanner built with the application key (every package on the Releases page is). The line under the account bar says which is missing.
 
 # Files and privacy
 
 - Settings and the database of stored channels are in a folder called SimpleScanner: `~/Library/Application Support/SimpleScanner` on macOS, `%LOCALAPPDATA%\SimpleScanner` on Windows, `~/.local/share/SimpleScanner` on Linux. The database (simplescanner.db) also holds what was fetched from RadioReference. Uninstalling the app leaves the folder.
+- The Signal Hunter's log, and the county frequencies fetched for it from RadioReference, are in hunter.db in the same folder, apart from your channels. Deleting that file (with the app closed) empties the log and the fetched county frequencies, and touches nothing else.
 - With **Remember user name and password** ticked, the RadioReference user name is kept in the settings and the password where your system keeps passwords: the login keychain on macOS, the Credential Manager on Windows. On Linux it is in the file radioreference.login in the same folder, readable only by you and not encrypted. **Sign out** removes it.
-- The stream server's password is kept the same way (in the file stream.login on Linux), and so is each feed's (in a file feed-….login for each on Linux; **Remove** forgets it). The server is off unless you switch it on; while it is on, anyone on your network can listen unless a password is set.
+- The stream server's password is kept the same way (in the file stream.login on Linux), and so is each feed's (in a file feed-….login for each on Linux; **Remove** forgets it). The server is off unless you switch it on; while it is on, anyone on your network can listen, and use the page's Scan, Skip and Avoid buttons, unless a password is set.
 - To move your channels to another computer, use **Export…** and **Import…** in the channel editor (see **Export and import**), with the same version of SimpleScanner on both. Or close the app and copy that folder.
-- The app talks to the network for RadioReference online, only when you use it, and once at each start to ask GitHub which SimpleScanner release is the latest. That asks for the release's number and nothing else is sent; nothing is downloaded or installed. With the stream server on it also answers devices on your network that connect to it, and each feed that is on connects to its server and sends to it.
+- The app talks to the network for RadioReference online and the hunter's **Fill in from RadioReference…**, only when you use them (**Look it up** opens radioreference.com in your browser), and once at each start to ask GitHub which SimpleScanner release is the latest. That asks for the release's number and nothing else is sent; nothing is downloaded or installed. With the stream server on it also answers devices on your network that connect to it, and each feed that is on connects to its server and sends to it.
 
 # About
 

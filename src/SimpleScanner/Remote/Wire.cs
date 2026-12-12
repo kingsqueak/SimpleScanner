@@ -14,7 +14,7 @@ namespace SimpleScanner.Remote;
 // To the helper:   start, stop, avoid, avoidSlot (each answered by a "reply" with the same Id; avoid's and
 //                  avoidSlot's Arg is the channel avoided, or null; avoidSlot's Arg in the message is the slot, 0 to 3)
 //                  set (Name is a property of the receiver, or "Source.<property>" of its radio; Arg the value:
-//                  MultiMonitor and MultiHangSeconds among them)
+//                  MultiMonitor, MultiHangSeconds, ShapingOn and Shaping among them)
 //                  setMode, startScan, stopScan, skip, skipSlot (Arg the slot, 0 to 3), clearAvoided,
 //                  startTrunk (Arg a TrunkArg: the site and the filter), stopTrunk, setTrunkFilter (Arg the filter),
 //                  simulateStall (testing) (not answered)
@@ -74,6 +74,8 @@ internal sealed record ReceiverStatus
     public string? AudioDevice { get; init; }
     public double Volume { get; init; }
     public double Pan { get; init; }
+    public bool ShapingOn { get; init; }
+    public double ShapingReductionDb { get; init; }
     public double ScanHangSeconds { get; init; }
     public double ScanSkipSeconds { get; init; }
     public double? ResumeSeconds { get; init; }

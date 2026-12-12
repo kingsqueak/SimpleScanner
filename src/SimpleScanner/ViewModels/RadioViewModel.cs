@@ -79,6 +79,8 @@ public sealed partial class RadioViewModel : ObservableObject
     [ObservableProperty] private double _volume;
     /// <summary>The speaker is silenced; the volume setting is left as it is. Not kept between runs.</summary>
     [ObservableProperty] private bool _isMuted;
+    /// <summary>The EQ and compressor (set on the Sound tab, the same for every radio) on this radio's sound.</summary>
+    [ObservableProperty] private bool _shapingOn;
     /// <summary>Where this radio's sound sits between the left speaker (-1) and the right (1).</summary>
     [ObservableProperty] private double _pan;
     [ObservableProperty] private double _squelchDb;
@@ -240,6 +242,7 @@ public sealed partial class RadioViewModel : ObservableObject
         _selectedAntenna = _antennas.Contains(settings.Antenna) || _antennas.Count == 0 ? settings.Antenna : _antennas[0];
         _selectedStep = Steps.FirstOrDefault(s => Math.Abs(s.Value - settings.StepHz) < 0.5) ?? Steps[0];
         Volume = settings.Volume * 100;
+        ShapingOn = settings.ShapingOn;
         SquelchDb = settings.SquelchOn ? Math.Max(settings.SquelchDb, SquelchOffDb) : SquelchOffDb;
         SquelchOn = SquelchDb > SquelchOffDb;
         AutoSquelch = settings.AutoSquelch;
@@ -263,6 +266,7 @@ public sealed partial class RadioViewModel : ObservableObject
         _rx.Source.GainStep = (int)GainStep;
         _rx.Volume = Volume / 100;
         _rx.Pan = Pan;
+        _rx.ShapingOn = ShapingOn;
         _rx.SquelchDb = SquelchDb;
         _rx.SquelchEnabled = SquelchOn;
         _rx.AutoSquelch = AutoSquelch;
@@ -290,6 +294,7 @@ public sealed partial class RadioViewModel : ObservableObject
         s.StepHz = SelectedStep.Value;
         s.Volume = Volume / 100;
         s.Pan = Pan;
+        s.ShapingOn = ShapingOn;
         s.SquelchDb = SquelchDb;
         s.SquelchOn = SquelchOn;
         s.AutoSquelch = AutoSquelch;
@@ -728,6 +733,21 @@ public sealed partial class RadioViewModel : ObservableObject
 
     [RelayCommand]
     private void ToggleMute() => IsMuted = !IsMuted;
+
+    partial void OnShapingOnChanged(bool value)
+    {
+        _rx.ShapingOn = value;
+        Dirty = true;
+    }
+
+    [RelayCommand]
+    private void ToggleShaping() => ShapingOn = !ShapingOn;
+
+    /// <summary>What the EQ and compressor do, set on the Sound tab for every radio.</summary>
+    public void SetShaping(SoundShaping shaping) => _rx.Shaping = shaping;
+
+    /// <summary>The compressor's gain reduction on this radio now, dB.</summary>
+    public double ShapingReductionDb => _rx.ShapingReductionDb;
 
     /// <summary>The Multi button beside Scan: switch Multi Monitor on or off for this radio.</summary>
     [RelayCommand]

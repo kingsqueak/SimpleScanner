@@ -36,6 +36,7 @@ public class HelpTests
         Assert.Contains("CSV", Text("RadioReference"));
         Assert.Contains("application key", Text("RadioReference"));
         Assert.Contains("USB", Text("Several radios"));
+        Assert.All(new[] { "Sound", "Hard level 12:1", "One knob", "Full controls", "Reduction" }, w => Assert.Contains($"**{w}**", Text("Tuning and listening")));
         // What trunk mode follows, what it does not, and every outcome of a call the Trunk tab shows.
         Assert.All(new[] { "Phase 2", "TDMA", "simulcast", "Hold", "EDACS", "unit to unit" }, w => Assert.Contains(w, Text("Trunk mode")));
         Assert.All(new[] { "heard", "busy", "not ticked", "encrypted", "lost", "no voice codec" }, w => Assert.Contains($"**{w}**", Text("Trunk mode")));

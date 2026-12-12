@@ -50,6 +50,12 @@ public interface IReceiver : IDisposable
     double Volume { get; set; }
     /// <summary>Where this receiver's sound sits between the left speaker (-1) and the right (1); 0 is the middle.</summary>
     double Pan { get; set; }
+    /// <summary>The EQ and compressor on this receiver's sound, before the volume.</summary>
+    bool ShapingOn { get; set; }
+    /// <summary>What the EQ and compressor do: the same for every receiver, set on each.</summary>
+    SoundShaping Shaping { get; set; }
+    /// <summary>The compressor's gain reduction now (dB, 0 or more), for a meter: its peaks, falling away slowly.</summary>
+    double ShapingReductionDb { get; }
 
     double ScanHangSeconds { get; set; }
     double ScanSkipSeconds { get; set; }

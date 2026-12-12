@@ -133,6 +133,8 @@ public sealed partial class MainViewModel : ObservableObject
     public IReadOnlyList<RadioViewModel> RadioList { get; }
     /// <summary>The radio the display shows and the controls work.</summary>
     [ObservableProperty] private RadioViewModel _radio;
+    /// <summary>The Sound tab: the EQ and compressor for every radio.</summary>
+    public SoundViewModel Sound { get; }
     /// <summary>Several radios are running: each has a strip of its own in place of the one display.</summary>
     public bool IsMulti => RadioList.Count > 1;
     public bool IsSingle => RadioList.Count == 1;
@@ -345,8 +347,16 @@ public sealed partial class MainViewModel : ObservableObject
         _selectedInterfaceSize = InterfaceSizes.FirstOrDefault(z => Math.Abs(ScaleOf(z) - settings.InterfaceScale) < 0.001) ?? AutoSize;
         ApplyAppearance(_selectedAppearance);
         _loading = false;
+        Sound = new SoundViewModel(settings.Shaping ?? SoundShaping.Default);
+        Sound.Changed += s =>
+        {
+            foreach (var r in RadioList) r.SetShaping(s);
+            _settings.Shaping = s;
+            _dirty = true;
+        };
         foreach (var r in radios)
         {
+            r.SetShaping(Sound.Shaping);
             r.SetAvoidTime(_selectedAvoidTime);
             r.SetResumeTime(_selectedResumeTime);
             r.SetMultiHangTime(_selectedMultiHangTime);
@@ -1027,6 +1037,9 @@ public sealed partial class MainViewModel : ObservableObject
             _trunks.ReloadIfChangedOnDisk();
         }
         foreach (var r in RadioList) r.Tick();
+        Sound.RadioName = Radio.Name;
+        Sound.RadioOn = Radio.ShapingOn;
+        Sound.ReductionDb = Math.Round(Radio.ShapingReductionDb, 1);
         if (++_ticks % 100 == 0 && (_dirty || RadioList.Any(r => r.Dirty))) Save();
     }
 
@@ -1051,6 +1064,7 @@ public sealed partial class MainViewModel : ObservableObject
         _settings.AvoidMinutes = (int)SelectedAvoidTime.Value;
         _settings.ResumeSeconds = (int)SelectedResumeTime.Value;
         _settings.MultiHangSeconds = (int)SelectedMultiHangTime.Value;
+        _settings.Shaping = Sound.Shaping;
         _settings.Groups = GroupsOf(first);       // the shared ones of before, for a build from before
         _settings.Group = null;
         _settings.AudioDevice = SelectedAudioDevice == DefaultDevice ? null : SelectedAudioDevice;

@@ -267,6 +267,20 @@ public sealed partial class Receiver : IReceiver
         set => _volume = Math.Clamp(value, 0, 1);
     }
 
+    public bool ShapingOn
+    {
+        get => _mixer.Shaper.On;
+        set => _mixer.Shaper.On = value;
+    }
+
+    public SoundShaping Shaping
+    {
+        get => _mixer.Shaper.Settings;
+        set => _mixer.Shaper.Settings = value;
+    }
+
+    public double ShapingReductionDb => _mixer.Shaper.ReductionDb;
+
     /// <summary>
     /// Where the sound sits between the left speaker (-1) and the right (1). In the middle (0) left and
     /// right go out as they are. Towards one side the other is turned down, and a stereo station is
@@ -1374,6 +1388,7 @@ public sealed partial class Receiver : IReceiver
     public void Start()
     {
         if (IsRunning) return;
+        _mixer.Shaper.Restart();
         lock (_audioLock) _audio = _playAudio ? new AudioOut(ChannelReceiver.AudioRate, 2, _audioDevice) : null;
         try
         {
@@ -1405,6 +1420,7 @@ public sealed partial class Receiver : IReceiver
     {
         if (!IsRunning) return;
         IsRunning = false;
+        _mixer.Shaper.Restart();
         _scan = ScanState.Off;
         _source.Stop();
         _queue?.CompleteAdding();

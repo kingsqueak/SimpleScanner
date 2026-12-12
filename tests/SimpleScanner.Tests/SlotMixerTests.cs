@@ -84,33 +84,34 @@ public class SlotMixerTests
 
     // ---- one slot is what the receiver did before ----
 
-    // Receiver.FadeAndPan as it was before the mixer (0.1.4): a slot's audio into stereo frames, at the volume and pan.
-    private static void FadeAndPanAsItWas(float[] left, float[] right, bool open, double volume, double panSetting, ref float gain, Span<float> a, int count)
+    // Receiver.FadeAndPan as it was before the mixer (0.1.4), with the volume taken out of the fade and put after it
+    // (0.7.0, for the compressor): a slot's audio into stereo frames, through its fade, at the volume and pan.
+    private static void FadeAndPanAsItWas(float[] left, float[] right, bool open, double volume, double panSetting, ref float gain, ref float level,
+        Span<float> a, int count)
     {
-        float target = open ? (float)(volume * volume) : 0f, g = gain;
+        float target = open ? 1f : 0f, g = gain, wanted = (float)(volume * volume), v = level < 0 ? wanted : level;
         const float step = 1f / 240;
         float pan = (float)panSetting;
-        if (pan == 0)
+        var (gl, gr, mix) = Receiver.PanGains(pan);
+        for (int k = 0; k < count; k++)
         {
-            for (int k = 0; k < count; k++)
+            g += Math.Clamp(target - g, -step, step);
+            v += Math.Clamp(wanted - v, -step, step);
+            float l = left[k] * g * v, r = right[k] * g * v;
+            if (pan == 0)
             {
-                g += Math.Clamp(target - g, -step, step);
-                a[2 * k] = left[k] * g;
-                a[2 * k + 1] = right[k] * g;
+                a[2 * k] = l;
+                a[2 * k + 1] = r;
             }
-        }
-        else
-        {
-            var (gl, gr, mix) = Receiver.PanGains(pan);
-            for (int k = 0; k < count; k++)
+            else
             {
-                g += Math.Clamp(target - g, -step, step);
-                float l = left[k], r = right[k], both = mix * 0.5f * (l + r);
-                a[2 * k] = ((1 - mix) * l + both) * g * gl;
-                a[2 * k + 1] = ((1 - mix) * r + both) * g * gr;
+                float both = mix * 0.5f * (l + r);
+                a[2 * k] = ((1 - mix) * l + both) * gl;
+                a[2 * k + 1] = ((1 - mix) * r + both) * gr;
             }
         }
         gain = g;
+        level = v;
     }
 
     [Theory]
@@ -130,7 +131,7 @@ public class SlotMixerTests
         var sound = new SlotSound();
         sound.Take(seat);
         SlotSound[] sounds = [sound];
-        float gain = 0;
+        float gain = 0, level = -1;
         long at = 0, compared = 0, different = 0;
         double worst = 0;
         bool sawFadeIn = false, sawFadeOut = false;
@@ -154,7 +155,7 @@ public class SlotMixerTests
 
             var expected = new float[2 * count];
             float before = gain;
-            FadeAndPanAsItWas(left, right, open, volume, pan, ref gain, expected, count);
+            FadeAndPanAsItWas(left, right, open, volume, pan, ref gain, ref level, expected, count);
             sawFadeIn |= gain > before && before > 0;
             sawFadeOut |= gain < before && gain > 0;
 

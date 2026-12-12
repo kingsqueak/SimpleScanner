@@ -30,7 +30,7 @@ internal sealed class SlotSound
     public int Seat => _seat;
     /// <summary>It holds a channel, through the pauses of a conversation too.</summary>
     public bool Holding => _holding;
-    /// <summary>The fade: 0 is silent, the volume squared is fully open.</summary>
+    /// <summary>The fade: 0 is silent, 1 is fully open.</summary>
     public float Gain { get; private set; }
     /// <summary>Where it is between the left speaker (-1) and the right (1) now.</summary>
     public double Position { get; private set; }
@@ -177,8 +177,10 @@ internal sealed class SlotSound
 
 /// <summary>
 /// Puts the sound of up to four slots together for the speakers. Each slot's audio goes through its own
-/// fade (which carries the volume) to its own place between the speakers, the slots are added, a limiter
-/// keeps the sum within full scale, and the radio's pan is applied to the result.
+/// fade to its own place between the speakers, and the slots are added at full level. Then, in turn: the EQ
+/// and compressor if the radio has them on (<see cref="Shaper"/>), the volume, a limiter that keeps the sum
+/// within full scale, and the radio's pan. The volume comes after the compressor so that a hard compressor
+/// does not undo it, and so that its threshold stays where it was set whatever the volume.
 ///
 /// A slot that holds a channel has a seat: 33% left, 33% right, hard left, hard right, in the order the
 /// seats are given out. While it is the only one holding a channel it plays in the centre, and it glides
@@ -209,19 +211,24 @@ internal sealed class SlotMixer
     private const float Release = (float)(1 / (LimiterReleaseSeconds * ChannelReceiver.AudioRate));
     private static readonly double[] SeatPositions = [-0.33, 0.33, -1, 1];
 
+    private const float VolumeStep = 1f / 240;      // a change of volume glides over a few milliseconds
+
     private float[] _frames = [];
-    private float _limit = 1;
+    private float _limit = 1, _volume = -1;
     private int _hold;
 
     /// <summary>Where a seat is between the left speaker (-1) and the right (1).</summary>
     public static double SeatPosition(int seat) => SeatPositions[seat];
 
+    /// <summary>The EQ and compressor on the sum.</summary>
+    public SoundShaper Shaper { get; } = new(ChannelReceiver.AudioRate);
+
     /// <summary>The squelch of at least one slot in the last block mixed was open.</summary>
     public bool AnyOpen { get; private set; }
 
     /// <summary>
-    /// The slots' audio given since the last call, as stereo frames (left and right interleaved) at the
-    /// volume and the radio's pan. The frames are the mixer's own and are good until the next call.
+    /// The slots' audio given since the last call, as stereo frames (left and right interleaved), shaped, at
+    /// the volume and the radio's pan. The frames are the mixer's own and are good until the next call.
     /// </summary>
     public Span<float> Mix(ReadOnlySpan<SlotSound> slots, double volume, double pan)
     {
@@ -261,21 +268,42 @@ internal sealed class SlotMixer
 
         if (_frames.Length < 2 * n) _frames = new float[2 * n];
         var frames = _frames.AsSpan(0, 2 * n);
-        // The volume is in the fade, so that a change of volume glides too.
-        float target = (float)(volume * volume);
         bool add = false;
         foreach (var s in slots)
         {
             if (!s.Given) continue;
             double place = !s.MixHolding ? s.Position : holding == 1 ? 0 : SeatPosition(s.MixSeat);
-            s.MixInto(frames, n, add, s.Open ? target : 0f, place);
+            s.MixInto(frames, n, add, s.Open ? 1f : 0f, place);
             add = true;
         }
         if (!add) frames.Clear();
 
+        Shaper.Process(frames);
+        Volume(frames, (float)(volume * volume));
         Limit(frames);
         Pan(frames, (float)pan);
         return frames;
+    }
+
+    // The volume, gliding to a new one.
+    private void Volume(Span<float> frames, float target)
+    {
+        float g = _volume < 0 ? target : _volume;
+        if (g == target)
+        {
+            if (g != 1)
+                foreach (ref float v in frames) v *= g;
+        }
+        else
+        {
+            for (int k = 0; k + 1 < frames.Length; k += 2)
+            {
+                g += Math.Clamp(target - g, -VolumeStep, VolumeStep);
+                frames[k] *= g;
+                frames[k + 1] *= g;
+            }
+        }
+        _volume = g;
     }
 
     // A gain on the sum, the same for left and right: 1 and out of the way while the sum is within full

@@ -228,6 +228,8 @@
               <TextBlock Grid.Column="2" Text="{Binding Radio.Volume, StringFormat={}{0:0}}" FontSize="12" MinWidth="44" TextAlignment="Right" VerticalAlignment="Center" />
               <Button Grid.Column="3" Classes="seg" Classes.lit="{Binding Radio.IsMuted}" Content="Mute" Command="{Binding Radio.ToggleMuteCommand}" Margin="0" MinWidth="50"
                       ToolTip.Tip="Silence the speaker without touching the volume. Press again for sound." />
+              <Button Grid.Column="4" Classes="seg" Classes.lit="{Binding Radio.ShapingOn}" Content="EQ" Command="{Binding Radio.ToggleShapingCommand}" Margin="0" MinWidth="50"
+                      ToolTip.Tip="The EQ and compressor on this radio's sound, or off. What they do is set on the Sound tab, the same for every radio." />
               <TextBlock Grid.Row="1" Text="Squelch" Classes="label" Classes.off="{Binding !Radio.SquelchOn}" />
               <Slider Grid.Row="1" Grid.Column="1" Minimum="-140" Maximum="-40" Value="{Binding Radio.SquelchDb}"
                       ToolTip.Tip="Squelch level: set the green mark just above the bar's resting level. All the way left is squelch off." />
@@ -823,6 +825,132 @@
               </StackPanel>
             </Border>
           </c:CardColumns>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- SOUND: the EQ and compressor, the same for every radio; each radio switches them on with EQ on the Audio card -->
+      <TabItem x:Name="SoundTab" Header="Sound">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="0,10,0,0" Spacing="10" DataContext="{Binding Sound}">
+            <!-- Presets, and whether the radio selected has it on -->
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
+                  <TextBlock Classes="head" Text="PRESETS" VerticalAlignment="Center" Margin="0,0,8,0" />
+                  <Button Classes="seg" Content="Flat" Command="{Binding FlatCommand}" Margin="0"
+                          ToolTip.Tip="Every EQ band off: the sound as it comes. The compressor is left as it is." />
+                  <Button Classes="seg" Content="Speech clarity" Command="{Binding SpeechClarityCommand}" Margin="0"
+                          ToolTip.Tip="Cut below 250 Hz (CTCSS tones and rumble), a little less boom around 450 Hz and a lift at 2.5 kHz for the consonants. The compressor is left as it is." />
+                  <Button Classes="seg" Content="Cut hiss" Command="{Binding CutHissCommand}" Margin="0"
+                          ToolTip.Tip="Cut above 3.2 kHz, where a weak FM signal is mostly hiss, and below 200 Hz. The compressor is left as it is." />
+                  <Button Classes="seg" Content="Hard level 12:1" Command="{Binding HardLevelCommand}" Margin="0"
+                          ToolTip.Tip="EQ and compressor together: PL tones cut, a dip in the low middle, a lift at 2.75 kHz, and a hard 13:1 compressor that brings quiet digital voice, loud squelch tails and tone bursts to one level." />
+                </WrapPanel>
+                <TextBlock Text="{Binding RadioNote}" Classes="label" FontSize="11" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <!-- The EQ -->
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <DockPanel>
+                  <CheckBox DockPanel.Dock="Left" Classes="switch" IsChecked="{Binding EqOn}" VerticalAlignment="Center" Margin="0,0,10,0"
+                            ToolTip.Tip="The EQ in use, or left out (the compressor works without it)" />
+                  <TextBlock Classes="head" Text="EQ" VerticalAlignment="Center" />
+                </DockPanel>
+                <c:EqCurve Shaping="{Binding Shaping}" Height="150" />
+                <Grid ColumnDefinitions="96,*">
+                  <!-- Each label as tall as its row of boxes, so that they line up -->
+                  <StackPanel Spacing="6">
+                    <Border Height="18" />
+                    <Border Height="22"><TextBlock Text="On" Classes="label" VerticalAlignment="Center" /></Border>
+                    <Border Height="28"><TextBlock Text="Type" Classes="label" VerticalAlignment="Center" /></Border>
+                    <Border Height="26"><TextBlock Text="Frequency (Hz)" Classes="label" VerticalAlignment="Center" /></Border>
+                    <Border Height="26"><TextBlock Text="Gain (dB)" Classes="label" VerticalAlignment="Center" /></Border>
+                    <Border Height="26"><TextBlock Text="Q" Classes="label" VerticalAlignment="Center" /></Border>
+                  </StackPanel>
+                  <ItemsControl Grid.Column="1" ItemsSource="{Binding Bands}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Rows="1" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:EqBandViewModel">
+                        <StackPanel Spacing="6" Margin="3,0">
+                          <TextBlock Text="{Binding Name}" Foreground="{Binding Colour}" FontWeight="SemiBold" FontSize="12" Height="18" HorizontalAlignment="Center" />
+                          <CheckBox IsChecked="{Binding On}" HorizontalAlignment="Center" Height="22" ToolTip.Tip="This band in use" />
+                          <ComboBox ItemsSource="{x:Static vm:EqBandViewModel.Types}" SelectedItem="{Binding Type}" HorizontalAlignment="Stretch" Height="28"
+                                    ToolTip.Tip="Bell: lift or cut around the frequency. Shelf: lift or cut everything below (low) or above (high) it. Cut: take out everything below (low cut) or above (high cut) it, 12 dB an octave." />
+                          <NumericUpDown Value="{Binding Hz}" Minimum="{Binding MinHz}" Maximum="{Binding MaxHz}" Increment="10" FormatString="0"
+                                         ShowButtonSpinner="False" TextAlignment="Center" ToolTip.Tip="The band's frequency, Hz" />
+                          <NumericUpDown Value="{Binding GainDb}" Minimum="{Binding MinGain}" Maximum="{Binding MaxGain}" Increment="0.5" FormatString="0.0#"
+                                         ShowButtonSpinner="False" TextAlignment="Center" IsEnabled="{Binding HasGain}"
+                                         ToolTip.Tip="How much a bell or shelf lifts (+) or cuts (−), dB. A cut has none." />
+                          <NumericUpDown Value="{Binding Q}" Minimum="{Binding MinQ}" Maximum="{Binding MaxQ}" Increment="0.1" FormatString="0.0#"
+                                         ShowButtonSpinner="False" TextAlignment="Center"
+                                         ToolTip.Tip="How narrow the band is: higher is narrower. For a shelf or cut, 0.71 is the smooth one; higher gives a bump at the corner." />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <!-- The compressor -->
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <DockPanel>
+                  <CheckBox DockPanel.Dock="Left" Classes="switch" IsChecked="{Binding CompressorOn}" VerticalAlignment="Center" Margin="0,0,10,0"
+                            ToolTip.Tip="The compressor in use, or left out (the EQ works without it)" />
+                  <TextBlock Classes="head" Text="COMPRESSOR" VerticalAlignment="Center" />
+                  <StackPanel Orientation="Horizontal" Spacing="0" HorizontalAlignment="Right">
+                    <Button Classes="seg" Classes.lit="{Binding OneKnob}" Content="One knob" Margin="0" Command="{Binding UseKnobCommand}"
+                            ToolTip.Tip="One knob sets threshold, ratio, timing and make-up together, from no change to firm levelling" />
+                    <Button Classes="seg" Classes.lit="{Binding Full}" Content="Full controls" Margin="0" Command="{Binding UseFullCommand}"
+                            ToolTip.Tip="Threshold, ratio, attack, release and make-up gain, each set on its own" />
+                  </StackPanel>
+                </DockPanel>
+                <Grid ColumnDefinitions="96,*,70" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="4" IsVisible="{Binding OneKnob}">
+                  <TextBlock Text="Amount" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding Amount}"
+                          ToolTip.Tip="0% changes nothing; further up, louder passages are brought down nearer the quiet ones, and the whole made up again" />
+                  <TextBlock Grid.Column="2" Text="{Binding AmountText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding KnobText}" Classes="label" FontSize="11" />
+                </Grid>
+                <Grid ColumnDefinitions="96,*,70" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="6" IsVisible="{Binding Full}">
+                  <TextBlock Text="Threshold" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Column="1" Minimum="{Binding MinThreshold}" Maximum="{Binding MaxThreshold}" Value="{Binding ThresholdDb}" SmallChange="0.1"
+                          ToolTip.Tip="Above this level the sound is turned down, by the ratio" />
+                  <TextBlock Grid.Column="2" Text="{Binding ThresholdText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="1" Text="Ratio" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Row="1" Grid.Column="1" Minimum="{Binding MinRatio}" Maximum="{Binding MaxRatio}" Value="{Binding Ratio}" SmallChange="0.1"
+                          ToolTip.Tip="How hard: at 4:1, 4 dB more going in above the threshold is 1 dB more coming out" />
+                  <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding RatioText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="2" Text="Attack" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding AttackPosition}"
+                          ToolTip.Tip="How quickly it turns a louder sound down" />
+                  <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding AttackText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="3" Text="Release" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding ReleasePosition}"
+                          ToolTip.Tip="How slowly it lets the sound back up afterwards" />
+                  <TextBlock Grid.Row="3" Grid.Column="2" Text="{Binding ReleaseText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="4" Text="Make-up" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Row="4" Grid.Column="1" Minimum="0" Maximum="{Binding MaxMakeup}" Value="{Binding MakeupDb}" SmallChange="0.1"
+                          ToolTip.Tip="Gain after the compressor, to bring what it turned down back up" />
+                  <TextBlock Grid.Row="4" Grid.Column="2" Text="{Binding MakeupText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+                <Grid ColumnDefinitions="96,*,70" ColumnSpacing="10">
+                  <TextBlock Text="Reduction" Classes="label" VerticalAlignment="Center" />
+                  <c:LevelBar Grid.Column="1" Height="10" Minimum="0" Maximum="30" Value="{Binding ReductionShown}" ShowMarker="False"
+                              Fill="{DynamicResource LcdText}" Track="{DynamicResource LcdBorder}" VerticalAlignment="Center"
+                              ToolTip.Tip="How far the compressor is turning the radio selected down now" />
+                  <TextBlock Grid.Column="2" Text="{Binding ReductionText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
         </ScrollViewer>
       </TabItem>
 

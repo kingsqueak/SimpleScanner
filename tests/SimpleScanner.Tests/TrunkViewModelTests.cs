@@ -72,6 +72,9 @@ internal sealed class FakeTrunkReceiver : IReceiver
     public string? AudioDevice { get; set; }
     public double Volume { get; set; }
     public double Pan { get; set; }
+    public bool ShapingOn { get; set; }
+    public SoundShaping Shaping { get; set; } = SoundShaping.Default;
+    public double ShapingReductionDb => 0;
     public double ScanHangSeconds { get; set; }
     public double ScanSkipSeconds { get; set; }
     public double? ResumeSeconds { get; set; }

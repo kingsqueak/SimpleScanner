@@ -26,6 +26,8 @@ public sealed class RadioSettings
     public double Volume { get; set; } = 0.5;
     /// <summary>Where this radio's sound sits between the left (-1) and the right (1) speaker.</summary>
     public double Pan { get; set; }
+    /// <summary>The EQ and compressor on this radio's sound (what they do is <see cref="Settings.Shaping"/>, for every radio).</summary>
+    public bool ShapingOn { get; set; }
     public double FrequencyHz { get; set; } = 162_400_000;
     public bool AutoMode { get; set; } = true;
     public Mode Mode { get; set; } = Mode.Nfm;
@@ -140,6 +142,8 @@ public sealed class Settings
     /// <summary>The Search tab's quick ranges, in the user's order; null (never set) is <see cref="QuickRange.Defaults"/>.
     /// Made good on loading (see <see cref="QuickRange.Clean"/>).</summary>
     public List<QuickRange>? SearchRanges { get; set; }
+    /// <summary>The EQ and compressor, the same for every radio; null is the default.</summary>
+    public SoundShaping? Shaping { get; set; }
 
     /// <summary>The one-radio fields as a radio's settings.</summary>
     public RadioSettings Flat() => new()
@@ -180,6 +184,7 @@ public sealed class Settings
         GroupRadio ??= [];
         if (Radios.Count == 0 && RadioSerial is { Length: > 0 } serial) Radios[serial] = Flat();
         SearchRanges = QuickRange.Clean(SearchRanges);
+        Shaping = SoundShaping.Clean(Shaping);
     }
 
     private static string FilePath => Path.Combine(AppFiles.Folder, "settings.json");

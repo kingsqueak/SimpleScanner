@@ -45,6 +45,8 @@ talkgroups and the recent calls with what became of each.
 - Tuning by typing a frequency, by step buttons, or by rolling the mouse wheel over a digit
 - Mode, filter and step chosen from a United States band plan, or by hand
 - Squelch, a level bar, and automatic front-end gain
+- An EQ (six bands, with its curve) and a compressor, the same for every radio and switched on for
+  each radio on its own, with presets, from a gentle speech lift to a hard 12:1 levelling
 - Tone squelch (TSQL): CTCSS, DCS and P25 NAC decoding, and per-channel tone filters
 - Stored channels in groups (a channel can be in several), a scan over the groups chosen that
   looks at several megahertz at a time, and a search between two frequencies, with quick range
@@ -53,7 +55,7 @@ talkgroups and the recent calls with what became of each.
 - Multi Monitor: a scan that finds several active channels within one tuning of the radio plays
   up to four at once, each from its own place between the speakers (see "Multi Monitor" below)
 - The controls used all the time (Scan, Tune, Audio) always in view under the display; groups,
-  channels, search, trunk mode, radio and app settings in tabs below them. The cards go from one row
+  channels, search, trunk mode, sound (EQ and compressor), radio and app settings in tabs below them. The cards go from one row
   to two, and the Radio and Settings tabs' cards one under another, as the window narrows
 - Small screens, such as a 1024 × 600 touch screen: the window can be made as small as about
   720 × 420, and scrolls rather than squeezing what it shows. **Interface size** (Settings: Auto,

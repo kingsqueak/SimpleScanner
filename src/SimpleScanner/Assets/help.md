@@ -78,9 +78,22 @@ What is used less, or takes more setting up, is in the tabs below them: **Groups
 ## Audio and squelch
 
 - **Volume** and **Mute**. Mute silences the speaker without touching the volume.
+- **EQ** switches the EQ and compressor on or off for this radio. What they do is set on the **Sound** tab, the same for every radio. See **EQ and compressor** below.
 - **Squelch**: set the green mark just above the bar's resting level. All the way left is squelch off.
 - **Auto** squelch also stays shut on noise, however strong: a channel must be above the mark and carry a clean signal. Useful when one squelch setting has to serve quiet and noisy bands.
 - **TSQL** is tone squelch. See **Tone squelch (TSQL)** below.
+
+## EQ and compressor
+
+The **Sound** tab shapes the sound before the volume: an EQ to take out what you do not want to hear (CTCSS tones, rumble, hiss) and lift what you do, and a compressor that brings loud and quiet transmissions closer to one level. The settings are the same for every radio; each radio switches them on with its own **EQ** button on the Audio card. They start off.
+
+- **Presets**: **Flat** turns every EQ band off. **Speech clarity** cuts below 250 Hz, takes a little boom out around 450 Hz and lifts 2.5 kHz for the consonants. **Cut hiss** cuts above 3.2 kHz, where a weak FM signal is mostly hiss. These three change the EQ only. **Hard level 12:1** sets both: PL tones cut, a dip in the low middle, a lift at 2.75 kHz, and a hard 13:1 compressor that brings quiet digital voice, loud squelch tails and tone bursts to one level.
+- **EQ**: six bands, each on or off. A **Bell** lifts or cuts around its frequency (**Gain**, and **Q** for how narrow); a **Low shelf** or **High shelf** lifts or cuts everything below or above it; a **Low cut** or **High cut** takes out everything below or above it, 12 dB an octave. The curve shows what the bands that are on do together, each marked with its number. Changes are heard at once and glide, so nothing clicks.
+- **Compressor**: **One knob** sets everything from one **Amount**: 0% changes nothing, and further up louder passages are turned down nearer the quiet ones and the whole is made up again. The line under the knob says what it stands for. **Full controls** sets **Threshold** (above this the sound is turned down), **Ratio** (how hard), **Attack** and **Release** (how quickly it turns down, and lets back up) and **Make-up** (gain after it) each on its own.
+- **Reduction** shows how far the compressor is turning the radio selected down.
+- The switch beside **EQ** and **COMPRESSOR** leaves either one out while the other works.
+- The compressor works on the radio's whole sound, after the Multi Monitor channels are put together, with one gain for left and right, so each channel stays in its place between the speakers. The volume comes after it, so the volume knob works as before and the compressor's threshold stays where it was set. Between transmissions it lets go, as a studio compressor does, so a loud squelch tail does not leave the next quiet call turned down.
+- It works on every mode, broadcast FM too.
 
 ## Tone squelch (TSQL)
 

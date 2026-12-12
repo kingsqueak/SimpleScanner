@@ -414,6 +414,27 @@ public sealed class RemoteReceiver : IReceiver
         set => Set(nameof(Pan), value, s => s with { Pan = Math.Clamp(value, -1, 1) });
     }
 
+    public bool ShapingOn
+    {
+        get => Status.ShapingOn;
+        set => Set(nameof(ShapingOn), value, s => s with { ShapingOn = value });
+    }
+
+    // Only the window sets it, so it is kept here rather than sent back twenty times a second.
+    private SoundShaping _shaping = SoundShaping.Default;
+    public SoundShaping Shaping
+    {
+        get => Volatile.Read(ref _shaping);
+        set
+        {
+            var clean = SoundShaping.Clean(value);
+            Volatile.Write(ref _shaping, clean);
+            Set(nameof(Shaping), clean, s => s);
+        }
+    }
+
+    public double ShapingReductionDb => Status.ShapingReductionDb;
+
     public double ScanHangSeconds
     {
         get => Status.ScanHangSeconds;

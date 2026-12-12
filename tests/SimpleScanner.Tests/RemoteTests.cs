@@ -59,6 +59,8 @@ public class RemoteTests
         rx.SquelchDb = -61;
         rx.Volume = 0.25;
         rx.Pan = -0.5;
+        rx.ShapingOn = true;
+        rx.Shaping = SoundShaping.HardLevel;
         rx.ResumeSeconds = 4;
         rx.AvoidTime = TimeSpan.FromMinutes(60);
         rx.SetMode(Mode.Am, BandPlan.AmAir);
@@ -75,6 +77,9 @@ public class RemoteTests
         Assert.Equal(0.25, pair.Real.Volume, 6);
         Assert.Equal(-0.5, pair.Real.Pan);
         Assert.Equal(-0.5, rx.Pan);
+        Assert.True(pair.Real.ShapingOn);
+        Assert.True(pair.Real.Shaping.SameAs(SoundShaping.HardLevel));
+        Assert.True(rx.ShapingOn);
         Assert.Equal(4, pair.Real.ResumeSeconds);
         Assert.Equal(TimeSpan.FromMinutes(60), pair.Real.AvoidTime);
         Assert.Equal(Mode.Am, pair.Real.Mode);
@@ -239,6 +244,8 @@ public class RemoteTests
             Assert.True(rx.WaitForFirstReport(5000));
             rx.SquelchDb = -61;
             rx.Volume = 0.25;
+            rx.ShapingOn = true;
+            rx.Shaping = SoundShaping.HardLevel;
             rx.ScanHangSeconds = 0.2;
             rx.Source.GainStep = 2;
             rx.SetMode(Mode.Am, BandPlan.AmAir);
@@ -260,6 +267,8 @@ public class RemoteTests
             Assert.Null(told);
             Assert.Equal(-61, second.Real.SquelchDb);
             Assert.Equal(0.25, second.Real.Volume, 6);
+            Assert.True(second.Real.ShapingOn);
+            Assert.True(second.Real.Shaping.SameAs(SoundShaping.HardLevel));
             Assert.Equal(2, second.Source.GainStep);
             Assert.Equal(Mode.Am, second.Real.Mode);
             Assert.True(Wait(() => rx.ScanPasses >= 2 && rx.IsRunning && rx.Scanning, 5), "the window does not see the new helper");

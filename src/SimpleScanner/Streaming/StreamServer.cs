@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 KC2RGW Chris
+
+using System.Globalization;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+
+namespace SimpleScanner.Streaming;
+
+/// <summary>
+/// The built-in stream server: the radios' sound for listening from another computer or a phone on the same network.
+///
+///   /              a web page with a player for each radio, what it is receiving and the calls heard lately
+///   /radio1, …     each radio's MP3 stream (also as /radio1.mp3); a player that asks for it (VLC and others send
+///                  Icy-MetaData: 1) gets the display's text as the stream's title, once a second when it changes
+///   /listen.m3u    a playlist of every radio's stream, for a player
+///   /status        what the page shows, as JSON
+///
+/// With a password set every request needs it (HTTP Basic, any user name). A plain HTTP server of its own on a TCP port,
+/// so it is the same on macOS, Linux and Windows and needs no administrator's rights; only GET and HEAD.
+/// </summary>
+public sealed class StreamServer : IDisposable
+{
+    /// <summary>The port a new user's server listens on.</summary>
+    public const int DefaultPort = 8090;
+    /// <summary>The most listeners at once, over all the radios.</summary>
+    public const int MostListeners = 20;
+    private const int PumpMs = 50;
+    /// <summary>Connections at once, listening or not yet past their request: more are closed at once.</summary>
+    public const int MostConnections = MostListeners + 30;
+    /// <summary>A listener whose player takes nothing for this long has gone, though its connection is still open.</summary>
+    private static readonly TimeSpan WriteStall = TimeSpan.FromSeconds(10);
+
+    private readonly TcpListener _listener;
+    private readonly byte[]? _password;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Thread _pump;
+    private volatile IReadOnlyList<StreamRadio> _radios = [];
+    private int _listening;
+    private int _connections;
+
+    /// <summary>Listen on every address of this computer at this port (0: any free one, for tests). Throws if it is taken.</summary>
+    public StreamServer(int port, string? password, IPAddress? address = null)
+    {
+        // Kept as its hash, so that comparing what a player sends takes the same time whatever the lengths.
+        _password = string.IsNullOrEmpty(password) ? null : SHA256.HashData(Encoding.UTF8.GetBytes(password));
+        if (address is null && !Socket.OSSupportsIPv6) address = IPAddress.Any;
+        if (address is null)
+        {
+            _listener = new TcpListener(IPAddress.IPv6Any, port);
+            try { _listener.Server.DualMode = true; }
+            catch (Exception e) when (e is SocketException or NotSupportedException) { _listener = new TcpListener(IPAddress.Any, port); }
+        }
+        else _listener = new TcpListener(address, port);
+        _listener.Start();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        _ = AcceptAsync();
+        _pump = new Thread(Pump) { IsBackground = true, Name = "stream server" };
+        _pump.Start();
+    }
+
+    public int Port { get; }
+    public bool HasPassword => _password is not null;
+
+    /// <summary>The radios served, in order: /radio1 is the first. May be replaced at any time.</summary>
+    public IReadOnlyList<StreamRadio> Radios
+    {
+        get => _radios;
+        set
+        {
+            var old = _radios;
+            _radios = value;
+            foreach (var r in old)
+                if (!value.Contains(r)) r.Close();
+        }
+    }
+
+    /// <summary>The listeners connected now, over all the radios.</summary>
+    public int Listening => Volatile.Read(ref _listening);
+
+    /// <summary>This computer's network addresses (IPv4, not loopback), as the web page's address at this port.</summary>
+    public static IReadOnlyList<string> Addresses(int port)
+    {
+        var found = new List<string>();
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                foreach (var a in nic.GetIPProperties().UnicastAddresses)
+                    if (a.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a.Address)
+                        && !a.Address.ToString().StartsWith("169.254."))
+                        found.Add($"http://{a.Address}:{port}/");
+            }
+        }
+        catch (NetworkInformationException) { }
+        return [.. found.Distinct()];
+    }
+
+    private void Pump()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            foreach (var r in _radios)
+            {
+                try { r.Pump(); }
+                catch (Exception e) { Radio.RadioLog.Write($"stream {r.Path}: {e.Message}"); }
+            }
+            _stop.Token.WaitHandle.WaitOne(PumpMs);
+        }
+    }
+
+    private async Task AcceptAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            TcpClient client;
+            try { client = await _listener.AcceptTcpClientAsync(_stop.Token); }
+            catch (Exception) when (_stop.IsCancellationRequested) { return; }
+            catch (SocketException)
+            {
+                // Out of sockets, for one: a moment before trying again, rather than spinning.
+                try { await Task.Delay(200, _stop.Token); }
+                catch (OperationCanceledException) { return; }
+                continue;
+            }
+            catch (ObjectDisposedException) { return; }
+            if (Interlocked.Increment(ref _connections) > MostConnections)
+            {
+                Interlocked.Decrement(ref _connections);
+                client.Dispose();
+                continue;
+            }
+            _ = Task.Run(async () =>
+            {
+                try { await ServeAsync(client); }
+                finally { Interlocked.Decrement(ref _connections); }
+            });
+        }
+    }
+
+    // ---- one connection --------------------------------------------------------------------------------------
+
+    private sealed record Request(string Method, string Path, Dictionary<string, string> Headers);
+
+    private async Task ServeAsync(TcpClient client)
+    {
+        using var _ = client;
+        client.NoDelay = true;
+        var net = client.GetStream();
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            if (await ReadRequestAsync(net, timeout.Token) is not { } req)
+            {
+                await SendAsync(net, 400, "Bad Request", "text/plain", "Bad request\n"u8.ToArray(), false);
+                return;
+            }
+            bool head = req.Method == "HEAD";
+            if (req.Method is not ("GET" or "HEAD"))
+            {
+                await SendAsync(net, 405, "Method Not Allowed", "text/plain", "Only GET\n"u8.ToArray(), false);
+                return;
+            }
+            if (!Allowed(req))
+            {
+                await Task.Delay(300, _stop.Token);       // a guesser waits
+                await SendAsync(net, 401, "Unauthorized", "text/plain", "The scanner's stream needs its password\n"u8.ToArray(), head,
+                    "WWW-Authenticate: Basic realm=\"SimpleScanner\", charset=\"UTF-8\"\r\n");
+                return;
+            }
+            string path = req.Path.Split('?', 2)[0];
+            if (path is "/" or "/index.html")
+                await SendAsync(net, 200, "OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(StreamPage.Html), head);
+            else if (path == "/status")
+                await SendAsync(net, 200, "OK", "application/json", StatusJson(), head);
+            else if (path == "/listen.m3u")
+                await SendAsync(net, 200, "OK", "audio/x-mpegurl", Encoding.UTF8.GetBytes(Playlist(req)), head);
+            else if (FindRadio(path) is { } radio)
+                await StreamAsync(net, radio, req, head);
+            else
+                await SendAsync(net, 404, "Not Found", "text/plain", "Not found\n"u8.ToArray(), head);
+        }
+        catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    private StreamRadio? FindRadio(string path)
+    {
+        if (path.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)) path = path[..^4];
+        foreach (var r in _radios)
+            if (string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)) return r;
+        return null;
+    }
+
+    private bool Allowed(Request req)
+    {
+        if (_password is null) return true;
+        if (!req.Headers.TryGetValue("authorization", out var auth) || !auth.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase)) return false;
+        byte[] given;
+        try { given = Convert.FromBase64String(auth[6..].Trim()); }
+        catch (FormatException) { return false; }
+        int colon = Array.IndexOf(given, (byte)':');
+        return colon >= 0 && CryptographicOperations.FixedTimeEquals(SHA256.HashData(given.AsSpan(colon + 1)), _password);
+    }
+
+    // The request line and headers, up to the blank line; null if it is not one.
+    private static async Task<Request?> ReadRequestAsync(NetworkStream net, CancellationToken token)
+    {
+        var buffer = new byte[8192];
+        int length = 0, end;
+        while ((end = buffer.AsSpan(0, length).IndexOf("\r\n\r\n"u8)) < 0)
+        {
+            if (length == buffer.Length) return null;
+            int k = await net.ReadAsync(buffer.AsMemory(length), token);
+            if (k == 0) return null;
+            length += k;
+        }
+        var lines = Encoding.Latin1.GetString(buffer, 0, end).Split("\r\n");
+        var first = lines[0].Split(' ');
+        if (first.Length != 3 || !first[2].StartsWith("HTTP/") || !first[1].StartsWith('/')) return null;
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines.Skip(1))
+        {
+            int colon = line.IndexOf(':');
+            if (colon > 0) headers[line[..colon].Trim()] = line[(colon + 1)..].Trim();
+        }
+        return new Request(first[0].ToUpperInvariant(), Uri.UnescapeDataString(first[1]), headers);
+    }
+
+    private static async Task SendAsync(NetworkStream net, int code, string reason, string type, byte[] body, bool head, string extra = "")
+    {
+        string header = $"HTTP/1.1 {code} {reason}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\n"
+            + "Cache-Control: no-cache, no-store\r\nConnection: close\r\n" + extra + "\r\n";
+        await net.WriteAsync(Encoding.ASCII.GetBytes(header));
+        if (!head) await net.WriteAsync(body);
+    }
+
+    // A radio's stream until the listener goes or the server stops. With Icy-MetaData asked for, the title every
+    // metaint bytes: the display's text when it has changed since last sent, otherwise an empty one.
+    private async Task StreamAsync(NetworkStream net, StreamRadio radio, Request req, bool head)
+    {
+        bool icy = req.Headers.TryGetValue("icy-metadata", out var m) && m.Trim() == "1";
+        int metaint = Math.Max(radio.Kbps, 16) * 1000 / 8;        // about once a second
+        var header = new StringBuilder();
+        header.Append("HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n");
+        header.Append($"icy-name: {Latin(radio.Name)}\r\nicy-description: SimpleScanner\r\nicy-br: {radio.Kbps}\r\nicy-pub: 0\r\n");
+        if (icy) header.Append($"icy-metaint: {metaint}\r\n");
+        header.Append("\r\n");
+        if (Interlocked.Increment(ref _listening) > MostListeners)
+        {
+            Interlocked.Decrement(ref _listening);
+            await SendAsync(net, 503, "Service Unavailable", "text/plain", "Too many listeners\n"u8.ToArray(), head);
+            return;
+        }
+        ChannelReader<byte[]>? reader = null;
+        // A player sends nothing after its request: when a read ends, it has gone, even while there is nothing to send it.
+        using var gone = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+        var token = gone.Token;
+        _ = Task.Run(async () =>
+        {
+            var b = new byte[256];
+            try
+            {
+                while (await net.ReadAsync(b, token) > 0) { }
+            }
+            catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
+            try { gone.Cancel(); }
+            catch (ObjectDisposedException) { }
+        });
+        // A write that waits too long on a player taking nothing ends the listener (gone is cancelled, and with it
+        // the write); its queue being dropped by the radio would not reach a write already waiting.
+        async Task Send(ReadOnlyMemory<byte> bytes)
+        {
+            gone.CancelAfter(WriteStall);
+            await net.WriteAsync(bytes, token);
+            gone.CancelAfter(Timeout.InfiniteTimeSpan);
+        }
+        try
+        {
+            await Send(Encoding.Latin1.GetBytes(header.ToString()));
+            if (head) return;
+            reader = radio.Listen();
+            int untilMeta = metaint;
+            string? sent = null;
+            while (await reader.WaitToReadAsync(token))
+            {
+                while (reader.TryRead(out var chunk))
+                {
+                    if (!icy)
+                    {
+                        await Send(chunk);
+                        continue;
+                    }
+                    int at = 0;
+                    while (at < chunk.Length)
+                    {
+                        int part = Math.Min(untilMeta, chunk.Length - at);
+                        await Send(chunk.AsMemory(at, part));
+                        at += part;
+                        untilMeta -= part;
+                        if (untilMeta > 0) continue;
+                        string title = radio.Title;
+                        await Send(IcyBlock(title == sent ? null : title));
+                        sent = title;
+                        untilMeta = metaint;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            if (reader is not null) radio.Leave(reader);
+            Interlocked.Decrement(ref _listening);
+            try { gone.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    /// <summary>An ICY metadata block: its length in 16-byte units, then StreamTitle='…'; padded. Null: the empty block.</summary>
+    internal static byte[] IcyBlock(string? title)
+    {
+        if (title is null) return [0];
+        // A quote would end the title early in most players.
+        string text = $"StreamTitle='{title.Replace('\'', '’')}';";
+        var bytes = Encoding.UTF8.GetBytes(text);
+        if (bytes.Length > 255 * 16)
+        {
+            bytes = Encoding.UTF8.GetBytes($"StreamTitle='{Shorten(title.Replace('\'', '’'), 1000)}';");
+        }
+        int units = (bytes.Length + 15) / 16;
+        var block = new byte[1 + units * 16];
+        block[0] = (byte)units;
+        bytes.CopyTo(block, 1);
+        return block;
+    }
+
+    private static string Shorten(string text, int most) => text.Length <= most ? text : text[..most] + "…";
+
+    // A header's value: Latin-1 only, as headers are.
+    internal static string Latin(string text) =>
+        new([.. text.Select(c => c is >= ' ' and <= 'ÿ' ? c : '-')]);
+
+    private string Playlist(Request req)
+    {
+        string host = req.Headers.TryGetValue("host", out var h) && h.Length > 0 ? h : $"localhost:{Port}";
+        var text = new StringBuilder("#EXTM3U\n");
+        foreach (var r in _radios)
+            text.Append($"#EXTINF:-1,{r.Name}\nhttp://{host}{r.Path}\n");
+        return text.ToString();
+    }
+
+    /// <summary>What the web page shows, as JSON.</summary>
+    internal byte[] StatusJson()
+    {
+        var radios = _radios.Select(r => new
+        {
+            path = r.Path,
+            name = r.Name,
+            kbps = r.Kbps,
+            on = r.On,
+            title = r.Title,
+            open = r.Open,
+            level = Math.Round(r.LevelDb, 1),
+            listeners = r.Listeners,
+            calls = r.Calls.Select(c => new
+            {
+                at = c.Start.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+                title = c.Title,
+                seconds = Math.Round(c.Seconds, 0),
+            }),
+        });
+        return JsonSerializer.SerializeToUtf8Bytes(new { radios });
+    }
+
+    public void Dispose()
+    {
+        if (_stop.IsCancellationRequested) return;
+        _stop.Cancel();
+        _listener.Stop();
+        foreach (var r in _radios) r.Close();
+        _pump.Join(500);
+    }
+}

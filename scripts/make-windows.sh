@@ -23,7 +23,7 @@ mkdir -p "$app"
 
 echo "== native libraries"
 gcc --version | head -1
-for lib in audio digital $([ "$ambe" = true ] && echo ambe); do
+for lib in audio digital encode $([ "$ambe" = true ] && echo ambe); do
   sh "native/$lib/build.sh"
 done
 
@@ -38,7 +38,7 @@ rm -rf "src/SimpleScanner/obj/Release/net10.0/$rid" "src/SimpleScanner/bin/Relea
 dotnet publish src/SimpleScanner/SimpleScanner.csproj -c Release -r "$rid" --self-contained true \
   -p:DebugType=none -p:DebugSymbols=false -p:UseAppHost=true -p:IncludeAmbe="$ambe" -o "$app"
 find "$app" -name '*.pdb' -delete
-for f in SimpleScanner.exe ss_audio.dll ss_digital.dll $([ "$ambe" = true ] && echo ss_ambe.dll) LICENSE THIRD-PARTY-NOTICES.txt; do
+for f in SimpleScanner.exe ss_audio.dll ss_digital.dll ss_encode.dll $([ "$ambe" = true ] && echo ss_ambe.dll) LICENSE THIRD-PARTY-NOTICES.txt; do
   [ -f "$app/$f" ] || { echo "$f is missing from the program folder" >&2; exit 1; }
 done
 

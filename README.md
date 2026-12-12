@@ -55,6 +55,11 @@ talkgroups and the recent calls with what became of each.
   tone, DCS code, NAC or digital format heard, for you to look over, ignore, or save to a group;
   a silent hunt through several ranges stops on each signal only long enough to tell what it is;
   your county's RadioReference listings, fetched into the hunter's own file, say whose they may be
+- Listening from another device: a built-in stream server (off until switched on) serves each
+  radio's sound as MP3 on your network, with a web page showing what each radio is receiving, its
+  level and the calls heard lately, and stream titles for players such as VLC
+- Feeds to a server: send any radio to an Icecast server or to your Broadcastify feed (Broadcastify's
+  16 kbps format fixed for you), with titles, reconnecting by itself
 - Several radios at once, each with its own display, groups and scan (see "Several radios" below)
 - Multi Monitor: a scan that finds several active channels within one tuning of the radio plays
   up to four at once, each from its own place between the speakers (see "Multi Monitor" below)
@@ -299,7 +304,8 @@ built and started by the CI, but not yet tried with a radio: reports are welcome
 The native libraries are built by the first `dotnet build` on macOS and Linux (on macOS for both
 Apple silicon and Intel; on Windows `scripts/make-windows.sh` builds them with MinGW's gcc); they
 need a C compiler (gcc or clang): audio output (`native/audio`, miniaudio behind a small C shim),
-digital voice (`native/digital`, P25, DMR, NXDN and D-STAR) and the AMBE+2 decoder (`native/ambe`). After
+digital voice (`native/digital`, P25, DMR, NXDN and D-STAR), the MP3 encoder for the streams
+(`native/encode`, LAME) and the AMBE+2 decoder (`native/ambe`). After
 changing C code, run that library's `build.sh` again. The packages are built by the Packages
 workflow (`.github/workflows/packages.yml`), run by hand.
 
@@ -318,8 +324,9 @@ License, version 3 or (at your option) any later version: GPL-3.0-or-later, see 
 
 It includes miniaudio (`native/audio/miniaudio.h`, public domain or MIT-0, its authors' choice);
 a part of RadioFoundry for the digital voice receivers (`native/digital/radiofoundry`, MIT, with an
-IMBE dequantizer from mbelib, ISC); a voice bit table from DSD in the D-STAR receiver (ISC); and the
-mbelib AMBE decoders (`native/ambe/mbelib`, ISC). The app is built on Avalonia, SkiaSharp,
+IMBE dequantizer from mbelib, ISC); a voice bit table from DSD in the D-STAR receiver (ISC); the
+mbelib AMBE decoders (`native/ambe/mbelib`, ISC); and the LAME MP3 encoder (`native/encode/lame`,
+LGPL-2). The app is built on Avalonia, SkiaSharp,
 CommunityToolkit.Mvvm and Microsoft.Data.Sqlite with SQLite, and uses the Inter typeface. Their
 notices ship with the app in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 

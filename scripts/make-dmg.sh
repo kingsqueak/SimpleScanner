@@ -31,7 +31,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage"
 # as their minimum, and an older macOS refuses to load them.
 export MACOSX_DEPLOYMENT_TARGET=14.0
 echo "== native libraries (macOS $MACOSX_DEPLOYMENT_TARGET and later, Apple silicon and Intel)"
-for lib in audio digital $([ -n "${NO_AMBE:-}" ] || echo ambe); do
+for lib in audio digital encode $([ -n "${NO_AMBE:-}" ] || echo ambe); do
   sh "native/$lib/build.sh" >/dev/null
 done
 case "$arch" in x64) mach=x86_64 ;; *) mach="$arch" ;; esac

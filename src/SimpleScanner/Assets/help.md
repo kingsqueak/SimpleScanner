@@ -413,6 +413,66 @@ With more than one RSP plugged in, the scanner can run them together.
 - Signs of a bus that is too full: breaks or stutter in the sound, a radio that will not start or stops by itself, a scan that slows down, or trouble that appears only when the second radio is switched on.
 - If it happens, move one radio to another port (on a desktop, one at the front and one at the back are often on separate controllers), or put it on a Thunderbolt dock, which has a USB controller of its own.
 
+# Listening from another device
+
+SimpleScanner can serve each radio's sound on your network, with what it is receiving, so you can listen on a phone, a tablet or another computer while the scanner runs. It is off until you switch it on.
+
+## Switching it on
+
+- On the **Settings** tab, under **Listen from another device**, choose **On**. The card then lists the addresses to open, such as `http://192.168.1.20:8090/`: type one into the browser of a phone or computer on the same network. **Open the page** opens it on this computer.
+- **Port**: the TCP port it is served on, 8090 unless another program uses it. A port that is taken is said under the settings; choose another.
+- **Password**: asked for by the page and by players, with any user name. Leave it empty and anyone on your network can listen. It is kept where your system keeps passwords (see **Files and privacy**).
+- **Quality**: the stream's bitrate, mono at 22 kHz. **32 kbps** is clear speech and about 14 MB an hour for each listener; **16 kbps** uses half that, and is what Broadcastify feeds use.
+- On macOS the first time, the system may ask whether SimpleScanner may accept incoming network connections: allow it, or nothing can connect.
+
+## The page
+
+- A card for each radio, with **Listen** to hear it, its own volume, what its display says (the channel's name, the agency and the frequency; in trunk mode the talkgroup and the system), its signal level, and the calls heard lately with the time and how long each lasted.
+- The text changes as the sound it describes is heard: it is held back by as much as the browser has buffered, a few seconds.
+- A phone's browser may stop playing when its screen locks. A player app (such as VLC) keeps going.
+
+## In a player
+
+- Each radio is a stream of its own: `/radio1`, `/radio2` and so on after the address, such as `http://192.168.1.20:8090/radio1`. `/listen.m3u` is a playlist of all of them.
+- Players that show a stream's title (VLC, foobar2000, most internet-radio apps) show what the display says, updated as it changes.
+- With a password, give it in the address: `http://any:password@192.168.1.20:8090/radio1`.
+
+## What is streamed
+
+- Each radio's sound after its EQ and compressor (when they are on for it) and before its volume: the volume, Mute and Pan on this computer do not change the stream. A squelched channel is silence, and so is a hunt (see **The hunt**).
+- Every radio is streamed while the server is on, whether it is running or not (silence while it is off), so a player stays connected through a restart.
+- With Multi Monitor, the channels heard together are mixed into the one mono stream.
+
+## From outside your network
+
+The server listens on this computer's network addresses only. To listen from elsewhere, set up port forwarding on your router or a VPN yourself, and set a password: it is plain HTTP, not encrypted. Or send the radio to a server out there: see **Sending to a server**.
+
+# Sending to a server
+
+A feed sends one radio to an Icecast server, or to your Broadcastify feed, for anyone to listen to from anywhere. Each radio can have more than one feed (Broadcastify and your own Icecast, say), and the feeds work whether the stream server above is on or off.
+
+## Setting up a feed
+
+- On the **Settings** tab, under **Send to a server**, press **Add a feed**. It starts off; fill it in, then choose **On**.
+- **Server kind**: **Icecast** for any Icecast server (your own, or a mount someone gave you); **Broadcastify** for a Broadcastify feed.
+- **Radio**: the radio it sends.
+- **Server** and **Mount**: where it goes. For Broadcastify, copy the **Server**, **Mount** and **Password** from your feed's technical details on Broadcastify (on the feed's owner page). An address pasted in whole, such as `http://audio9.example.com/`, is taken apart.
+- **Port** and **User name** (Icecast only): Icecast's own port is 8000, and its source user name is `source` unless the server's owner gave another.
+- **Password**: the source password for the mount. It is kept where your system keeps passwords (see **Files and privacy**).
+- **Quality** (Icecast only): the bitrate, mono at 22 kHz. A Broadcastify feed is always 16 kbps mono at 22,050 Hz, the format Broadcastify asks for.
+- **Titles**: send what the display says (channel · agency · frequency, or talkgroup · system) as the stream's title, by Icecast's metadata call, when it changes and at most every few seconds. Listeners whose player shows titles see it.
+
+## While it runs
+
+- The list shows each feed with a green dot while it is on air, and what it is doing: on air since when and how much it has sent, or why it is not.
+- A feed keeps sending while it is on, silence and all, so the server sees it up even when the radio is quiet or switched off. It stops only when you switch it off, remove it, or close SimpleScanner.
+- After a failure (the network went, the server restarted) it connects again by itself, waiting 2 seconds, then longer each time up to a minute. A password the server refuses is said, and tried again a minute later.
+- **Remove** stops the feed picked in the list and forgets it and its password.
+
+## Broadcastify
+
+A Broadcastify feed must be applied for and approved by Broadcastify before it can be sent; its terms are theirs. SimpleScanner sends it as Broadcastify asks (MP3, 16 kbps, mono, 22,050 Hz) to the server and mount Broadcastify gave you, on port 80. Sending to Broadcastify itself has not been tried: it was made and tested against an Icecast server, which is what Broadcastify's feeds are.
+
 # Settings
 
 ## The Radio tab
@@ -438,6 +498,8 @@ For the whole app.
 - **Display in Light**: in the Light appearance the display **Stays dark**, like a scanner's LCD, or **Follows** it, dark amber on cream.
 - **Interface size**: draws the whole main window smaller or larger, from 80% to 125%. **Auto** is 100% on a screen with room for the window, and 90% or 80% on a smaller one (such as a 1024 × 600 touch screen). Smaller fits more on a small screen; larger is easier to touch.
 - **Avoid for** and **Resume after**: see **Scanning and searching**. **Multi hang time**: see **Multi Monitor** under **Scanning and searching**.
+- **Listen from another device**: the stream server; see **Listening from another device**.
+- **Send to a server**: feeds to Icecast and Broadcastify; see **Sending to a server**.
 
 # Hardware
 
@@ -487,14 +549,17 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 - **A radio stops by itself after a while** (most often an original RSP1, after half an hour or more of scanning): its USB link has jammed, or the SDRplay software reports it unplugged. The app notices within a few seconds, resets the radio's USB connection, and starts it again in a fresh helper with the same settings and the same scan or trunk mode; the sound drops for about fifteen seconds, and the window stays as it was, scanning or trunking, meanwhile. Switch the radio off while this is going on and it stays off. If it stops again within a minute the app gives up and says so: unplug the radio, plug it back in, and switch it on. Each event is written to SimpleScanner.log: in `~/Library/Logs` on macOS, in the settings folder (see **Files and privacy**) on Windows and Linux. The USB reset is done on macOS only; elsewhere the radio is started again without it.
 - **Switching a radio on takes half a minute**: the radio was left jammed, and the app is resetting its USB connection before it starts it (macOS). It waits up to 45 seconds; if the radio has not started by then it says so and leaves the radio off.
 - **Avoid does nothing**: the radio is not answering at that moment (it may be about to be restarted). Press it again once the scan is running.
+- **A feed will not go on air**: its line in the list says why. "Refused the user name or password": check the password (and for Icecast the user name) against what the server's owner or Broadcastify gave. "Refused the mount": another source may be sending to it, or the mount is not one the server knows. "Not found" or "could not be reached": check the server's name and port, and this computer's connection.
+- **Another device cannot open the stream page**: check that it is on the same network, that the address is one the Settings card lists, and that the computer's firewall lets SimpleScanner accept connections (System Settings → Network → Firewall on macOS). A guest Wi-Fi network often keeps its devices apart.
 - **The RadioReference browser will not sign in**: it needs a Premium subscription, and a copy of SimpleScanner built with the application key (every package on the Releases page is). The line under the account bar says which is missing.
 
 # Files and privacy
 
 - Settings and the database of stored channels are in a folder called SimpleScanner: `~/Library/Application Support/SimpleScanner` on macOS, `%LOCALAPPDATA%\SimpleScanner` on Windows, `~/.local/share/SimpleScanner` on Linux. The database (simplescanner.db) also holds what was fetched from RadioReference. Uninstalling the app leaves the folder.
 - With **Remember user name and password** ticked, the RadioReference user name is kept in the settings and the password where your system keeps passwords: the login keychain on macOS, the Credential Manager on Windows. On Linux it is in the file radioreference.login in the same folder, readable only by you and not encrypted. **Sign out** removes it.
+- The stream server's password is kept the same way (in the file stream.login on Linux), and so is each feed's (in a file feed-….login for each on Linux; **Remove** forgets it). The server is off unless you switch it on; while it is on, anyone on your network can listen unless a password is set.
 - To move your channels to another computer, use **Export…** and **Import…** in the channel editor (see **Export and import**), with the same version of SimpleScanner on both. Or close the app and copy that folder.
-- The app talks to the network for RadioReference online, only when you use it, and once at each start to ask GitHub which SimpleScanner release is the latest. That asks for the release's number and nothing else is sent; nothing is downloaded or installed.
+- The app talks to the network for RadioReference online, only when you use it, and once at each start to ask GitHub which SimpleScanner release is the latest. That asks for the release's number and nothing else is sent; nothing is downloaded or installed. With the stream server on it also answers devices on your network that connect to it, and each feed that is on connects to its server and sends to it.
 
 # About
 
@@ -508,7 +573,7 @@ At each start the app asks GitHub which release is the latest. When a newer one 
 
 Copyright (C) 2026 KC2RGW Chris. SimpleScanner is free software under the GNU General Public License, version 3 or any later version (GPL-3.0-or-later). It comes with no warranty. The source is at github.com/kingsqueak/SimpleScanner.
 
-It builds on miniaudio (audio output), RadioFoundry and DSD (digital voice receivers), and mbelib (speech decoders), each under its own licence, and on Avalonia for the window. Their notices are in THIRD-PARTY-NOTICES.txt, which comes with the app.
+It builds on miniaudio (audio output), RadioFoundry and DSD (digital voice receivers), mbelib (speech decoders) and LAME (the MP3 encoder for the streams), each under its own licence, and on Avalonia for the window. Their notices are in THIRD-PARTY-NOTICES.txt, which comes with the app.
 
 The AMBE and AMBE+2 speech decoders may be covered by patents in some countries: see the README.
 

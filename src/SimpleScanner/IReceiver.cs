@@ -109,6 +109,18 @@ public interface IReceiver : IDisposable
     /// <summary>The hits reported since the last call, oldest first.</summary>
     IReadOnlyList<SignalHit> TakeHits();
 
+    /// <summary>
+    /// The radio's stream for listening from elsewhere: its sound after the EQ and compressor and before the volume, mono,
+    /// as MP3 at each of these bitrates in kbit/s (each one of <see cref="Streaming.Mp3Encoder.Bitrates"/>): one encoder for
+    /// each. Empty is off. It runs whether or not the radio does, silent while it gives nothing.
+    /// </summary>
+    int[] StreamRates { get; set; }
+    /// <summary>
+    /// The stream's MP3 at this bitrate since <paramref name="position"/> (-1 for a new reader: from now), or null; the
+    /// position moves on. Any number of readers, each with its own position. May be called on any thread.
+    /// </summary>
+    byte[]? ReadStream(int kbps, ref long position);
+
     /// <summary>Blocks of samples thrown away because the processing had fallen behind (since the start).</summary>
     long DroppedBlocks { get; }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -17,6 +18,8 @@ internal sealed class ReceiverHost
     private readonly object _write = new();
     private long _seq;
     private volatile bool _open = true;
+    /// <summary>Where the link to the window is in each stream (by bitrate); used only by the reporting thread.</summary>
+    private readonly Dictionary<int, long> _streamAt = [];
 
     private ReceiverHost(IReceiver rx, Stream input, Stream output)
     {
@@ -143,6 +146,14 @@ internal sealed class ReceiverHost
             // The Signal Hunter's hits, if there are any: they come out of the receiver once, so they are sent once.
             if (_rx.TakeHits() is { Count: > 0 } hits
                 && !Send(new WireMessage { Op = "hits", Arg = JsonSerializer.SerializeToElement(hits, WireMessage.Json) })) return;
+            // Each stream's MP3 made since the last report, likewise.
+            foreach (int kbps in _rx.StreamRates)
+            {
+                long position = _streamAt.GetValueOrDefault(kbps, -1);
+                var mp3 = _rx.ReadStream(kbps, ref position);
+                _streamAt[kbps] = position;
+                if (mp3 is not null && !Send(new WireMessage { Op = "mp3", Name = kbps.ToString(CultureInfo.InvariantCulture), Arg = JsonSerializer.SerializeToElement(mp3, WireMessage.Json) })) return;
+            }
             Thread.Sleep(50);
         }
     }
@@ -206,6 +217,7 @@ internal sealed class ReceiverHost
             ShapingOn = rx.ShapingOn,
             LogHits = rx.LogHits,
             Hunting = rx.Hunting,
+            StreamRates = rx.StreamRates,
             ShapingReductionDb = rx.ShapingReductionDb,
             ScanHangSeconds = rx.ScanHangSeconds,
             ScanSkipSeconds = rx.ScanSkipSeconds,

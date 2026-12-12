@@ -28,15 +28,15 @@ mkdir -p "$STAGE/DEBIAN" "$APP" "$STAGE/usr/bin" "$STAGE/usr/share/applications"
     "$STAGE/usr/share/icons/hicolor/512x512/apps" "$STAGE/usr/share/doc/simplescanner" dist
 
 echo "== native libraries"
-LIBS="audio digital $([ "$AMBE" = true ] && echo ambe)"
+LIBS="audio digital encode $([ "$AMBE" = true ] && echo ambe)"
 if [ -n "${NATIVE_DOCKER_IMAGE:-}" ]; then
   # Built in an older Linux (CI: Debian 12) so that they need no newer glibc than the systems the
   # package is for: built on a new Ubuntu they would not load on Debian 12 or 13 or Raspberry Pi OS.
-  mkdir -p native/audio/out native/digital/out native/ambe/out
+  mkdir -p native/audio/out native/digital/out native/encode/out native/ambe/out
   docker run --rm -v "$PWD:/src" -w /src "$NATIVE_DOCKER_IMAGE" sh -c "
     apt-get update -qq && apt-get install -y -qq --no-install-recommends gcc libc6-dev > /dev/null &&
     for lib in $LIBS; do sh native/\$lib/build.sh > /dev/null; done &&
-    chown -R $(id -u):$(id -g) native/audio/out native/digital/out native/ambe/out"
+    chown -R $(id -u):$(id -g) native/audio/out native/digital/out native/encode/out native/ambe/out"
 else
   for lib in $LIBS; do sh "native/$lib/build.sh" > /dev/null; done
 fi
@@ -56,7 +56,7 @@ rm -rf "src/SimpleScanner/obj/Release/net10.0/$RID" "src/SimpleScanner/bin/Relea
 dotnet publish src/SimpleScanner/SimpleScanner.csproj -c Release -r "$RID" --self-contained true \
     -p:DebugType=none -p:DebugSymbols=false -p:IncludeAmbe="$AMBE" -o "$APP"
 find "$APP" -name '*.pdb' -delete
-for lib in libss_audio.so libss_digital.so $([ "$AMBE" = true ] && echo libss_ambe.so); do
+for lib in libss_audio.so libss_digital.so libss_encode.so $([ "$AMBE" = true ] && echo libss_ambe.so); do
   [ -f "$APP/$lib" ] || { echo "$lib is missing from the package" >&2; exit 1; }
 done
 
@@ -104,6 +104,12 @@ License: GPL-3+ and (public-domain or MIT-0)
 Files: usr/lib/simplescanner/libss_digital.so
 Copyright: 2026 KC2RGW Chris; RadioFoundry: the RadioFoundry Authors; mbelib and DSD: 2010 their authors
 License: GPL-3+ and MIT and ISC
+
+Files: usr/lib/simplescanner/libss_encode.so
+Copyright: 2026 KC2RGW Chris; LAME: 1999-2017 the LAME authors
+License: GPL-3+ and LGPL-2
+ On Debian systems, the full text of the GNU Library General Public License
+ version 2 can be found in /usr/share/common-licenses/LGPL-2.
 
 Files: usr/lib/simplescanner/libss_ambe.so
 Copyright: 2026 KC2RGW Chris; mbelib: 2010 mbelib Author

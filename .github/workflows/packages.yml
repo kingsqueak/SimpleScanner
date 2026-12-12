@@ -202,7 +202,7 @@ jobs:
           $setup = (Get-Item artifacts/*-setup.exe).FullName
           Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=desktopicon' -Wait
           $dir = "$env:LOCALAPPDATA\Programs\SimpleScanner"
-          foreach ($f in 'SimpleScanner.exe', 'ss_audio.dll', 'ss_digital.dll', 'ss_ambe.dll', 'unins000.exe') {
+          foreach ($f in 'SimpleScanner.exe', 'ss_audio.dll', 'ss_digital.dll', 'ss_encode.dll', 'ss_ambe.dll', 'unins000.exe') {
             if (-not (Test-Path "$dir\$f")) { throw "installer left out $f" }
           }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SimpleScanner.lnk")) { throw 'no Start menu entry' }

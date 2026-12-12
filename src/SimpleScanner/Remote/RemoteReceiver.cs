@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using SimpleScanner.Digital;
@@ -181,6 +182,12 @@ public sealed class RemoteReceiver : IReceiver
                             }
                         }
                         catch (JsonException) { }
+                        break;
+                    // Likewise a replaced helper's last MP3: the stream carries on from the new one.
+                    case "mp3" when m.Arg is { ValueKind: JsonValueKind.String } arg
+                        && int.TryParse(m.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int kbps):
+                        try { KeepStream(kbps, arg.GetBytesFromBase64()); }
+                        catch (FormatException) { }
                         break;
                     case "reply":
                         if (_waiting.TryRemove(m.Id, out var waiter)) waiter.TrySetResult(m);
@@ -447,6 +454,31 @@ public sealed class RemoteReceiver : IReceiver
         while (_hits.TryDequeue(out var hit)) list.Add(hit);
         return list;
     }
+
+    public int[] StreamRates
+    {
+        get => Status.StreamRates;
+        set
+        {
+            int[] rates = [.. (value ?? []).Where(k => k > 0).Distinct().Order()];
+            foreach (int kbps in _streams.Keys)
+                if (!rates.Contains(kbps)) _streams.TryRemove(kbps, out _);
+            Set(nameof(StreamRates), rates, s => s with { StreamRates = rates });
+        }
+    }
+
+    // Each stream's MP3 from the helper, the last few seconds of it, for any number of readers. The rings belong to this
+    // side, so a helper that is replaced carries on in the same ring: its readers keep their places across the gap.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Streaming.Mp3Ring> _streams = new();
+
+    private void KeepStream(int kbps, byte[] mp3)
+    {
+        if (mp3.Length == 0 || kbps <= 0) return;
+        _streams.GetOrAdd(kbps, k => Streaming.Mp3Ring.ForSeconds(k, Streaming.StreamFeed.KeptSeconds)).Add(mp3);
+    }
+
+    public byte[]? ReadStream(int kbps, ref long position) =>
+        _streams.TryGetValue(kbps, out var ring) ? ring.Read(ref position) : null;
 
     public bool ShapingOn
     {

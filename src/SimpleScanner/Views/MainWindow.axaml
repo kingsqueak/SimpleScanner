@@ -1040,6 +1040,131 @@
                 </Grid>
               </StackPanel>
             </Border>
+            <Border Classes="card" VerticalAlignment="Top">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="head" Text="LISTEN FROM ANOTHER DEVICE" />
+                <TextBlock Classes="label" TextWrapping="Wrap"
+                           Text="Each radio's sound as a stream, with what it is receiving, on a web page for a phone or another computer on your network, or in a player such as VLC." />
+                <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
+                  <TextBlock Text="Stream server" Classes="label" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Button Classes="seg" Classes.lit="{Binding StreamServerOn}" Content="On" Margin="0" Command="{Binding SetStreamServerCommand}" CommandParameter="True"
+                            ToolTip.Tip="Serve the radios' sound on this computer's network addresses" />
+                    <Button Classes="seg" Classes.lit="{Binding !StreamServerOn}" Content="Off" Margin="0" Command="{Binding SetStreamServerCommand}" CommandParameter="False" />
+                  </StackPanel>
+                  <TextBlock Grid.Row="1" Text="Port" Classes="label" />
+                  <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding StreamPort}" Width="90" MaxLength="5" HorizontalAlignment="Left"
+                           ToolTip.Tip="The TCP port the page and the streams are served on. 8090 unless another program uses it." />
+                  <TextBlock Grid.Row="2" Text="Password" Classes="label" />
+                  <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding StreamPassword}" PasswordChar="•" PlaceholderText="None" Width="220" HorizontalAlignment="Left"
+                           ToolTip.Tip="Asked for by the page and the players (any user name). Empty: anyone on your network can listen. Kept in the system's password store." />
+                  <TextBlock Grid.Row="3" Text="Quality" Classes="label" />
+                  <ListBox Grid.Row="3" Grid.Column="1" Classes="segs" ItemsSource="{Binding StreamBitrates}" SelectedItem="{Binding SelectedStreamBitrate}"
+                           ToolTip.Tip="The stream's bitrate, mono at 22 kHz. 32 kbps is clear speech; 16 uses least data (about 7 MB an hour for each listener)" />
+                </Grid>
+                <TextBlock Text="{Binding StreamStatusText}" Classes="label" TextWrapping="Wrap" IsVisible="{Binding !StreamTrouble}" />
+                <TextBlock Text="{Binding StreamStatusText}" Foreground="{DynamicResource WarnText}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding StreamTrouble}" />
+                <ItemsControl ItemsSource="{Binding StreamAddresses}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <SelectableTextBlock Text="{Binding}" FontWeight="SemiBold" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding StreamRunning}">
+                  <Button Classes="seg" Content="Open the page" Margin="0" Command="{Binding OpenStreamPageCommand}"
+                          ToolTip.Tip="Open the stream page in this computer's browser" />
+                  <TextBlock Text="{Binding EncoderText}" Classes="label" VerticalAlignment="Center" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Border Classes="card" VerticalAlignment="Top">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="head" Text="SEND TO A SERVER" />
+                <TextBlock Classes="label" TextWrapping="Wrap"
+                           Text="Send a radio to an Icecast server, or to your Broadcastify feed, for listening from anywhere. A feed keeps sending, silence and all, while it is on." />
+                <ListBox ItemsSource="{Binding Feeds}" SelectedItem="{Binding SelectedFeed}" IsVisible="{Binding HasFeeds}" MaxHeight="150">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FeedViewModel">
+                      <StackPanel Spacing="1">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{DynamicResource WarnText}" IsVisible="{Binding Trouble}" />
+                          <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="LimeGreen" IsVisible="{Binding OnAir}" />
+                          <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding StatusText}" Classes="label" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Button Classes="seg" Content="Add a feed" Margin="0" Command="{Binding AddFeedCommand}"
+                          ToolTip.Tip="A new feed, off until it is filled in" />
+                  <Button Classes="seg" Content="Remove" Margin="0" Command="{Binding RemoveFeedCommand}" IsVisible="{Binding HasFeeds}"
+                          ToolTip.Tip="Stop the feed picked above and forget it, and its password" />
+                </StackPanel>
+                <StackPanel DataContext="{Binding SelectedFeed}" x:DataType="vm:FeedViewModel" Spacing="12" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).HasFeeds}">
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Feed" Classes="label" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                      <Button Classes="seg" Classes.lit="{Binding On}" Content="On" Margin="0" Command="{Binding SetOnCommand}" CommandParameter="True"
+                              ToolTip.Tip="Connect and send; connects again by itself after a failure" />
+                      <Button Classes="seg" Classes.lit="{Binding !On}" Content="Off" Margin="0" Command="{Binding SetOnCommand}" CommandParameter="False" />
+                    </StackPanel>
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Server kind" Classes="label" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                      <Button Classes="seg" Classes.lit="{Binding IsIcecast}" Content="Icecast" Margin="0" Command="{Binding SetKindCommand}" CommandParameter="Icecast"
+                              ToolTip.Tip="Any Icecast server: your own, or one you were given a mount on" />
+                      <Button Classes="seg" Classes.lit="{Binding Broadcastify}" Content="Broadcastify" Margin="0" Command="{Binding SetKindCommand}" CommandParameter="Broadcastify"
+                              ToolTip.Tip="An approved Broadcastify feed: the port, user name and format are Broadcastify's" />
+                    </StackPanel>
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Radio" Classes="label" />
+                    <ListBox Grid.Column="1" Classes="segs" ItemsSource="{Binding Radios}" SelectedItem="{Binding SelectedRadio}"
+                             ToolTip.Tip="The radio sent: its sound after the EQ and compressor, before its volume" />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Server" Classes="label" />
+                    <TextBox Grid.Column="1" Text="{Binding Host}" Width="260" HorizontalAlignment="Left" PlaceholderText="audio9.broadcastify.com, or icecast.example.org"
+                             ToolTip.Tip="The server's name or address. For Broadcastify, the Server in your feed's technical details." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding IsIcecast}">
+                    <TextBlock Text="Port" Classes="label" IsVisible="{Binding IsIcecast}" />
+                    <TextBox Grid.Column="1" Text="{Binding Port}" Width="90" MaxLength="5" HorizontalAlignment="Left" IsVisible="{Binding IsIcecast}"
+                             ToolTip.Tip="The server's port: Icecast's own is 8000" />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Mount" Classes="label" />
+                    <TextBox Grid.Column="1" Text="{Binding Mount}" Width="260" HorizontalAlignment="Left"
+                             ToolTip.Tip="The mount on the server, such as /scanner. For Broadcastify, the Mount in your feed's technical details." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding IsIcecast}">
+                    <TextBlock Text="User name" Classes="label" IsVisible="{Binding IsIcecast}" />
+                    <TextBox Grid.Column="1" Text="{Binding User}" Width="160" HorizontalAlignment="Left" IsVisible="{Binding IsIcecast}"
+                             ToolTip.Tip="The source's user name: source, unless the server's owner gave another" />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Password" Classes="label" />
+                    <TextBox Grid.Column="1" Text="{Binding Password}" PasswordChar="•" Width="220" HorizontalAlignment="Left"
+                             ToolTip.Tip="The source password for the mount (for Broadcastify, the Password in your feed's technical details). Kept in the system's password store." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Quality" Classes="label" />
+                    <ListBox Grid.Column="1" Classes="segs" ItemsSource="{Binding Bitrates}" SelectedItem="{Binding SelectedBitrate}" IsVisible="{Binding IsIcecast}"
+                             ToolTip.Tip="The feed's bitrate, mono at 22 kHz. 32 kbps is clear speech; 16 uses least data" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="16 kbps mono, 22 kHz: Broadcastify's format" IsVisible="{Binding Broadcastify}" VerticalAlignment="Center" />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Titles" Classes="label" />
+                    <CheckBox Grid.Column="1" IsChecked="{Binding Titles}" Content="Send what the display says as the stream's title" Margin="0"
+                              ToolTip.Tip="Channel · agency · frequency, or talkgroup · system: sent to the server when it changes, at most every few seconds" />
+                  </Grid>
+                </StackPanel>
+              </StackPanel>
+            </Border>
           </c:CardColumns>
         </ScrollViewer>
       </TabItem>

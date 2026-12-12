@@ -282,6 +282,49 @@ public sealed partial class Receiver : IReceiver
 
     public double ShapingReductionDb => _mixer.Shaper.ReductionDb;
 
+    private Streaming.StreamFeed[] _feeds = [];
+
+    /// <summary>
+    /// The radio's stream: its sound after the EQ and compressor, before the volume, made into MP3 at each of these
+    /// bitrates in kbit/s (each one of <see cref="Streaming.Mp3Encoder.Bitrates"/>), for <see cref="ReadStream"/>. Empty
+    /// is off. A bitrate still wanted keeps its encoder (its readers carry on); one whose encoder cannot be made (the
+    /// library is missing) is left out.
+    /// </summary>
+    public int[] StreamRates
+    {
+        get => [.. Volatile.Read(ref _feeds).Select(f => f.Kbps)];
+        set
+        {
+            int[] want = [.. (value ?? []).Where(k => k > 0).Distinct().Order()];
+            lock (_cfg)
+            {
+                var old = _feeds;
+                if (old.Select(f => f.Kbps).SequenceEqual(want)) return;
+                var feeds = new List<Streaming.StreamFeed>();
+                foreach (int kbps in want)
+                {
+                    if (old.FirstOrDefault(f => f.Kbps == kbps) is { } kept) feeds.Add(kept);
+                    else if (Streaming.StreamFeed.TryCreate(kbps) is { } made) feeds.Add(made);
+                    else Radio.RadioLog.Write($"stream: no MP3 encoder at {kbps} kbit/s (is the ss_encode library missing?)");
+                }
+                Streaming.StreamFeed[] now = [.. feeds];
+                Volatile.Write(ref _feeds, now);
+                _mixer.Feeds = now;
+                // The DSP thread may still give a gone one a block: that only fills its queue.
+                foreach (var f in old)
+                    if (!now.Contains(f)) f.Dispose();
+            }
+        }
+    }
+
+    /// <summary>The stream's MP3 at this bitrate since a reader's position (see <see cref="Streaming.Mp3Ring.Read"/>), or null.</summary>
+    public byte[]? ReadStream(int kbps, ref long position)
+    {
+        foreach (var f in Volatile.Read(ref _feeds))
+            if (f.Kbps == kbps) return f.Read(ref position);
+        return null;
+    }
+
     /// <summary>
     /// Where the sound sits between the left speaker (-1) and the right (1). In the middle (0) left and
     /// right go out as they are. Towards one side the other is turned down, and a stereo station is
@@ -1566,6 +1609,10 @@ public sealed partial class Receiver : IReceiver
         var thread = _thread;
         _disposed = true;           // no more slots are made
         Stop();
+        // The stream ends without the lock, which a DSP thread stuck in the radio may still hold (see Stop).
+        // A block that thread still gives the old feed only fills its queue.
+        _mixer.Feeds = [];
+        foreach (var f in Interlocked.Exchange(ref _feeds, [])) f.Dispose();
         // The decoders belong to the DSP thread: free them only once it has ended. If it will not end
         // (or this is that thread), they are left: a small leak, not a call into freed memory.
         if (thread is not null && (thread == Thread.CurrentThread || !thread.Join(2000))) return;

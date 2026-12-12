@@ -178,7 +178,7 @@ internal sealed class SlotSound
 /// <summary>
 /// Puts the sound of up to four slots together for the speakers. Each slot's audio goes through its own
 /// fade to its own place between the speakers, and the slots are added at full level. Then, in turn: the EQ
-/// and compressor if the radio has them on (<see cref="Shaper"/>), the volume, a limiter that keeps the sum
+/// and compressor if the radio has them on (<see cref="Shaper"/>), the streams' copy (<see cref="Feeds"/>), the volume, a limiter that keeps the sum
 /// within full scale, and the radio's pan. The volume comes after the compressor so that a hard compressor
 /// does not undo it, and so that its threshold stays where it was set whatever the volume.
 ///
@@ -222,6 +222,15 @@ internal sealed class SlotMixer
 
     /// <summary>The EQ and compressor on the sum.</summary>
     public SoundShaper Shaper { get; } = new(ChannelReceiver.AudioRate);
+
+    private Streaming.StreamFeed[] _feeds = [];
+
+    /// <summary>The radio's streams, one per bitrate: each given each block after the EQ and compressor, before the volume. May be set on any thread.</summary>
+    public Streaming.StreamFeed[] Feeds
+    {
+        get => Volatile.Read(ref _feeds);
+        set => Volatile.Write(ref _feeds, value ?? []);
+    }
 
     /// <summary>The squelch of at least one slot in the last block mixed was open.</summary>
     public bool AnyOpen { get; private set; }
@@ -279,6 +288,7 @@ internal sealed class SlotMixer
         if (!add) frames.Clear();
 
         Shaper.Process(frames);
+        foreach (var feed in Feeds) feed.Write(frames);
         Volume(frames, (float)(volume * volume));
         Limit(frames);
         Pan(frames, (float)pan);

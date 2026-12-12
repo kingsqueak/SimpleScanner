@@ -75,6 +75,19 @@
   <ItemGroup>
     <None Include="$(DigitalLibPath)" Link="$(DigitalLibName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(DigitalLibPath)') Or !$([MSBuild]::IsOSPlatform('Windows'))" />
   </ItemGroup>
+  <!-- The MP3 encoder for the radios' streams (LAME 3.100, LGPL-2, native/encode), the same way. -->
+  <PropertyGroup>
+    <EncodeLibName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libss_encode.dylib</EncodeLibName>
+    <EncodeLibName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libss_encode.so</EncodeLibName>
+    <EncodeLibName Condition="$([MSBuild]::IsOSPlatform('Windows'))">ss_encode.dll</EncodeLibName>
+    <EncodeLibPath>$(MSBuildThisFileDirectory)../../native/encode/out/$(EncodeLibName)</EncodeLibPath>
+  </PropertyGroup>
+  <Target Name="BuildEncodeLib" BeforeTargets="BeforeBuild" Condition="!Exists('$(EncodeLibPath)') And !$([MSBuild]::IsOSPlatform('Windows'))">
+    <Exec Command="sh &quot;$(MSBuildThisFileDirectory)../../native/encode/build.sh&quot;" />
+  </Target>
+  <ItemGroup>
+    <None Include="$(EncodeLibPath)" Link="$(EncodeLibName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(EncodeLibPath)') Or !$([MSBuild]::IsOSPlatform('Windows'))" />
+  </ItemGroup>
   <!-- The AMBE speech decoders for DMR, NXDN and D-STAR (mbelib, native/ambe). Optional: AMBE+2 is patented until
        2028, so a build can leave it out with -p:IncludeAmbe=false; those calls are then shown, not heard. -->
   <PropertyGroup>

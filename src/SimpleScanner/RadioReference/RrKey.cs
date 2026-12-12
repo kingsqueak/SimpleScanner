@@ -41,12 +41,23 @@ public interface IRrLogins
 public static class RrLogins
 {
     /// <summary>This system's own place: the macOS login keychain, the Windows Credential Manager, else a file readable only by this user.</summary>
-    public static IRrLogins ForThisComputer(string folder) =>
-        OperatingSystem.IsMacOS() ? new KeychainLogins()
-        : OperatingSystem.IsWindows() ? new WindowsLogins()
-        : new FileLogins(folder);
+    /// <param name="service">What the password is for, as the keychain or Credential Manager names it.</param>
+    /// <param name="fileName">Elsewhere, the file it is kept in, in <paramref name="folder"/>.</param>
+    public static IRrLogins ForThisComputer(string folder, string service = Service, string fileName = FileLogins.RadioReferenceFile) =>
+        OperatingSystem.IsMacOS() ? new KeychainLogins(service)
+        : OperatingSystem.IsWindows() ? new WindowsLogins(service)
+        : new FileLogins(folder, fileName);
+
+    /// <summary>The stream server's password, kept the same way (the user name is <see cref="StreamUser"/>).</summary>
+    public static IRrLogins ForStream(string folder) => ForThisComputer(folder, StreamService, "stream.login");
+    public const string StreamUser = "stream";
 
     internal const string Service = "SimpleScanner RadioReference";
+    internal const string StreamService = "SimpleScanner stream";
+    internal const string FeedService = "SimpleScanner feed";
+
+    /// <summary>A feed's password, kept the same way: the user name is the feed's id; on Linux one file per feed.</summary>
+    public static IRrLogins ForFeed(string folder, string id) => ForThisComputer(folder, FeedService, $"feed-{id}.login");
 }
 
 /// <summary>Kept only while the program runs: for tests.</summary>
@@ -65,12 +76,13 @@ public sealed class MemoryLogins : IRrLogins
 }
 
 /// <summary>
-/// Linux and the like: a file radioreference.login beside the settings, readable only by this
+/// Linux and the like: a file beside the settings (radioreference.login for RadioReference), readable only by this
 /// user (mode 600), holding the user name and the password. Not encrypted.
 /// </summary>
-public sealed class FileLogins(string folder) : IRrLogins
+public sealed class FileLogins(string folder, string fileName = FileLogins.RadioReferenceFile) : IRrLogins
 {
-    private string File => Path.Combine(folder, "radioreference.login");
+    public const string RadioReferenceFile = "radioreference.login";
+    private string File => Path.Combine(folder, fileName);
     public string Where => "a file readable only by you";
 
     public string? Read(string username)

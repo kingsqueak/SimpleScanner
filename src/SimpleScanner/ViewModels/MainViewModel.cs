@@ -304,9 +304,14 @@ public sealed partial class MainViewModel : ObservableObject
     /// <param name="receivers">One for each radio to run, the window's own first. The first takes the settings of
     /// the radio it will open, or those last used; each other takes the settings kept under its serial number.</param>
     /// <param name="trunks">The stored trunked systems; by default those in the same database as <paramref name="memories"/>.</param>
-    public MainViewModel(Settings settings, IReadOnlyList<IReceiver> receivers, MemoryStore memories, Trunk.TrunkStore? trunks = null)
+    /// <param name="streamLogins">Where the stream server's password is kept; by default the system's own place.</param>
+    /// <param name="feedLogins">Where each feed's password is kept, by the feed's id; by default the system's own place.</param>
+    public MainViewModel(Settings settings, IReadOnlyList<IReceiver> receivers, MemoryStore memories, Trunk.TrunkStore? trunks = null,
+        RadioReference.IRrLogins? streamLogins = null, Func<string, RadioReference.IRrLogins>? feedLogins = null)
     {
         _settings = settings;
+        _streamLogins = streamLogins;
+        _feedLogins = feedLogins;
         _memories = memories;
         _trunks = trunks ?? new Trunk.TrunkStore(memories.FilePath);
         var radios = new List<RadioViewModel>();
@@ -381,6 +386,8 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var r in radios) r.SetAudioDevice(SelectedAudioDevice == DefaultDevice ? null : SelectedAudioDevice);
 
         OpenHuntsIfKept();
+        InitStreams();
+        InitFeeds();
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => Tick());
         _timer.Start();
     }
@@ -1042,6 +1049,8 @@ public sealed partial class MainViewModel : ObservableObject
         Sound.RadioName = Radio.Name;
         Sound.RadioOn = Radio.ShapingOn;
         Sound.ReductionDb = Math.Round(Radio.ShapingReductionDb, 1);
+        StreamTick();
+        FeedTick();
         if (++_ticks % 100 == 0 && (_dirty || RadioList.Any(r => r.Dirty))) Save();
     }
 
@@ -1076,7 +1085,10 @@ public sealed partial class MainViewModel : ObservableObject
     public void Shutdown()
     {
         _timer.Stop();
+        KeepFeedPasswords();        // one typed in the last moment, before the settings say whether one is kept
         Save();
+        StopFeeds();
+        StopStreams();
         // A search that logs: its last stop is a hit, to be kept before the radios go. A helper's comes with its next
         // status, a twentieth of a second later.
         bool waiting = false;

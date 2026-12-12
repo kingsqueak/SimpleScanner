@@ -9,4 +9,5 @@ artifacts/
 native/audio/out/
 native/digital/out/
 native/ambe/out/
+native/encode/out/
 radioreference.key

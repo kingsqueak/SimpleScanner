@@ -437,6 +437,7 @@ public sealed partial class RadioViewModel : ObservableObject
     {
         _labelHeard = IsOn ? _rx.Heard : null;
         var label = LabelAt(FrequencyHz, _labelHeard);
+        _labelAgency = label.Agency;
         BandName = label.Title ?? "";
         DetailText = label.Detail;
         InfoText = label.Info;
@@ -460,6 +461,38 @@ public sealed partial class RadioViewModel : ObservableObject
         var band = BandPlan.Find(hz);
         return label with { Title = band.Name.Length > 0 ? band.Name : "—" };
     }
+
+    private string _labelAgency = "";
+
+    /// <summary>
+    /// What the radio's stream says it is receiving: "channel name · agency · frequency" (the band's name where nothing is
+    /// stored), "talkgroup name · system" in trunk mode, or what a scan is doing between channels. Empty while off.
+    /// </summary>
+    public string StreamTitle
+    {
+        get
+        {
+            if (!IsOn) return "";
+            if (IsTrunking) return Trunk.StreamTitle;
+            if (IsHunting) return "Hunting";
+            if (IsScanning && _rx.ScanChannel is null) return _searching ? "Searching" : "Scanning";
+            string mhz = (FrequencyHz / 1e6).ToString("0.0000##", CultureInfo.InvariantCulture) + " MHz";
+            return string.Join(" · ", new[] { BandName, _labelAgency, mhz }.Where(t => t.Length > 0 && t != "—"));
+        }
+    }
+
+    /// <summary>This radio's stream bitrates (kbit/s); empty is off. See <see cref="IReceiver.StreamRates"/>.</summary>
+    public int[] StreamRates
+    {
+        get => _rx.StreamRates;
+        set => _rx.StreamRates = value;
+    }
+
+    /// <summary>The stream's MP3 at a bitrate since a reader's position. May be called on any thread.</summary>
+    public byte[]? ReadStream(int kbps, ref long position) => _rx.ReadStream(kbps, ref position);
+
+    /// <summary>The stream's sound is a call being heard: the squelch is open on a channel, or trunk mode follows a call. Never while hunting, which is silent.</summary>
+    public bool StreamOpen => IsOn && !IsHunting && (IsTrunking ? Trunk.Status?.Active is not null : SquelchOpen);
 
     /// <summary>The receive mode and channel width in words, as the display shows them ("NFM 12.5k").</summary>
     internal static string ModeLabel(Mode mode, double bandwidthHz)

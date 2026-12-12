@@ -557,6 +557,23 @@ public sealed partial class TrunkViewModel : ObservableObject
     /// </summary>
     public string BandText => _running is { } d ? Title(d.SystemName, d.SiteName) : "";
 
+    /// <summary>
+    /// What the radio's stream says during trunk mode: "talkgroup name · system" for the call followed, the system and
+    /// site between calls.
+    /// </summary>
+    public string StreamTitle
+    {
+        get
+        {
+            if (_running is not { } d) return "";
+            if (Status?.Active is not { } c) return BandText;
+            string who = c.Flags.HasFlag(TrunkCallFlags.Unit) ? $"Call to {c.Talkgroup}"
+                : Find(c.Talkgroup) is { } tg ? (tg.Descr.Length > 0 ? tg.Descr : tg.Alpha.Length > 0 ? tg.Alpha : $"TG {c.Talkgroup}")
+                : $"TG {c.Talkgroup}";
+            return d.SystemName.Length > 0 ? $"{who} · {d.SystemName}" : who;
+        }
+    }
+
     internal static string Title(string system, string site)
     {
         if (string.IsNullOrWhiteSpace(site)) return system;

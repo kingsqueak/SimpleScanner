@@ -152,6 +152,17 @@ public sealed class Settings
     public int HuntRrLimit { get; set; } = 200;
     /// <summary>The EQ and compressor, the same for every radio; null is the default.</summary>
     public SoundShaping? Shaping { get; set; }
+    /// <summary>The built-in stream server: the radios' sound for listening from another device on the network. Off for new users.</summary>
+    public bool StreamServerOn { get; set; }
+    /// <summary>The stream server's TCP port. Its password is not kept here: see <see cref="RadioReference.RrLogins.ForStream"/>.</summary>
+    public int StreamPort { get; set; } = Streaming.StreamServer.DefaultPort;
+    /// <summary>A stream password was kept: if it cannot be read back, the server stays off rather than run open.</summary>
+    public bool StreamPasswordSet { get; set; }
+    /// <summary>Each radio's stream bitrate (kbit/s), one of <see cref="Streaming.Mp3Encoder.Bitrates"/>.</summary>
+    public int StreamKbps { get; set; } = DefaultStreamKbps;
+    public const int DefaultStreamKbps = 32;
+    /// <summary>The feeds: radios sent to Icecast servers and Broadcastify, in the order the user added them.</summary>
+    public List<Streaming.FeedSettings> Feeds { get; set; } = [];
 
     /// <summary>The one-radio fields as a radio's settings.</summary>
     public RadioSettings Flat() => new()
@@ -193,6 +204,9 @@ public sealed class Settings
         if (Radios.Count == 0 && RadioSerial is { Length: > 0 } serial) Radios[serial] = Flat();
         SearchRanges = QuickRange.Clean(SearchRanges);
         Shaping = SoundShaping.Clean(Shaping);
+        if (StreamPort is < 1 or > 65535) StreamPort = Streaming.StreamServer.DefaultPort;
+        if (!Streaming.Mp3Encoder.Bitrates.Contains(StreamKbps)) StreamKbps = DefaultStreamKbps;
+        Feeds = Streaming.FeedSettings.Clean(Feeds);
     }
 
     private static string FilePath => Path.Combine(AppFiles.Folder, "settings.json");

@@ -128,6 +128,8 @@ internal sealed class FakeTrunkReceiver : IReceiver
     public bool LogHits { get; set; }
     public bool Hunting { get; set; }
     public IReadOnlyList<SimpleScanner.Hunter.SignalHit> TakeHits() => [];
+    public int[] StreamRates { get; set; } = [];
+    public byte[]? ReadStream(int kbps, ref long position) => null;
     public void Dispose() { }
 }
 

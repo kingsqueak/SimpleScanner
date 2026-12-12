@@ -12,6 +12,9 @@ namespace SimpleScanner;
 /// </summary>
 public sealed record ChannelLabel(string? Title, string Detail, string Info)
 {
+    /// <summary>Whose channels they are, each agency once ("Manchester Fire / Bedford Fire"); empty if none is stored.</summary>
+    public string Agency { get; init; } = "";
+
     public static readonly ChannelLabel None = new(null, "", "");
 
     public static ChannelLabel For(IReadOnlyList<MemoryChannel> channels)
@@ -37,7 +40,10 @@ public sealed record ChannelLabel(string? Title, string Detail, string Info)
         Add(Join(channels.Select(c => StationKind(c.StationClass)), " / ", 2));
         Add(Join(channels.Select(c => c.InputHz is double hz ? "input " + (hz / 1e6).ToString("0.0000##", CultureInfo.InvariantCulture) : null), " / ", 2));
         Add(Join(channels.Select(c => c.Callsign), " / ", 3));
-        return new ChannelLabel(title.Length > 0 ? title : null, detail, string.Join("  ·  ", info));
+        return new ChannelLabel(title.Length > 0 ? title : null, detail, string.Join("  ·  ", info))
+        {
+            Agency = Join(channels.Select(c => c.Agency), " / ", 2),
+        };
     }
 
     /// <summary>The FCC station class in words.</summary>

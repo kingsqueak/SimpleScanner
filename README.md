@@ -47,7 +47,8 @@ talkgroups and the recent calls with what became of each.
 - Squelch, a level bar, and automatic front-end gain
 - Tone squelch (TSQL): CTCSS, DCS and P25 NAC decoding, and per-channel tone filters
 - Stored channels in groups (a channel can be in several), a scan over the groups chosen that
-  looks at several megahertz at a time, and a search between two frequencies
+  looks at several megahertz at a time, and a search between two frequencies, with quick range
+  buttons you can add to, change and put in your own order
 - Several radios at once, each with its own display, groups and scan (see "Several radios" below)
 - Multi Monitor: a scan that finds several active channels within one tuning of the radio plays
   up to four at once, each from its own place between the speakers (see "Multi Monitor" below)

@@ -3,6 +3,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:SimpleScanner.ViewModels"
+        xmlns:local="using:SimpleScanner"
         xmlns:c="using:SimpleScanner.Controls"
         xmlns:v="using:SimpleScanner.Views"
         xmlns:r="using:SimpleScanner.Radio"
@@ -531,7 +532,13 @@
                 </StackPanel>
               </WrapPanel>
               <StackPanel Spacing="6">
-                <TextBlock Text="Quick ranges" Classes="label" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="Quick ranges" Classes="label" VerticalAlignment="Center" />
+                  <Button Classes="seg" Content="Edit…" Click="OnEditRanges" Margin="0" Padding="8,2"
+                          ToolTip.Tip="Add your own ranges, change or delete these, or put them in another order" />
+                </StackPanel>
+                <TextBlock IsVisible="{Binding !HasSearchRanges}" Classes="label" TextWrapping="Wrap"
+                           Text="No quick ranges: Edit… adds one, from the range in the boxes above." />
                 <ItemsControl ItemsSource="{Binding SearchRanges}">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
@@ -539,7 +546,7 @@
                     </ItemsPanelTemplate>
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:SearchRange">
+                    <DataTemplate x:DataType="local:QuickRange">
                       <Button Classes="seg" Margin="0" Content="{Binding Label}"
                               Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).SetSearchRangeCommand}"
                               CommandParameter="{Binding}" ToolTip.Tip="Fill in this range; Search starts it" />

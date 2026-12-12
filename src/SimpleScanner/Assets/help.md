@@ -182,7 +182,8 @@ With **Multi** on, a scan that finds several active channels in the stretch of b
 The **Search** tab looks through a range of frequencies for anything above the squelch mark.
 
 - Type the lowest and the highest frequency in MHz and press the search button.
-- **Quick ranges** fill in a common range with one click: airband, the 2 m and 70 cm amateur bands, VHF high, marine, NOAA weather and UHF.
+- **Quick ranges** fill in a range with one click. The app starts with airband, the 2 m and 70 cm amateur bands, VHF high, marine, NOAA weather and UHF.
+- **Edit…** beside them opens the list: add your own ranges, change a name or the frequencies, delete one, or move one up or down with ▲ and ▼. **Add** starts from the range in the From and To boxes. Frequencies are in MHz, from 0.1 to 2000. **Restore defaults** puts back the seven the app came with. Nothing changes until **Save**.
 - It uses the band's usual channel spacing unless a Step is chosen in Tune.
 - **Skip** leaves a frequency out for ten minutes. **Store** keeps the one it has stopped on: it opens Channels with the name box ready.
 

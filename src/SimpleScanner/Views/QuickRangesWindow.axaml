@@ -1,0 +1,79 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 KC2RGW Chris -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleScanner.ViewModels"
+        x:Class="SimpleScanner.Views.QuickRangesWindow"
+        x:DataType="vm:QuickRangesViewModel"
+        Icon="avares://SimpleScanner/Assets/icon.png"
+        Title="Quick ranges" Width="540" Height="520" MinWidth="440" MinHeight="300"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="16">
+    <TextBlock DockPanel.Dock="Top" Classes="label" TextWrapping="Wrap" Margin="0,0,0,10"
+               Text="The Search tab's buttons, in this order. Frequencies are in MHz. Add starts from the range in the Search tab's boxes." />
+
+    <!-- Add and Restore defaults on the left; Cancel and Save on the right -->
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+        <Button x:Name="CancelButton" Classes="seg" Content="Cancel" MinWidth="76" Margin="0" IsCancel="True" />
+        <Button x:Name="SaveButton" Classes="seg" Content="Save" MinWidth="76" Margin="0" IsDefault="True"
+                IsEnabled="{Binding CanSave}" ToolTip.Tip="Keep this list; the Search tab shows it at once" />
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button Classes="seg" Content="Add" Margin="0" Command="{Binding AddCommand}"
+                ToolTip.Tip="A new range at the end, starting from the one in the Search tab's boxes" />
+        <Button Classes="seg" Content="Restore defaults" Margin="0" Command="{Binding RestoreDefaultsCommand}"
+                ToolTip.Tip="Put back the seven ranges SimpleScanner came with, in place of this list. Nothing is kept until Save." />
+      </StackPanel>
+    </DockPanel>
+
+    <Border Classes="card" Padding="8">
+      <DockPanel>
+      <!-- The column heads, over the lines, in the same columns -->
+      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,8,84,20,84,8,82" Margin="0,0,6,4">
+        <TextBlock Grid.Column="0" Classes="label" Text="Name" />
+        <TextBlock Grid.Column="2" Classes="label" Text="From (MHz)" />
+        <TextBlock Grid.Column="4" Classes="label" Text="To (MHz)" />
+      </Grid>
+      <Panel>
+        <TextBlock IsVisible="{Binding IsEmpty}" Classes="label" TextWrapping="Wrap" Margin="4" VerticalAlignment="Top"
+                   Text="No quick ranges. Add makes one; Restore defaults puts back the seven the app came with." />
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <ItemsControl x:Name="RowList" ItemsSource="{Binding Rows}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Spacing="6" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:QuickRangeRow">
+                <StackPanel Spacing="2" Margin="0,0,6,0">
+                  <Grid ColumnDefinitions="*,8,84,20,84,8,82">
+                    <TextBox Grid.Column="0" Text="{Binding Label}" ToolTip.Tip="The button's name" />
+                    <TextBox Grid.Column="2" Text="{Binding From}" ToolTip.Tip="Lowest frequency, in MHz" />
+                    <TextBlock Grid.Column="3" Text="–" Classes="label" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <TextBox Grid.Column="4" Text="{Binding To}" ToolTip.Tip="Highest frequency, in MHz" />
+                    <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                      <Button Classes="seg" Content="▲" MinWidth="0" Margin="0" Padding="7,5"
+                              Command="{Binding $parent[ItemsControl].((vm:QuickRangesViewModel)DataContext).MoveUpCommand}"
+                              CommandParameter="{Binding}" ToolTip.Tip="Move up" />
+                      <Button Classes="seg" Content="▼" MinWidth="0" Margin="0" Padding="7,5"
+                              Command="{Binding $parent[ItemsControl].((vm:QuickRangesViewModel)DataContext).MoveDownCommand}"
+                              CommandParameter="{Binding}" ToolTip.Tip="Move down" />
+                      <Button Classes="seg" Content="✕" MinWidth="0" Margin="0" Padding="7,5" Foreground="{DynamicResource WarnText}"
+                              Command="{Binding $parent[ItemsControl].((vm:QuickRangesViewModel)DataContext).DeleteCommand}"
+                              CommandParameter="{Binding}" ToolTip.Tip="Delete this range" />
+                    </StackPanel>
+                  </Grid>
+                  <TextBlock Text="{Binding Problem}" IsVisible="{Binding HasProblem}" FontSize="11"
+                             Foreground="{DynamicResource WarnText}" TextWrapping="Wrap" />
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Panel>
+      </DockPanel>
+    </Border>
+  </DockPanel>
+</Window>

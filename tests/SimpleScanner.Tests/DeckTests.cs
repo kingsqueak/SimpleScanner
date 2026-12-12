@@ -129,8 +129,7 @@ public class DeckTests
             var air = main.SearchRanges.First(r => r.Label.StartsWith("Airband"));
             main.SetSearchRangeCommand.Execute(air);
             Assert.Equal(("118", "137"), (main.SearchFrom, main.SearchTo));
-            Assert.All(main.SearchRanges, r => Assert.True(double.Parse(r.From, System.Globalization.CultureInfo.InvariantCulture)
-                < double.Parse(r.To, System.Globalization.CultureInfo.InvariantCulture), r.Label));
+            Assert.All(main.SearchRanges, r => Assert.True(r.IsValid, r.Label));
 
             var (a, b) = (main.RadioList[0], main.RadioList[1]);
             Assert.Same(a, main.Radio);

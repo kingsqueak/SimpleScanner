@@ -246,6 +246,21 @@ public partial class MainWindow : Window
         Avalonia.Threading.Dispatcher.UIThread.Post(() => StoreName.Focus(), Avalonia.Threading.DispatcherPriority.Background);
     }
 
+    private bool _editingRanges;
+
+    /// <summary>The Search tab's Edit…: the quick ranges in a dialog; what is saved there replaces the buttons.</summary>
+    private async void OnEditRanges(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel main || _editingRanges) return;
+        _editingRanges = true;
+        try
+        {
+            var editor = new QuickRangesWindow { DataContext = new QuickRangesViewModel(main.SearchRanges, main.SearchFrom, main.SearchTo) };
+            if (await editor.ShowDialog<IReadOnlyList<QuickRange>?>(this) is { } list) main.SetSearchRanges(list);
+        }
+        finally { _editingRanges = false; }
+    }
+
     private void OnOpenChannels(object? sender, RoutedEventArgs e) =>
         // After the click is over, so the main window does not take the focus back from the editor.
         Avalonia.Threading.Dispatcher.UIThread.Post(OpenChannels);

@@ -137,6 +137,9 @@ public sealed class Settings
     public RrPlace? RadioReference { get; set; }
     public double SearchFromMHz { get; set; } = 144;
     public double SearchToMHz { get; set; } = 148;
+    /// <summary>The Search tab's quick ranges, in the user's order; null (never set) is <see cref="QuickRange.Defaults"/>.
+    /// Made good on loading (see <see cref="QuickRange.Clean"/>).</summary>
+    public List<QuickRange>? SearchRanges { get; set; }
 
     /// <summary>The one-radio fields as a radio's settings.</summary>
     public RadioSettings Flat() => new()
@@ -176,6 +179,7 @@ public sealed class Settings
         Radios ??= [];
         GroupRadio ??= [];
         if (Radios.Count == 0 && RadioSerial is { Length: > 0 } serial) Radios[serial] = Flat();
+        SearchRanges = QuickRange.Clean(SearchRanges);
     }
 
     private static string FilePath => Path.Combine(AppFiles.Folder, "settings.json");

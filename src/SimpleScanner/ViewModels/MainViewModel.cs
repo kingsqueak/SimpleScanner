@@ -48,9 +48,6 @@ public sealed partial class MemoryRow(MemoryChannel channel, Action changed) : O
     }
 }
 
-/// <summary>A stretch of band the Search tab can fill in with one click.</summary>
-public sealed record SearchRange(string Label, string From, string To);
-
 /// <summary>
 /// A frequency of the selected radio's groups, as a line under the user groups on Operate. Its tick is
 /// the Scan tick of the stored channels on that frequency.
@@ -258,18 +255,26 @@ public sealed partial class MainViewModel : ObservableObject
         ShownActive = f.Length == 0 ? ActiveFrequencies : ActiveFrequencies.Where(a => Has(a.Name) || a.Frequency.StartsWith(f, StringComparison.Ordinal)).ToList();
     }
 
-    public IReadOnlyList<SearchRange> SearchRanges { get; } =
-    [
-        new("Airband 118–137", "118", "137"), new("2 m 144–148", "144", "148"), new("VHF high 148–174", "148", "174"),
-        new("Marine 156–162", "156", "162.025"), new("NOAA 162.40–162.55", "162.4", "162.55"),
-        new("70 cm 420–450", "420", "450"), new("UHF 450–470", "450", "470"),
-    ];
+    /// <summary>The Search tab's quick range buttons, in the user's order (Edit ranges changes them).</summary>
+    [ObservableProperty] private IReadOnlyList<QuickRange> _searchRanges = [];
+    /// <summary>There is at least one quick range: otherwise the tab says how to add one.</summary>
+    public bool HasSearchRanges => SearchRanges.Count > 0;
+    partial void OnSearchRangesChanged(IReadOnlyList<QuickRange> value) => OnPropertyChanged(nameof(HasSearchRanges));
 
     [RelayCommand]
-    private void SetSearchRange(SearchRange range)
+    private void SetSearchRange(QuickRange range)
     {
-        SearchFrom = range.From;
-        SearchTo = range.To;
+        SearchFrom = QuickRange.Text(range.FromMHz);
+        SearchTo = QuickRange.Text(range.ToMHz);
+    }
+
+    /// <summary>The list from the Edit ranges window: shown at once and saved. Entries that are not valid are left out.</summary>
+    public void SetSearchRanges(IEnumerable<QuickRange> ranges)
+    {
+        var list = QuickRange.Clean(ranges);
+        _settings.SearchRanges = list;
+        SearchRanges = list;
+        _settings.Save();
     }
 
     /// <summary>The deck's "Controls for" buttons: make this radio the one the controls work, as clicking its display does.</summary>
@@ -348,8 +353,9 @@ public sealed partial class MainViewModel : ObservableObject
         }
         RefreshMemories(_groups[_radio]);
         _loading = true;
-        SearchFrom = settings.SearchFromMHz.ToString("0.####", CultureInfo.InvariantCulture);
-        SearchTo = settings.SearchToMHz.ToString("0.####", CultureInfo.InvariantCulture);
+        SearchRanges = settings.SearchRanges = QuickRange.Clean(settings.SearchRanges);
+        SearchFrom = QuickRange.Text(settings.SearchFromMHz);
+        SearchTo = QuickRange.Text(settings.SearchToMHz);
         RefreshAudioDevices(settings.AudioDevice);
         _loading = false;
         foreach (var r in radios) r.SetAudioDevice(SelectedAudioDevice == DefaultDevice ? null : SelectedAudioDevice);

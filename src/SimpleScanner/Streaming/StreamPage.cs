@@ -4,8 +4,8 @@
 namespace SimpleScanner.Streaming;
 
 /// <summary>
-/// The stream server's web page: a card for each radio with a player, what its display says, its signal level and the
-/// calls heard lately. It asks /status twice a second. The text is held back by as much as the player has buffered, so
+/// The stream server's web page: a card for each radio with a player, what its display says, its signal level, the
+/// Scan (Stop), Skip and Avoid buttons, and the calls heard lately. It asks /status twice a second. The text is held back by as much as the player has buffered, so
 /// it changes when the sound it describes is heard, not a few seconds before. Everything from the scanner is put on the
 /// page as text, never as markup.
 /// </summary>
@@ -31,6 +31,10 @@ internal static class StreamPage
   .name { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button { background: #2a2a2a; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 6px 14px; font: inherit; cursor: pointer; min-width: 74px; }
   button.on { background: var(--amber); color: #111; border-color: var(--amber); }
+  button:disabled { color: #666; border-color: #333; background: #222; cursor: default; }
+  .ctl { margin-top: 10px; display: flex; gap: 8px; }
+  .ctl button { flex: 1; min-width: 0; padding: 8px 6px; }
+  .note { color: #e0a060; font-size: 13px; margin-top: 6px; min-height: 0; }
   input[type=range] { width: 90px; accent-color: var(--amber); }
   .lcd { margin-top: 10px; background: #0b0b0b; border-radius: 6px; padding: 10px 12px; min-height: 64px; }
   .title { color: var(--amber); font: 600 17px/1.3 ui-monospace, Menlo, Consolas, monospace; word-break: break-word; }
@@ -83,11 +87,22 @@ function card(r) {
   const bar = el("div", "bar", meter);
   const fill = el("div", "", bar);
   const level = el("span", "", meter, "");
+  const ctl = el("div", "ctl", root);
+  const scan = el("button", "", ctl, "Scan");
+  const skip = el("button", "", ctl, "Skip");
+  const avoid = el("button", "", ctl, "Avoid");
+  scan.title = "Scan the ticked channels of this radio's groups, or stop its scan, search or hunt";
+  skip.title = "Leave the channel the scan has stopped on and carry on; in trunk mode, the call being followed";
+  avoid.title = "Leave the channel the scan has stopped on and keep it out of the scan for a while. Not in Multi Monitor or trunk mode";
+  const note = el("div", "note", root, "");
   el("h2", "", root, "HEARD LATELY");
   const calls = el("table", "", root);
   const none = el("div", "none", root, "Nothing yet.");
-  c = { root, dot, name, vol, play, title, fill, level, calls, none, audio: null, history: [] };
+  c = { root, dot, name, vol, play, title, fill, level, calls, none, scan, skip, avoid, note, noteTimer: 0, busy: false, audio: null, history: [] };
   play.onclick = () => toggle(c, r.path);
+  scan.onclick = () => press(c, r.path, "scan");
+  skip.onclick = () => press(c, r.path, "skip");
+  avoid.onclick = () => press(c, r.path, "avoid");
   vol.oninput = () => { if (c.audio) c.audio.volume = vol.value; };
   cards.set(r.path, c);
   return c;
@@ -111,6 +126,42 @@ function toggle(c, path) {
   c.play.textContent = "Stop";
   c.play.classList.add("on");
   a.play().catch(() => { if (c.audio === a) toggle(c, path); });
+}
+
+// A button: the scanner does it, or says why not. The header marks it as from this page.
+async function press(c, path, action) {
+  if (c.busy) return;
+  c.busy = true;
+  showButtons(c);
+  let message = null;
+  try {
+    const res = await fetch(path + "/" + action, { method: "POST", headers: { "X-SimpleScanner": "1" }, cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    const j = await res.json();
+    if (!j.ok) message = j.message || "The scanner could not do that";
+  } catch (e) {
+    message = "The scanner did not answer";
+  }
+  c.busy = false;
+  say(c, message);
+  refresh();
+}
+
+function say(c, message) {
+  clearTimeout(c.noteTimer);
+  c.note.textContent = message || "";
+  if (message) c.noteTimer = setTimeout(() => { c.note.textContent = ""; }, 5000);
+}
+
+// The buttons follow the scanner at once, not held back with the text: they are for what it is doing now.
+function showButtons(c) {
+  const r = c.now;
+  if (!r) return;
+  c.scan.textContent = r.scanning ? "Stop" : "Scan";
+  c.scan.classList.toggle("on", r.on && r.scanning);
+  c.scan.disabled = c.busy || !r.on;
+  c.skip.disabled = c.busy || !r.on || !r.canSkip;
+  c.avoid.disabled = c.busy || !r.on || !r.canAvoid;
 }
 
 // How far behind the scanner the player is: what it holds but has not played, and a little for the encoder.
@@ -147,6 +198,9 @@ function showCalls(c, r) {
   c.none.style.display = r.calls.length ? "none" : "";
 }
 
+let polling = 0;
+function refresh() { clearTimeout(polling); poll(); }
+
 async function poll() {
   try {
     const res = await fetch("status", { cache: "no-store" });
@@ -158,13 +212,16 @@ async function poll() {
     for (const r of j.radios) {
       const c = card(r);
       c.history.push({ t: now, r });
+      c.now = r;
+      showButtons(c);
       while (c.history.length > 2 && c.history[1].t < now - 30) c.history.shift();
       showCalls(c, r);
     }
   } catch (e) {
     document.getElementById("gone").style.display = "block";
   }
-  setTimeout(poll, 500);
+  clearTimeout(polling);
+  polling = setTimeout(poll, 500);
 }
 
 setInterval(() => { const now = performance.now() / 1000; for (const c of cards.values()) show(c, now); }, 200);

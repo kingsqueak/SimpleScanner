@@ -32,7 +32,7 @@ public sealed class StreamRadio
     private Call? _current;
     private bool _wasOpen;
     private volatile string _title = "", _name;
-    private volatile bool _open, _on;
+    private volatile bool _open, _on, _scanning, _canSkip, _canAvoid;
     private double _level = -140;
 
     public StreamRadio(int number, string name, Mp3Reader read)
@@ -61,6 +61,11 @@ public sealed class StreamRadio
     public bool Open => _open;
     public bool On => _on;
     public double LevelDb => Volatile.Read(ref _level);
+    /// <summary>Scanning, searching or hunting: the page's Scan button reads Stop.</summary>
+    public bool Scanning => _scanning;
+    /// <summary>Whether Skip and Avoid would do anything now, as on the window's own buttons.</summary>
+    public bool CanSkip => _canSkip;
+    public bool CanAvoid => _canAvoid;
     public int Listeners
     {
         get
@@ -110,6 +115,14 @@ public sealed class StreamRadio
             else if (_current is not null && now - _current.End > CallGap) _current = null;
             _wasOpen = open && title.Length > 0;
         }
+    }
+
+    /// <summary>On the window's thread: what the page's buttons can do now.</summary>
+    public void ShowControls(bool scanning, bool canSkip, bool canAvoid)
+    {
+        _scanning = scanning;
+        _canSkip = canSkip;
+        _canAvoid = canAvoid;
     }
 
     /// <summary>On the server's thread: the radio's MP3 since the last call, to every listener.</summary>

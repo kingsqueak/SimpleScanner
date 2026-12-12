@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
 using System.Net.Sockets;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SimpleScanner.RadioReference;
@@ -183,6 +184,7 @@ public sealed partial class MainViewModel
         }
         int kbps = _settings.StreamKbps;
         _server.Radios = [.. RadioList.Select((r, k) => new StreamRadio(k + 1, r.Name, r.ReadStream) { Kbps = kbps })];
+        _server.Control = (number, action) => Dispatcher.UIThread.InvokeAsync(() => StreamControl(number, action)).GetTask();
         UpdateStreamRates();
         StreamRunning = true;
         StreamAddresses = StreamServer.Addresses(_server.Port);
@@ -227,7 +229,43 @@ public sealed partial class MainViewModel
             var r = RadioList[k];
             radios[k].Name = RadioList.Count > 1 ? $"Radio {k + 1} · {r.Name}" : r.Name;
             radios[k].Show(r.IsOn, r.StreamTitle, r.StreamOpen, r.Level, now);
+            radios[k].ShowControls(r.IsScanning, r.CanSkip, r.CanAvoidChannel);
         }
+    }
+
+    /// <summary>
+    /// A button on the web page, for the radio numbered from 1, done as the same button in the window does it.
+    /// Null when done, otherwise what the page says. Multi and Trunk stay in the window.
+    /// </summary>
+    internal string? StreamControl(int number, string action)
+    {
+        if (number < 1 || number > RadioList.Count) return "There is no such radio";
+        var radio = RadioList[number - 1];
+        if (!radio.IsOn) return "The radio is off";
+        string? why = null;
+        switch (action)
+        {
+            case "scan":
+                bool was = radio.IsScanning;
+                ToggleScanFor(radio);
+                if (!was && !radio.IsScanning) why = radio.Status;
+                break;
+            case "skip":
+                if (!radio.CanSkip) why = "Nothing to skip: the radio is not scanning";
+                else radio.SkipChannelCommand.Execute(null);
+                break;
+            case "avoid":
+                if (radio.CanAvoidChannel) radio.AvoidChannelCommand.Execute(null);
+                else why = radio.IsTrunking ? "Not in trunk mode: untick the talkgroup on Trunk instead"
+                    : radio.MultiMonitor && radio.IsScanning ? "In Multi Monitor, each row in the window has its own Avoid"
+                    : "Nothing to avoid: the radio is not scanning";
+                break;
+            default:
+                why = "Unknown button";
+                break;
+        }
+        ShowStreams();      // the page sees the change at its next look
+        return string.IsNullOrEmpty(why) ? null : why;
     }
 
     private void StopStreams()

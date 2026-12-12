@@ -20,9 +20,12 @@ namespace SimpleScanner.Streaming;
 ///                  Icy-MetaData: 1) gets the display's text as the stream's title, once a second when it changes
 ///   /listen.m3u    a playlist of every radio's stream, for a player
 ///   /status        what the page shows, as JSON
+///   POST /radio1/scan, /skip, /avoid   the page's buttons: start or stop the radio's scan, Skip, Avoid. Only with the
+///                  header X-SimpleScanner: 1, which a page from another site cannot send without asking first, and
+///                  this server never says yes; so another site open in the same browser cannot press them.
 ///
 /// With a password set every request needs it (HTTP Basic, any user name). A plain HTTP server of its own on a TCP port,
-/// so it is the same on macOS, Linux and Windows and needs no administrator's rights; only GET and HEAD.
+/// so it is the same on macOS, Linux and Windows and needs no administrator's rights; GET and HEAD, and POST for the buttons.
 /// </summary>
 public sealed class StreamServer : IDisposable
 {
@@ -66,6 +69,16 @@ public sealed class StreamServer : IDisposable
 
     public int Port { get; }
     public bool HasPassword => _password is not null;
+
+    /// <summary>The header the page's buttons send, which only the page itself can.</summary>
+    public const string ControlHeader = "X-SimpleScanner";
+    /// <summary>What the page's buttons ask for: start or stop the scan, Skip, Avoid.</summary>
+    public static readonly string[] Actions = ["scan", "skip", "avoid"];
+    /// <summary>
+    /// Does what the page's buttons ask, given the radio's number (from 1) and the action; answers null when done, or
+    /// what to say on the page. Null: the buttons do nothing.
+    /// </summary>
+    public Func<int, string, Task<string?>>? Control { get; set; }
 
     /// <summary>The radios served, in order: /radio1 is the first. May be replaced at any time.</summary>
     public IReadOnlyList<StreamRadio> Radios
@@ -163,9 +176,9 @@ public sealed class StreamServer : IDisposable
                 return;
             }
             bool head = req.Method == "HEAD";
-            if (req.Method is not ("GET" or "HEAD"))
+            if (req.Method is not ("GET" or "HEAD" or "POST"))
             {
-                await SendAsync(net, 405, "Method Not Allowed", "text/plain", "Only GET\n"u8.ToArray(), false);
+                await SendAsync(net, 405, "Method Not Allowed", "text/plain", "Only GET and POST\n"u8.ToArray(), false);
                 return;
             }
             if (!Allowed(req))
@@ -176,7 +189,9 @@ public sealed class StreamServer : IDisposable
                 return;
             }
             string path = req.Path.Split('?', 2)[0];
-            if (path is "/" or "/index.html")
+            if (req.Method == "POST")
+                await ControlAsync(net, path, req);
+            else if (path is "/" or "/index.html")
                 await SendAsync(net, 200, "OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(StreamPage.Html), head);
             else if (path == "/status")
                 await SendAsync(net, 200, "OK", "application/json", StatusJson(), head);
@@ -188,6 +203,32 @@ public sealed class StreamServer : IDisposable
                 await SendAsync(net, 404, "Not Found", "text/plain", "Not found\n"u8.ToArray(), head);
         }
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    // A button on the page: /radioN/action, done on the window's thread.
+    private async Task ControlAsync(NetworkStream net, string path, Request req)
+    {
+        int slash = path.LastIndexOf('/');
+        string action = path[(slash + 1)..].ToLowerInvariant();
+        if (slash <= 0 || !Actions.Contains(action) || FindRadio(path[..slash]) is not { } radio)
+        {
+            await SendAsync(net, 404, "Not Found", "text/plain", "Not found\n"u8.ToArray(), false);
+            return;
+        }
+        if (!req.Headers.TryGetValue(ControlHeader, out var mark) || mark != "1")
+        {
+            await SendAsync(net, 403, "Forbidden", "text/plain", "Only from the scanner's own page\n"u8.ToArray(), false);
+            return;
+        }
+        string? why;
+        if (Control is not { } control) why = "The scanner cannot be worked from here";
+        else
+        {
+            // The window does it; if it does not answer (closing, for one), the page is told rather than kept waiting.
+            try { why = await control(radio.Number, action).WaitAsync(TimeSpan.FromSeconds(5), _stop.Token); }
+            catch (Exception e) when (e is not OperationCanceledException) { why = "The scanner could not do that"; }
+        }
+        await SendAsync(net, 200, "OK", "application/json", JsonSerializer.SerializeToUtf8Bytes(new { ok = why is null, message = why }), false);
     }
 
     private StreamRadio? FindRadio(string path)
@@ -367,6 +408,9 @@ public sealed class StreamServer : IDisposable
             title = r.Title,
             open = r.Open,
             level = Math.Round(r.LevelDb, 1),
+            scanning = r.Scanning,
+            canSkip = r.CanSkip,
+            canAvoid = r.CanAvoid,
             listeners = r.Listeners,
             calls = r.Calls.Select(c => new
             {

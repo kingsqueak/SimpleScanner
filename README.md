@@ -57,7 +57,8 @@ talkgroups and the recent calls with what became of each.
   your county's RadioReference listings, fetched into the hunter's own file, say whose they may be
 - Listening from another device: a built-in stream server (off until switched on) serves each
   radio's sound as MP3 on your network, with a web page showing what each radio is receiving, its
-  level and the calls heard lately, and stream titles for players such as VLC
+  level and the calls heard lately, with Scan/Stop, Skip and Avoid for each radio, and stream titles
+  for players such as VLC
 - Feeds to a server: send any radio to an Icecast server or to your Broadcastify feed (Broadcastify's
   16 kbps format fixed for you), with titles, reconnecting by itself
 - Several radios at once, each with its own display, groups and scan (see "Several radios" below)

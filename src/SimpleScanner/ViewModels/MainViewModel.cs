@@ -889,9 +889,11 @@ public sealed partial class MainViewModel : ObservableObject
     /// whose groups have channels in common both scan them.
     /// </summary>
     [RelayCommand]
-    private void ToggleScan()
+    private void ToggleScan() => ToggleScanFor(Radio);
+
+    /// <summary>Start or stop a radio's scan, whichever radio the controls are working (the web page's Scan button).</summary>
+    internal void ToggleScanFor(RadioViewModel radio)
     {
-        var radio = Radio;
         if (radio.IsScanning)
         {
             radio.StopScan();
@@ -904,7 +906,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         if (ScanListOf(radio) is not (var members, var list))
         {
-            radio.Status = SelectedGroups.Count == 0 ? "No groups are ticked: tick one or more on Groups"
+            radio.Status = GroupsOf(radio).Count == 0 ? "No groups are ticked: tick one or more on Groups"
                 : "No channels are ticked for scanning in the groups shown";
             return;
         }

@@ -16,6 +16,61 @@ public class IndependentScanTests
     private static MemoryChannel Ch(string name, double mhz, string group) => new() { Name = name, FrequencyHz = mhz * 1e6, Groups = [group] };
 
     [Fact]
+    public async Task TheWebPageWorksTheRadioItNamesAndLeavesTheSelectionAlone()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"ss-ind-settings-{Guid.NewGuid():N}.json");
+        string db = Path.Combine(Path.GetTempPath(), $"ss-ind-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new MemoryStore(db);
+            store.Channels.AddRange([Ch("Air 1", 120, "Air"), Ch("Fire 1", 150, "Fire")]);
+            store.Save();
+            var settings = Settings.Load(path);
+            settings.Entry("A").Groups = ["Air", "Fire"];
+            settings.Entry("B").Groups = [];
+            settings.Entry("B").NoGroups = true;
+            static Receiver Rx(string serial) => new(new FakeSource { Serial = serial }, playAudio: false, sampleRate: 2.4e6);
+            var rxA = Rx("A");
+            var rxB = Rx("B");
+            using (rxA)
+            using (rxB)
+            {
+                var main = new MainViewModel(settings, [rxA, rxB], MemoryStore.Load(db));
+                var (a, b) = (main.RadioList[0], main.RadioList[1]);
+                Assert.Equal("The radio is off", main.StreamControl(1, "scan"));
+                Assert.Equal("There is no such radio", main.StreamControl(3, "scan"));
+                await main.StartAll();
+                main.Select(b);
+
+                // Radio 1 scans from the page while radio 2 stays the one the window works.
+                Assert.Contains("Nothing to skip", main.StreamControl(1, "skip"));
+                Assert.Null(main.StreamControl(1, "scan"));
+                Assert.True(rxA.Scanning);
+                Assert.Equal(2, rxA.ScanWindows);
+                Assert.Same(b, main.Radio);
+                Assert.Null(main.StreamControl(1, "skip"));
+                Assert.Null(main.StreamControl(1, "avoid"));
+
+                // Multi Monitor: Avoid is on each row in the window, not on the page.
+                a.MultiMonitor = true;
+                Assert.Contains("Multi Monitor", main.StreamControl(1, "avoid"));
+                Assert.Null(main.StreamControl(1, "scan"));
+                Assert.False(rxA.Scanning);
+
+                // A radio with no groups ticked says why it did not start.
+                Assert.Contains("No groups are ticked", main.StreamControl(2, "scan"));
+                Assert.False(rxB.Scanning);
+                main.Shutdown();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(db);
+        }
+    }
+
+    [Fact]
     public async Task EachRadioScansAllOfItsOwnGroupsWhateverTheOtherScans()
     {
         string path = Path.Combine(Path.GetTempPath(), $"ss-ind-settings-{Guid.NewGuid():N}.json");

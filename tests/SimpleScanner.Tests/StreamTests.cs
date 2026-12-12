@@ -271,6 +271,52 @@ public class StreamTests
     }
 
     [Fact]
+    public async Task TheButtonsNeedThePagesOwnHeaderAndAskTheWindow()
+    {
+        using var s = new Served("s3cret");
+        var asked = new List<(int, string)>();
+        string? answer = null;
+        s.Server.Control = (n, action) => { asked.Add((n, action)); return Task.FromResult(answer); };
+        var auth = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes("me:s3cret")));
+        HttpRequestMessage Post(string path, bool mark = true, bool password = true)
+        {
+            var m = new HttpRequestMessage(HttpMethod.Post, path);
+            if (mark) m.Headers.Add(StreamServer.ControlHeader, "1");
+            if (password) m.Headers.Authorization = auth;
+            return m;
+        }
+
+        // Without the password, or from somewhere other than the page (no header): nothing is done.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await s.Http.SendAsync(Post("/radio1/skip", password: false))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(Post("/radio1/skip", mark: false))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await s.Http.SendAsync(Post("/radio1/trunk"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await s.Http.SendAsync(Post("/radio9/scan"))).StatusCode);
+        Assert.Empty(asked);
+
+        var done = await s.Http.SendAsync(Post("/radio1/skip"));
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        using (var j = JsonDocument.Parse(await done.Content.ReadAsStringAsync()))
+            Assert.True(j.RootElement.GetProperty("ok").GetBoolean());
+        answer = "The radio is off";
+        using (var j = JsonDocument.Parse(await (await s.Http.SendAsync(Post("/radio1/scan"))).Content.ReadAsStringAsync()))
+        {
+            Assert.False(j.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal("The radio is off", j.RootElement.GetProperty("message").GetString());
+        }
+        Assert.Equal([(1, "skip"), (1, "scan")], asked);
+
+        // What the buttons can do is in the status.
+        s.Radio.ShowControls(scanning: true, canSkip: true, canAvoid: false);
+        var get = new HttpRequestMessage(HttpMethod.Get, "/status");
+        get.Headers.Authorization = auth;
+        using var status = JsonDocument.Parse(await (await s.Http.SendAsync(get)).Content.ReadAsStringAsync());
+        var r = status.RootElement.GetProperty("radios")[0];
+        Assert.True(r.GetProperty("scanning").GetBoolean());
+        Assert.True(r.GetProperty("canSkip").GetBoolean());
+        Assert.False(r.GetProperty("canAvoid").GetBoolean());
+    }
+
+    [Fact]
     public async Task APasswordIsAskedForAndAnyUserNameDoes()
     {
         using var s = new Served("s3cret");

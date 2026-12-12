@@ -428,7 +428,9 @@ SimpleScanner can serve each radio's sound on your network, with what it is rece
 ## The page
 
 - A card for each radio, with **Listen** to hear it, its own volume, what its display says (the channel's name, the agency and the frequency; in trunk mode the talkgroup and the system), its signal level, and the calls heard lately with the time and how long each lasted.
-- The text changes as the sound it describes is heard: it is held back by as much as the browser has buffered, a few seconds.
+- **Scan** (**Stop** while it scans, searches or hunts), **Skip** and **Avoid** work that radio as the same buttons in the window do: Scan scans the ticked channels of that radio's groups. Skip and Avoid are grey when there is nothing to leave; Avoid is not used in Multi Monitor (each row in the window has its own) or in trunk mode. **Multi** and **Trunk** are set in the window only.
+- Anyone who can open the page can press these buttons: set a password if others share your network.
+- The text changes as the sound it describes is heard: it is held back by as much as the browser has buffered, a few seconds. The buttons follow the scanner at once.
 - A phone's browser may stop playing when its screen locks. A player app (such as VLC) keeps going.
 
 ## In a player

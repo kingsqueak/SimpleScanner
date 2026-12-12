@@ -21,7 +21,7 @@ public class ToneSquelchTests
     }
 
     // A transmission's deviation in Hz, sample by sample: a CTCSS tone of this many hertz (or none), and speech.
-    private static float[] CtcssSignal(double toneHz, double seconds, double toneDevHz = 500, bool speech = true, int seed = 1)
+    internal static float[] CtcssSignal(double toneHz, double seconds, double toneDevHz = 500, bool speech = true, int seed = 1)
     {
         var rng = new Random(seed);
         var x = new float[(int)(seconds * Rate)];
@@ -298,7 +298,7 @@ public class ToneSquelchTests
     }
 
     // What a carrier's FM is made from: deviation at 24 kHz in units of 2500 Hz, two seconds of it, sent over and over.
-    private static float[] Deviation(float[] hzAt48k)
+    internal static float[] Deviation(float[] hzAt48k)
     {
         var d = new float[hzAt48k.Length / 2];
         for (int i = 0; i < d.Length; i++) d[i] = hzAt48k[2 * i] / 2500;

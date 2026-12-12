@@ -300,6 +300,62 @@ public partial class MainWindow : Window
     }
 
     private HelpWindow? _help;
+    private HuntLogWindow? _huntLog;
+
+    private void OnOpenHuntLog(object? sender, RoutedEventArgs e) => OpenHuntLog();
+
+    /// <summary>Open the Signal Hunter's log, or bring it forward if it is already open.</summary>
+    public void OpenHuntLog()
+    {
+        if (DataContext is not MainViewModel main) return;
+        if (_huntLog is not null)
+        {
+            _huntLog.Activate();
+            return;
+        }
+        var vm = new HuntLogViewModel(main.Hunts, main.Store, main.TuneToHit, main.MemoriesEdited);
+        _huntLog = new HuntLogWindow { DataContext = vm };
+        var log = _huntLog;
+        vm.FillRequested += () => OpenRrFill(main, log);
+        vm.LookUpRequested += async (page, mhz) =>
+        {
+            try
+            {
+                if (log.Clipboard is { } clipboard) await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, mhz);
+                await log.Launcher.LaunchUriAsync(new Uri(page));
+            }
+            catch (Exception e) { vm.Status = "The browser could not be opened: " + e.Message; }
+        };
+        _huntLog.Closed += (_, _) =>
+        {
+            _rrFill?.Close();
+            _huntLog = null;
+        };
+        _huntLog.Show(this);
+    }
+
+    private RrFillWindow? _rrFill;
+
+    /// <summary>Open the hunter's fill-in from RadioReference over its log, or bring it forward.</summary>
+    private void OpenRrFill(MainViewModel main, Window owner)
+    {
+        if (_rrFill is not null)
+        {
+            _rrFill.Activate();
+            return;
+        }
+        var cache = new RrCache();
+        var client = new RrClient(cache);
+        var vm = new RrFillViewModel(main.Hunts, client, main.Settings, main.SaveSettings);
+        _rrFill = new RrFillWindow { DataContext = vm };
+        _rrFill.Closed += (_, _) =>
+        {
+            client.Dispose();
+            cache.Dispose();
+            _rrFill = null;
+        };
+        _rrFill.Show(owner);
+    }
 
     /// <summary>Open the Help, or bring it forward if it is already open; at this section, when one is named.</summary>
     public void OpenHelp(string? section = null)

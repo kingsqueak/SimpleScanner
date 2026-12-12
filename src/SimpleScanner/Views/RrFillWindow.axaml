@@ -1,0 +1,49 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 KC2RGW Chris -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleScanner.ViewModels"
+        x:Class="SimpleScanner.Views.RrFillWindow"
+        x:DataType="vm:RrFillViewModel"
+        Icon="avares://SimpleScanner/Assets/icon.png"
+        Title="Fill in from RadioReference" Width="560" Height="560" MinWidth="440" MinHeight="380"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="12">
+    <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,8">
+      <TextBlock Classes="label" TextWrapping="Wrap"
+                 Text="Fetches the conventional frequencies of the counties ticked (their own lists and the agencies listed in them) into the hunter's file, so that the log can say whose a frequency heard may be. Nothing goes into your stored channels until you save a frequency from the log." />
+      <TextBlock Text="{Binding KeptText}" Classes="label" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <Border DockPanel.Dock="Bottom" Classes="card" Padding="10" Margin="0,8,0,0">
+      <StackPanel Spacing="8">
+        <WrapPanel ItemSpacing="6" LineSpacing="6">
+          <TextBlock Text="At most" Classes="label" VerticalAlignment="Center" />
+          <NumericUpDown Value="{Binding Limit}" Minimum="10" Maximum="5000" Increment="50" FormatString="0" Width="130"
+                         ToolTip.Tip="The most requests one fetch makes of RadioReference. A county takes one for each of its lists and agencies; what was fetched in the last week costs none." />
+          <TextBlock Text="requests" Classes="label" VerticalAlignment="Center" />
+          <Button Classes="seg" Content="{Binding FetchText}" Margin="12,0,0,0" MinWidth="80" Command="{Binding FetchCommand}"
+                  IsEnabled="{Binding Ready}" ToolTip.Tip="Fetch the counties ticked, or stop" />
+          <Button Classes="seg" Content="Forget" Margin="0" Command="{Binding ForgetCommand}" IsEnabled="{Binding !Busy}"
+                  ToolTip.Tip="Take out of the hunter's file what was fetched for the counties ticked" />
+        </WrapPanel>
+        <ProgressBar Value="{Binding Progress}" Minimum="0" Maximum="1" IsVisible="{Binding Busy}" />
+        <TextBlock Text="{Binding ProgressText}" Classes="label" TextWrapping="Wrap" IsVisible="{Binding Busy}" />
+        <TextBlock Text="{Binding Status}" Classes="label" TextWrapping="Wrap"
+                   IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </StackPanel>
+    </Border>
+
+    <TextBox DockPanel.Dock="Top" Text="{Binding Filter}" PlaceholderText="Find a county" Margin="0,0,0,6" IsEnabled="{Binding Ready}" />
+    <ListBox ItemsSource="{Binding Shown}" IsEnabled="{Binding !Busy}">
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="vm:RrCountyChoice">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Right" Text="{Binding Kept}" Classes="label" VerticalAlignment="Center" Margin="8,0,0,0" />
+            <CheckBox IsChecked="{Binding IsOn}" Content="{Binding Title}" />
+          </DockPanel>
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+  </DockPanel>
+</Window>

@@ -3,6 +3,7 @@
 
 using SimpleScanner.Digital;
 using SimpleScanner.Dsp;
+using SimpleScanner.Hunter;
 using SimpleScanner.Radio;
 using SimpleScanner.Trunk;
 
@@ -94,6 +95,19 @@ public interface IReceiver : IDisposable
     void SetTrunkFilter(TrunkFilter filter);
     /// <summary>The trunk engine as it stands, with its recent calls; null outside trunk mode.</summary>
     TrunkStatus? Trunk { get; }
+
+    /// <summary>
+    /// Signal Hunter: a scan reports every channel it stops on, when the stop is over (<see cref="TakeHits"/>), and
+    /// decodes CTCSS and DCS meanwhile whether or not TSQL is on.
+    /// </summary>
+    bool LogHits { get; set; }
+    /// <summary>
+    /// Signal Hunter's hunt: the next scan only finds and moves on, silent, one channel at a time, staying on a signal only
+    /// until it is clear what it is. Set it before <see cref="StartScan"/>.
+    /// </summary>
+    bool Hunting { get; set; }
+    /// <summary>The hits reported since the last call, oldest first.</summary>
+    IReadOnlyList<SignalHit> TakeHits();
 
     /// <summary>Blocks of samples thrown away because the processing had fallen behind (since the start).</summary>
     long DroppedBlocks { get; }

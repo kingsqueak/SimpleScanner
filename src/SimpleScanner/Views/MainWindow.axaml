@@ -512,7 +512,8 @@
       <!-- SEARCH: look through a range for anything active -->
       <TabItem Header="Search">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-          <Border Classes="card" Margin="0,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" MaxWidth="760">
+          <StackPanel Spacing="10" Margin="0,10,0,0">
+          <Border Classes="card" HorizontalAlignment="Left" VerticalAlignment="Top" MaxWidth="760">
             <StackPanel Spacing="10">
               <TextBlock Classes="head" Text="SEARCH A RANGE" />
               <WrapPanel ItemSpacing="8" LineSpacing="8">
@@ -556,8 +557,49 @@
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
               </StackPanel>
+              <!-- The Signal Hunter's log of what searches find -->
+              <WrapPanel ItemSpacing="8" LineSpacing="6">
+                <CheckBox IsChecked="{Binding LogSearchHits}" Content="Log what it finds" Margin="0"
+                          ToolTip.Tip="Signal Hunter: every frequency the search stops on that is not among your stored channels or trunked systems goes in a log, with the tone, code or digital format heard. A stored frequency heard with a tone or NAC none of its channels has is logged too, marked." />
+                <Button Classes="seg" Content="{Binding HitsText}" Click="OnOpenHuntLog" Margin="0"
+                        ToolTip.Tip="What searches and hunts have found: look it over, tune to it, ignore it, or save it to a group" />
+              </WrapPanel>
             </StackPanel>
           </Border>
+
+          <!-- HUNT: the Signal Hunter's silent hunt through the ranges ticked -->
+          <Border Classes="card" HorizontalAlignment="Left" VerticalAlignment="Top" MaxWidth="760">
+            <StackPanel Spacing="10">
+              <TextBlock Classes="head" Text="SIGNAL HUNTER" />
+              <TextBlock Classes="label" TextWrapping="Wrap"
+                         Text="A silent hunt: it stops on each signal only long enough to tell what it is (its tone, code or digital format), logs it and moves on, coming back to it later. Your stored frequencies without a tone are passed by." />
+              <StackPanel Spacing="6">
+                <TextBlock Text="Hunt in" Classes="label" />
+                <ItemsControl ItemsSource="{Binding HuntRanges}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel ItemSpacing="6" LineSpacing="6" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:HuntRangeChoice">
+                      <Button Classes="seg" Classes.lit="{Binding IsOn}" Margin="0" Content="{Binding Range.Label}"
+                              Command="{Binding ToggleCommand}" ToolTip.Tip="Hunt in this range, or not: several can be ticked" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding HuntPlanText}" Classes="label" TextWrapping="Wrap" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Button Classes="seg big" Classes.lit="{Binding Radio.IsHunting}" Content="{Binding Radio.HuntText}" Command="{Binding ToggleHuntCommand}"
+                        MinWidth="104" FontWeight="SemiBold"
+                        ToolTip.Tip="Hunt with the radio selected, or stop its hunt. Each radio hunts on its own: one can hunt while another scans. Multi Monitor rests while it hunts." />
+                <Button Classes="seg big" Content="{Binding HitsText}" Click="OnOpenHuntLog"
+                        ToolTip.Tip="What searches and hunts have found" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          </StackPanel>
         </ScrollViewer>
       </TabItem>
 

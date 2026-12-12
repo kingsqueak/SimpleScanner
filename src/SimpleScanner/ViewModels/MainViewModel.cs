@@ -261,7 +261,14 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private IReadOnlyList<QuickRange> _searchRanges = [];
     /// <summary>There is at least one quick range: otherwise the tab says how to add one.</summary>
     public bool HasSearchRanges => SearchRanges.Count > 0;
-    partial void OnSearchRangesChanged(IReadOnlyList<QuickRange> value) => OnPropertyChanged(nameof(HasSearchRanges));
+    partial void OnSearchRangesChanged(IReadOnlyList<QuickRange> value)
+    {
+        OnPropertyChanged(nameof(HasSearchRanges));
+        // The hunt's choices follow the list, ticked as they were by name.
+        if (HuntRanges is null) return;
+        MakeHuntRanges(HuntRanges.Where(c => c.IsOn).Select(c => c.Range.Label).ToList());
+        HuntRangesTicked();             // a range taken out or renamed is no longer among those ticked
+    }
 
     [RelayCommand]
     private void SetSearchRange(QuickRange range)
@@ -322,7 +329,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             r.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName is nameof(RadioViewModel.IsScanning) or nameof(RadioViewModel.IsSearching)) ScanStateChanged();
+                if (e.PropertyName is nameof(RadioViewModel.IsScanning) or nameof(RadioViewModel.IsSearching) or nameof(RadioViewModel.IsHunting)) ScanStateChanged();
                 else if (e.PropertyName is nameof(RadioViewModel.FrequencyHz) && r == _radio) MarkTuned();
                 else if (e.PropertyName is nameof(RadioViewModel.Name)) OnPropertyChanged(nameof(GroupsTitle));
                 else if (e.PropertyName is nameof(RadioViewModel.IsOn)) MarkInUse();
@@ -356,6 +363,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
         foreach (var r in radios)
         {
+            r.HitHeard = OnHit;
             r.SetShaping(Sound.Shaping);
             r.SetAvoidTime(_selectedAvoidTime);
             r.SetResumeTime(_selectedResumeTime);
@@ -366,10 +374,13 @@ public sealed partial class MainViewModel : ObservableObject
         SearchRanges = settings.SearchRanges = QuickRange.Clean(settings.SearchRanges);
         SearchFrom = QuickRange.Text(settings.SearchFromMHz);
         SearchTo = QuickRange.Text(settings.SearchToMHz);
+        LogSearchHits = settings.HuntLogSearch;
+        MakeHuntRanges(settings.HuntRanges);
         RefreshAudioDevices(settings.AudioDevice);
         _loading = false;
         foreach (var r in radios) r.SetAudioDevice(SelectedAudioDevice == DefaultDevice ? null : SelectedAudioDevice);
 
+        OpenHuntsIfKept();
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => Tick());
         _timer.Start();
     }
@@ -706,6 +717,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void SaveSettings() => _settings.Save();
 
+    /// <summary>The settings themselves, for windows that keep a few of their own there (the hunter's fill-in).</summary>
+    internal Settings Settings => _settings;
+
     /// <summary>The channel editor has changed the stored channels: show them again.</summary>
     public void MemoriesEdited()
     {
@@ -841,24 +855,12 @@ public sealed partial class MainViewModel : ObservableObject
             radio.Status = "Start the radio first";
             return;
         }
-        var list = new List<ScanChannel>();
-        for (double f = lo; f <= hi + 1 && list.Count < 40000;)
-        {
-            // Channels sit on whole multiples of the step (154.935 MHz is 20658 x 7.5 kHz), so the
-            // raster is counted from zero, not from where the search happens to start.
-            var band = BandPlan.Find(f);
-            double step = radio.SelectedStep.Value > 0 ? radio.SelectedStep.Value : band.StepHz;
-            double channel = Math.Ceiling(f / step - 1e-6) * step;
-            if (channel > hi + 1) break;
-            band = BandPlan.Find(channel);
-            if (!band.Blocked) list.Add(new ScanChannel("", Math.Round(channel / 10) * 10, band.Mode, band.BandwidthHz));
-            f = channel + step;
-        }
+        var list = Hunter.HuntList.Raster(lo, hi, radio.SelectedStep.Value);
         if (list.Count == 0) return;
         _settings.SearchFromMHz = lo / 1e6;
         _settings.SearchToMHz = hi / 1e6;
         _dirty = true;
-        radio.StartSearch(list);
+        radio.StartSearch(list, LogSearchHits);
     }
 
     private static bool TryMHz(string text, out double hz)
@@ -872,7 +874,7 @@ public sealed partial class MainViewModel : ObservableObject
     // starts again only the scans whose list it changes.
     private readonly Dictionary<RadioViewModel, List<ScanChannel>> _scanLists = [];
 
-    private IEnumerable<RadioViewModel> Scanners => RadioList.Where(r => r.IsOn && r.IsScanning && !r.IsSearching);
+    private IEnumerable<RadioViewModel> Scanners => RadioList.Where(r => r.IsOn && r.IsScanning && !r.IsSearching && !r.IsHunting);
 
     /// <summary>
     /// Scan the ticked channels of the selected radio's groups with that radio, or stop its scan (or its
@@ -1075,6 +1077,17 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _timer.Stop();
         Save();
-        foreach (var r in RadioList) r.Dispose();
+        // A search that logs: its last stop is a hit, to be kept before the radios go. A helper's comes with its next
+        // status, a twentieth of a second later.
+        bool waiting = false;
+        foreach (var r in RadioList) waiting |= r.EndHits();
+        if (waiting) Thread.Sleep(200);
+        foreach (var r in RadioList)
+        {
+            r.TakeHits();
+            r.Dispose();
+            r.TakeHits();
+        }
+        _hunts?.Dispose();
     }
 }

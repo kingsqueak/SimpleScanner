@@ -919,4 +919,325 @@ public class RadioReferenceTests
 
     private static string TrunkPath(TrunkStore store) =>
         (string)typeof(TrunkStore).GetField("_path", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(store)!;
+
+    // ---- the Signal Hunter's fill-in ----------------------------------------------------------
+
+    private static SimpleScanner.Hunter.SignalHit Heard(double mhz, ToneCode? code = null, string? digital = null) =>
+        new(mhz * 1e6, Mode.Nfm, BandPlan.NfmNarrow, DateTime.UtcNow, 3, 2, -70, code, digital);
+
+    private static string HunterFile() => Path.Combine(Path.GetTempPath(), $"ss-hunter-rr-{Guid.NewGuid():N}.db");
+
+    [Fact]
+    public async Task A_county_is_fetched_whole_for_the_hunter_with_its_agencies_lists_and_places()
+    {
+        var (client, service) = Signed();
+        using (client)
+        {
+            var fill = await SimpleScanner.Hunter.RrFill.CountyAsync(client, 1766, "NH", limit: 100);
+            Assert.True(fill.Complete);
+            Assert.Equal("Hillsborough County, NH", fill.County);
+            Assert.Equal(5, fill.Lists);
+            Assert.Equal(8, fill.Entries.Count);
+            var manch = fill.Entries.Single(e => e.Freq.Id == 2);
+            Assert.Equal(("Manchester", "Manchester, NH"), (manch.Agency, manch.Location));
+            Assert.Equal("PL 136.5", manch.Code);
+            Assert.Equal("Manchester: Manch PD 2 · 136.5 PL · FMN", manch.Text);
+            var tower = fill.Entries.Single(e => e.Freq.Id == 4);
+            Assert.Equal("Hillsborough County, NH", tower.Location);
+            // An agency's lists carry its name, and the county as their place.
+            var troop = fill.Entries.Single(e => e.Freq.Id == 6);
+            Assert.Equal("County Sheriff - Troop A", troop.Agency);
+            Assert.Equal(1, service.Count("getCountyInfo"));
+            Assert.Equal(1, service.Count("getAgencyInfo"));
+            Assert.Equal(5, service.Count("getSubcatFreqs"));
+        }
+    }
+
+    [Fact]
+    public async Task The_request_limit_stops_a_fetch_and_a_second_one_carries_on_for_only_what_is_missing()
+    {
+        var (client, service) = Signed();
+        using (client)
+        {
+            var first = await SimpleScanner.Hunter.RrFill.CountyAsync(client, 1766, "NH", limit: 3);
+            Assert.False(first.Complete);
+            // The county, its first list, and the name of that list's mode (asked for by number): three requests.
+            Assert.Equal(1, first.ListsFetched);
+            Assert.Equal(["getCountyInfo", "getSubcatFreqs", "getMode"], service.Asked.Select(a => a.Call));
+            var second = await SimpleScanner.Hunter.RrFill.CountyAsync(client, 1766, "NH", limit: 100);
+            Assert.True(second.Complete);
+            // The two county lists not fetched yet, then the agency and its two lists; the rest was kept.
+            Assert.Equal(["getSubcatFreqs", "getSubcatFreqs", "getAgencyInfo", "getSubcatFreqs", "getSubcatFreqs"],
+                service.Asked.Skip(3).Select(a => a.Call).Where(c => c != "getTag" && c != "getMode"));
+            Assert.Equal(5, second.ListsFetched);
+        }
+    }
+
+    [Fact]
+    public async Task The_log_matches_a_hit_to_the_likeliest_entry_keeps_them_and_forgets_a_county()
+    {
+        var (client, _) = Signed();
+        string file = HunterFile();
+        try
+        {
+            using (client)
+            using (var log = new SimpleScanner.Hunter.HuntStore(file) { RrHome = 1766 })
+            {
+                var heard = log.Record(Heard(460.1, ToneCode.Parse("PL 136.5")), "A");
+                var other = log.Record(Heard(155.5), "A");
+                Assert.Null(heard.RrMatch);
+                var fill = await SimpleScanner.Hunter.RrFill.CountyAsync(client, 1766, "NH", limit: 100);
+                // A second entry on 460.100, with another tone, fetched for a neighbour: the one with the tone heard comes first.
+                var rival = fill.Entries.Single(e => e.Freq.Id == 2) with { CountyId = 1767, County = "Merrimack County, NH", Agency = "Concord",
+                    Freq = fill.Entries.Single(e => e.Freq.Id == 2).Freq with { Id = 99, Tone = "100.0 PL", Alpha = "Concord PD" } };
+                log.KeepRr(fill);
+                log.KeepRr(new SimpleScanner.Hunter.RrFillResult(1767, "Merrimack County, NH", [rival], true, 1, 1));
+                var matches = log.RrMatches(heard);
+                Assert.Equal([2, 99], matches.Select(m => m.Freq.Id));
+                Assert.Equal("Manchester: Manch PD 2 · 136.5 PL · FMN (+1 more)", heard.RrMatch);
+                Assert.Null(other.RrMatch);
+                // A hit heard after the fetch is matched as it is logged.
+                var dmr = log.Record(Heard(464.925, digital: "DMR"), "B");
+                Assert.StartsWith("Nashua", dmr.RrMatch);
+                Assert.Equal(9, log.RrCount);
+                log.Flush();
+            }
+            using (var again = new SimpleScanner.Hunter.HuntStore(file) { RrHome = 1766 })
+            {
+                Assert.Equal(9, again.RrCount);
+                Assert.Equal(2, again.RrCounties.Count);
+                var heard = again.Find(460.1e6)!;
+                Assert.Equal(2, again.RrMatches(heard).Count);
+                again.ForgetRr(1767);
+                Assert.Equal("Manchester: Manch PD 2 · 136.5 PL · FMN", heard.RrMatch);
+                again.Flush();
+            }
+            using (var last = new SimpleScanner.Hunter.HuntStore(file))
+                Assert.Equal(8, last.RrCount);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task Saving_a_matched_frequency_stores_RadioReferences_entry_once()
+    {
+        var (client, _) = Signed();
+        string file = HunterFile();
+        var store = Store();
+        try
+        {
+            using (client)
+            using (var log = new SimpleScanner.Hunter.HuntStore(file))
+            {
+                log.KeepRr(await SimpleScanner.Hunter.RrFill.CountyAsync(client, 1766, "NH", limit: 100));
+                var heard = log.Record(Heard(460.1, ToneCode.Parse("PL 136.5")), "A");
+                var plain = log.Record(Heard(155.5), "A");
+                using var vm = new HuntLogViewModel(log, store) { Show = new HitShow("all", _ => true) };
+                vm.Selected = [.. vm.Rows.Where(r => r.Hit == heard)];
+                Assert.True(vm.HasMatches);
+                Assert.False(vm.CanLookUp);
+                vm.SaveGroup = "Found";
+                vm.SaveCommand.Execute(null);
+                var saved = Assert.Single(store.Channels);
+                Assert.Equal(("Manch PD 2", "rr:2", "Manchester", "136.5 PL"), (saved.Name, saved.ImportKey, saved.Agency, saved.Tone));
+                Assert.Equal(["Found"], saved.Groups);
+                // Again, to another group: the same channel joins it.
+                vm.SaveGroup = "Later";
+                vm.SaveCommand.Execute(null);
+                Assert.Single(store.Channels);
+                Assert.Equal(["Found", "Later"], saved.Groups);
+                // Without a match it is saved as heard, and can be looked up by hand.
+                string? page = null, copied = null;
+                vm.LookUpRequested += (p, c) => (page, copied) = (p, c);
+                vm.Selected = [.. vm.Rows.Where(r => r.Hit == plain)];
+                Assert.True(vm.CanLookUp);
+                vm.LookUpCommand.Execute(null);
+                Assert.Equal(("https://www.radioreference.com/db/browse/", "155.5000"), (page, copied));
+                vm.SaveCommand.Execute(null);
+                Assert.Equal(2, store.Channels.Count);
+                Assert.StartsWith("hunter:", store.Channels[1].ImportKey);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task The_fill_in_window_signs_in_with_the_kept_account_lists_the_state_and_fetches_what_is_ticked()
+    {
+        var service = new Service { Answer = Answer };
+        using var client = new RrClient(new RrCache(":memory:"), service);
+        string file = HunterFile();
+        var logins = new MemoryLogins();
+        var settings = new Settings { RadioReference = new Settings.RrPlace { Username = "listener1", Country = 1, State = 33, County = 1766 } };
+        try
+        {
+            using var log = new SimpleScanner.Hunter.HuntStore(file);
+            // No password kept: it says where to sign in, and fetches nothing.
+            var vm = new RrFillViewModel(log, client, settings, findKey: () => "the-key", logins: logins);
+            await vm.OpenAsync();
+            Assert.False(vm.Ready);
+            Assert.Contains("RadioReference window", vm.Status);
+            Assert.Empty(service.Asked);
+
+            logins.Keep("listener1", "right");
+            vm = new RrFillViewModel(log, client, settings, findKey: () => "the-key", logins: logins);
+            await vm.OpenAsync();
+            Assert.True(vm.Ready);
+            Assert.Equal(["Hillsborough (home)", "Merrimack"], vm.Counties.Select(c => c.Title));
+            Assert.Equal([true, false], vm.Counties.Select(c => c.IsOn));
+            Assert.Equal(1766, log.RrHome);
+            vm.Filter = "merr";
+            Assert.Equal(["Merrimack"], vm.Shown.Select(c => c.Name));
+
+            await vm.FetchCommand.ExecuteAsync(null);
+            Assert.Equal(8, log.RrCount);
+            Assert.StartsWith("Done:", vm.Status);
+            Assert.StartsWith("8 frequencies", vm.Counties[0].Kept);
+            Assert.Contains("Hillsborough County, NH", vm.KeptText);
+
+            // A neighbour ticked is remembered.
+            vm.Counties[1].IsOn = true;
+            Assert.Equal([1767], settings.HuntRrCounties);
+            vm.Counties[1].IsOn = false;
+            vm.ForgetCommand.Execute(null);
+            Assert.Equal(0, log.RrCount);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(file);
+        }
+    }
+
+    [Theory]
+    [InlineData("P25", "P25")]
+    [InlineData("Project 25", "P25")]
+    [InlineData("P25e", "P25")]
+    [InlineData("D-STAR", "DSTAR")]
+    [InlineData("DSTAR", "DSTAR")]
+    [InlineData("NXDN48", "NXDN")]
+    [InlineData("DMRE", "DMR")]
+    [InlineData("FMN", null)]
+    [InlineData("USB", null)]
+    [InlineData("Telm", null)]
+    [InlineData("", null)]
+    public void Formats_are_compared_in_one_spelling(string format, string? kind) =>
+        Assert.Equal(kind, SimpleScanner.Hunter.RrMatcher.Kind(format));
+
+    [Fact]
+    public async Task A_chosen_entry_stays_chosen_while_hits_come_in_and_an_inverted_code_matches()
+    {
+        var (client, _) = Signed();
+        string file = HunterFile();
+        try
+        {
+            using (client)
+            using (var log = new SimpleScanner.Hunter.HuntStore(file))
+            {
+                var fill = await SimpleScanner.Hunter.RrFill.CountyAsync(client, 1766, "NH", limit: 100);
+                var two = fill.Entries.Single(e => e.Freq.Id == 2);
+                var dcs = two with { Freq = two.Freq with { Id = 50, Tone = "023 DPL", Alpha = "Other" } };
+                log.KeepRr(fill with { Entries = [.. fill.Entries, dcs] });
+                var heard = log.Record(Heard(460.1, new ToneCode(ToneKind.Dcs, Convert.ToInt32("023", 8), true)), "A");
+                Assert.Equal(50, log.RrMatches(heard)[0].Freq.Id);   // "DCS 023 inv" heard is RadioReference's "023 DPL"
+
+                using var vm = new HuntLogViewModel(log, Store()) { Show = new HitShow("all", _ => true) };
+                vm.Selected = [.. vm.Rows.Where(r => r.Hit == heard)];
+                vm.Match = vm.Matches.Single(m => m.Freq.Id == 2);
+                log.Record(Heard(155.5), "B");
+                Assert.Equal(2, vm.Match?.Freq.Id);
+                vm.Selected = [];
+                vm.Selected = [.. vm.Rows.Where(r => r.Hit == heard)];
+                Assert.Equal(50, vm.Match?.Freq.Id);               // picked again: the likeliest
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task A_county_not_fetched_whole_says_so_after_a_restart()
+    {
+        var (client, _) = Signed();
+        string file = HunterFile();
+        try
+        {
+            using (client)
+            using (var log = new SimpleScanner.Hunter.HuntStore(file))
+            {
+                log.KeepRr(await SimpleScanner.Hunter.RrFill.CountyAsync(client, 1766, "NH", limit: 2));
+                Assert.False(log.RrCounties[1766].Complete);
+                log.Flush();
+            }
+            using (var again = new SimpleScanner.Hunter.HuntStore(file))
+            {
+                Assert.False(again.RrCounties[1766].Complete);
+                Assert.Equal(2, again.RrCounties[1766].Count);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_can_be_pressed_while_a_fetch_runs()
+    {
+        var gate = new TaskCompletionSource();
+        var service = new Service { Answer = Answer };
+        var slow = new SlowService(service, gate.Task);
+        using var client = new RrClient(new RrCache(":memory:"), slow);
+        string file = HunterFile();
+        var logins = new MemoryLogins();
+        logins.Keep("listener1", "right");
+        var settings = new Settings { RadioReference = new Settings.RrPlace { Username = "listener1", Country = 1, State = 33, County = 1766 } };
+        try
+        {
+            using var log = new SimpleScanner.Hunter.HuntStore(file);
+            var vm = new RrFillViewModel(log, client, settings, findKey: () => "the-key", logins: logins);
+            gate.SetResult();
+            await vm.OpenAsync();
+            var g2 = new TaskCompletionSource();
+            slow.Gate = g2.Task;
+            var fetch = vm.FetchCommand.ExecuteAsync(null);
+            Assert.True(vm.Busy);
+            Assert.Equal("Stop", vm.FetchText);
+            Assert.True(vm.FetchCommand.CanExecute(null));
+            await vm.FetchCommand.ExecuteAsync(null);              // Stop
+            g2.SetResult();
+            await fetch;
+            Assert.False(vm.Busy);
+            Assert.StartsWith("Stopped", vm.Status);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(file);
+        }
+    }
+
+    // The pretend service, made to wait for a gate before it answers.
+    private sealed class SlowService(Service inner, Task gate) : HttpMessageHandler
+    {
+        public Task Gate { get; set; } = gate;
+        private readonly HttpMessageInvoker _inner = new(inner);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            await Gate.WaitAsync(ct);
+            return await _inner.SendAsync(request, ct);
+        }
+    }
 }

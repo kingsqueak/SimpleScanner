@@ -21,6 +21,12 @@ public static class AppFiles
     /// </summary>
     public static string Database { get; } = Path.Combine(Folder, "simplescanner.db");
 
+    /// <summary>
+    /// The Signal Hunter's own database (SQLite): what it has heard, and the frequencies fetched from RadioReference for it.
+    /// Kept apart from <see cref="Database"/>: nothing of it reaches the stored channels until the user saves it there.
+    /// </summary>
+    public static string HunterDatabase { get; } = Path.Combine(Folder, "hunter.db");
+
     /// <summary>The stored channels as they were kept before the database: read once, into it.</summary>
     public static string OldChannels { get; } = Path.Combine(Folder, "memories.json");
     /// <summary>What <see cref="OldChannels"/> is renamed to once its channels are in the database.</summary>

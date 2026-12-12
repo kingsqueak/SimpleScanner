@@ -21,7 +21,7 @@ public class RemoteTests
         return condition();
     }
 
-    private sealed class Pair : IDisposable
+    internal sealed class Pair : IDisposable
     {
         public readonly FakeSource Source = new();
         public readonly Receiver Real;

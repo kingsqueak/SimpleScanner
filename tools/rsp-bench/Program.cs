@@ -47,6 +47,10 @@
 //                                      TSQL on a Multi Monitor scan of this radio's ticked groups: each tone, code or NAC
 //                                      heard, against the channel's tone field; "filter" filters every readable tone;
 //                                      "off" runs it with TSQL off, to compare the processor time
+//   rsp-bench hits <from MHz> <to MHz> [seconds] [squelch dB]
+//   rsp-bench hunter <from MHz> <to MHz> [seconds] [squelch dB]
+//                                      a search with the Signal Hunter's logging: each hit the receiver reports, and
+//                                      whether the hunter would log it (unknown, a new tone/NAC) or pass it (known)
 //   rsp-bench record <MHz> <seconds> <file>
 //                                      one 12.5 kHz channel's complex baseband, 48 kHz, as interleaved 32-bit float I/Q,
 //                                      with <file>.txt beside it: frequency, start time, sample rate, gain
@@ -771,6 +775,56 @@ if (args.Length >= 3 && args[0] == "hunt")
         }
     }
     Console.WriteLine($"{seen.Count} active frequencies, {seen.Values.Count(v => v.Length > 0)} digital; {rx.ScanPasses} passes");
+    rx.Stop();
+    return;
+}
+
+if (args.Length >= 3 && args[0] is "hits" or "hunter")
+{
+    // hunter: the Signal Hunter's hunt as the app makes one (stored frequencies without a code left out, silent, one stop
+    // per signal until it is known), with the timers the app uses.
+    bool hunting = args[0] == "hunter";
+    // rsp-bench hits <from MHz> <to MHz> [seconds] [squelch dB]: a search as the app makes one, with the Signal Hunter's
+    // logging on: each hit as the receiver reports it, and what the hunter makes of it against the stored channels and
+    // trunked systems (the database honours SIMPLESCANNER_DATA; it is only read).
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    double lo = double.Parse(args[1], inv) * 1e6, hi = double.Parse(args[2], inv) * 1e6;
+    int seconds = args.Length > 3 ? int.Parse(args[3]) : 60;
+    var known = SimpleScanner.Hunter.KnownFrequencies.Build(MemoryStore.Load().Channels, TrunkStore.Load());
+    using var rx = new Receiver(NewSource(), playAudio: false) { ScanSkipSeconds = 600, ScanHangSeconds = 2, LogHits = true, Hunting = hunting };
+    rx.SquelchDb = args.Length > 4 ? double.Parse(args[4], inv) : -100;
+    var list = SimpleScanner.Hunter.HuntList.Raster(lo, hi);
+    if (hunting)
+    {
+        var plan = SimpleScanner.Hunter.HuntList.Build([new QuickRange("", lo / 1e6, hi / 1e6)], 0, known, null);
+        Console.WriteLine($"hunt: {plan.Channels.Count} of {list.Count} channels; {plan.Stored} stored without a code passed by");
+        list = plan.Channels;
+    }
+    rx.Start();
+    Thread.Sleep(1500);
+    rx.StartScan(list);
+    Console.WriteLine($"{(hunting ? "hunting" : "searching")} {lo / 1e6}-{hi / 1e6} MHz with hits logged: {list.Count} channels in {rx.ScanWindows} windows, squelch {rx.SquelchDb} dB; {known.Count} frequencies stored");
+    var sw = Stopwatch.StartNew();
+    int count = 0, logged = 0;
+    void Show(IReadOnlyList<SimpleScanner.Hunter.SignalHit> hits)
+    {
+        foreach (var h in hits)
+        {
+            var verdict = known.Check(h);
+            count++;
+            if (verdict != SimpleScanner.Hunter.HitVerdict.Known) logged++;
+            Console.WriteLine($"  {sw.Elapsed.TotalSeconds,5:F1} s  {h.FrequencyHz / 1e6,9:F4} MHz  {h.Mode}  heard {h.HeardSeconds,5:F1} of {h.ListenSeconds,5:F1} s  peak {h.PeakDb,4:F0} dB  "
+                + $"{h.CodeText ?? "-",-9} {h.Digital ?? "analogue"}{(h.Control ? " control" : "")}{(h.Encrypted ? " enc" : "")}{(h.Steady ? " steady" : h.Unmodulated ? " unmodulated" : "")}  sound {h.SoundDb:F0} dB  -> {verdict}");
+        }
+    }
+    while (sw.Elapsed.TotalSeconds < seconds)
+    {
+        Thread.Sleep(200);
+        Show(rx.TakeHits());
+    }
+    rx.StopScan();
+    Show(rx.TakeHits());
+    Console.WriteLine($"{count} hits, {logged} would be logged; {rx.ScanPasses} passes");
     rx.Stop();
     return;
 }

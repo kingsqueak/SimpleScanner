@@ -83,6 +83,22 @@ internal sealed class MonitorSlot : IDisposable
     // With TSQL: the tone or NAC wanted has been heard since the scan stopped here.
     public bool ToneHeard { get; set; }
 
+    // Signal Hunter: what the slot has made of the channel it holds while hits are logged (HitIndex is the scan
+    // list's index, -1 for none). Reported as a SignalHit when it lets the channel go.
+    public int HitIndex { get; set; } = -1;
+    public double HitHz, HitBandwidthHz;
+    public Mode HitMode;
+    public DateTime HitStart;
+    public double HitListen, HitHeard, HitPeak;
+    public ToneCode? HitCode;
+    public IDigitalStatus? HitDigital;
+    public bool HitEncrypted, HitControl;
+    // The sound's power while the squelch was open, added up, and its samples counted: is anything on the carrier?
+    public double HitPower;
+    public long HitSamples;
+    // A hunt: the stop's ListenTime when what the signal is first became known, or -1.
+    public double HuntKnownAt = -1;
+
     // The channel moved: what the squelch and the noise measure have seen is of the old one.
     public void ResetSquelch()
     {

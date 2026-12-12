@@ -170,6 +170,18 @@ public sealed class RemoteReceiver : IReceiver
                         }
                         first.Set();
                         break;
+                    // A replaced helper's hits were still heard on the air: they are kept.
+                    case "hits" when m.Arg is { } arg:
+                        try
+                        {
+                            foreach (var hit in arg.Deserialize<List<Hunter.SignalHit>>(WireMessage.Json) ?? [])
+                            {
+                                _hits.Enqueue(hit);
+                                while (_hits.Count > 500 && _hits.TryDequeue(out _)) { }
+                            }
+                        }
+                        catch (JsonException) { }
+                        break;
                     case "reply":
                         if (_waiting.TryRemove(m.Id, out var waiter)) waiter.TrySetResult(m);
                         break;
@@ -412,6 +424,28 @@ public sealed class RemoteReceiver : IReceiver
     {
         get => Status.Pan;
         set => Set(nameof(Pan), value, s => s with { Pan = Math.Clamp(value, -1, 1) });
+    }
+
+    public bool LogHits
+    {
+        get => Status.LogHits;
+        set => Set(nameof(LogHits), value, s => s with { LogHits = value });
+    }
+
+    public bool Hunting
+    {
+        get => Status.Hunting;
+        set => Set(nameof(Hunting), value, s => s with { Hunting = value });
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentQueue<Hunter.SignalHit> _hits = new();
+
+    public IReadOnlyList<Hunter.SignalHit> TakeHits()
+    {
+        if (_hits.IsEmpty) return [];
+        var list = new List<Hunter.SignalHit>();
+        while (_hits.TryDequeue(out var hit)) list.Add(hit);
+        return list;
     }
 
     public bool ShapingOn

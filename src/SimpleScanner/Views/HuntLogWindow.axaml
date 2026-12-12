@@ -1,0 +1,172 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 KC2RGW Chris -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SimpleScanner.ViewModels"
+        xmlns:hunter="using:SimpleScanner.Hunter"
+        x:Class="SimpleScanner.Views.HuntLogWindow"
+        x:DataType="vm:HuntLogViewModel"
+        Icon="avares://SimpleScanner/Assets/icon.png"
+        Title="Found by the Signal Hunter" Width="980" Height="620" MinWidth="700" MinHeight="380"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="12">
+    <!-- What the list shows -->
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Classes="label" VerticalAlignment="Center" Margin="12,0,0,0" />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <TextBlock Text="Show" Classes="label" VerticalAlignment="Center" />
+        <ComboBox ItemsSource="{Binding Shows}" SelectedItem="{Binding Show}" MinWidth="170"
+                  ToolTip.Tip="Which frequencies of the log the list shows" />
+        <TextBox Text="{Binding Filter}" Width="200" PlaceholderText="Filter: frequency, tone, note…"
+                 ToolTip.Tip="Show only the frequencies whose frequency, mode, tone or code, digital format or note has this in it" />
+      </StackPanel>
+    </DockPanel>
+
+    <!-- What can be done with the frequencies picked -->
+    <Border DockPanel.Dock="Bottom" Classes="card" Padding="10" Margin="0,8,0,0">
+      <StackPanel Spacing="8">
+        <WrapPanel ItemSpacing="6" LineSpacing="6">
+          <TextBlock Text="{Binding SelectionText}" Classes="label" VerticalAlignment="Center" MinWidth="80" />
+          <Button Classes="seg" Content="Tune" Margin="0" Command="{Binding TuneCommand}" IsEnabled="{Binding HasOne}"
+                  ToolTip.Tip="Tune the radio selected in the main window to this frequency, with its mode (ends its search or scan). Double-clicking a row does the same." />
+          <Button Classes="seg" Content="Ignore" Margin="0" Command="{Binding IgnoreCommand}" IsEnabled="{Binding HasSelection}"
+                  ToolTip.Tip="Not of interest: kept in the log, so that it is known and not offered as new again, but out of the list. Show “Ignored” to see them." />
+          <Button Classes="seg" Content="Back to new" Margin="0" Command="{Binding MarkNewCommand}" IsEnabled="{Binding HasSelection}"
+                  ToolTip.Tip="Put ignored or saved frequencies back among the new ones" />
+          <Button Classes="seg" Content="Delete" Margin="0" Command="{Binding DeleteCommand}" IsEnabled="{Binding HasSelection}"
+                  Foreground="{DynamicResource WarnText}"
+                  ToolTip.Tip="Take them out of the log altogether. Heard again, a frequency comes back as new." />
+        </WrapPanel>
+        <WrapPanel ItemSpacing="6" LineSpacing="6">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="Note" Classes="label" VerticalAlignment="Center" MinWidth="80" />
+            <TextBox Text="{Binding Note}" Width="220" IsEnabled="{Binding HasOne}" PlaceholderText="Who it might be"
+                     ToolTip.Tip="A note of your own on this frequency. Saved to a group, the note becomes the channel's name." />
+            <Button Classes="seg" Content="Keep note" Margin="0" Command="{Binding KeepNoteCommand}" IsEnabled="{Binding HasOne}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="12,0,0,0">
+            <TextBlock Text="Save to group" Classes="label" VerticalAlignment="Center" />
+            <ComboBox ItemsSource="{Binding Groups}" Text="{Binding SaveGroup}" IsEditable="True" Width="180"
+                      ToolTip.Tip="A group of your stored channels, or a new name for a new one" />
+            <Button Classes="seg" Content="Save" Margin="0" Command="{Binding SaveCommand}" IsEnabled="{Binding HasSelection}"
+                    ToolTip.Tip="Add the frequencies picked to the stored channels in this group, each with its mode and the tone, code or NAC heard most. Nothing else of the log goes there." />
+          </StackPanel>
+        </WrapPanel>
+        <WrapPanel ItemSpacing="6" LineSpacing="6">
+          <TextBlock Text="RadioReference" Classes="label" VerticalAlignment="Center" MinWidth="80" />
+          <ComboBox ItemsSource="{Binding Matches}" SelectedItem="{Binding Match}" IsVisible="{Binding HasMatches}" Width="380"
+                    ToolTip.Tip="RadioReference's entries on this frequency, likeliest first (the tone or code heard, the digital format, the home county). The one chosen is what Save uses.">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="hunter:RrEntry">
+                <TextBlock Text="{Binding Text}" ToolTip.Tip="{Binding Tip}" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Text="{Binding MatchText}" Classes="label" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="420" />
+          <Button Classes="seg" Content="Look it up" Margin="0" Command="{Binding LookUpCommand}" IsVisible="{Binding CanLookUp}"
+                  ToolTip.Tip="Open your county's page on radioreference.com, with the frequency on the clipboard to find there" />
+          <CheckBox Content="Save with its details" IsChecked="{Binding UseRr}" Margin="6,0,0,0"
+                    ToolTip.Tip="Where RadioReference has an entry for a frequency saved, the channel takes its name, agency, tone, format and location, as the RadioReference window would load it" />
+          <Button Classes="seg" Content="Fill in from RadioReference…" Margin="6,0,0,0" Command="{Binding FillCommand}"
+                  ToolTip.Tip="Fetch your county's frequencies (and any neighbours') from RadioReference, to say whose the frequencies found may be" />
+        </WrapPanel>
+        <TextBlock Text="{Binding Status}" Classes="label" TextWrapping="Wrap" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+      </StackPanel>
+    </Border>
+
+    <!-- The headings, in the rows' columns -->
+    <Grid DockPanel.Dock="Top" Margin="8,0,8,2" ClipToBounds="True">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="{Binding Heads[0].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[1].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[2].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[3].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[4].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[5].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[6].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[7].Shown}" />
+        <ColumnDefinition Width="{Binding Heads[8].Shown}" MinWidth="80" />
+      </Grid.ColumnDefinitions>
+      <Grid.Styles>
+        <!-- A column heading: plain text that can be clicked to sort -->
+        <Style Selector="Button.head">
+          <Setter Property="Background" Value="Transparent" />
+          <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
+          <Setter Property="BorderThickness" Value="0" />
+          <Setter Property="Padding" Value="0,2" />
+          <Setter Property="MinWidth" Value="0" />
+          <Setter Property="FontSize" Value="11" />
+          <Setter Property="HorizontalAlignment" Value="Stretch" />
+          <Setter Property="HorizontalContentAlignment" Value="Left" />
+          <Setter Property="Command" Value="{Binding SortByCommand}" />
+          <Setter Property="ToolTip.Tip" Value="Click to sort by this column; click again for the other way round" />
+        </Style>
+        <Style Selector="Button.head:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+          <Setter Property="Background" Value="Transparent" />
+          <Setter Property="Foreground" Value="{DynamicResource TextMain}" />
+        </Style>
+      </Grid.Styles>
+      <Button Grid.Column="0" Classes="head" Content="{Binding Heads[0].Text}" CommandParameter="MHz" />
+      <Button Grid.Column="1" Classes="head" Content="{Binding Heads[1].Text}" CommandParameter="Mode" />
+      <Button Grid.Column="2" Classes="head" Content="{Binding Heads[2].Text}" CommandParameter="Code" />
+      <Button Grid.Column="3" Classes="head" Content="{Binding Heads[3].Text}" CommandParameter="Digital" />
+      <Button Grid.Column="4" Classes="head" Content="{Binding Heads[4].Text}" CommandParameter="Times" />
+      <Button Grid.Column="5" Classes="head" Content="{Binding Heads[5].Text}" CommandParameter="Heard" />
+      <Button Grid.Column="6" Classes="head" Content="{Binding Heads[6].Text}" CommandParameter="Peak" />
+      <Button Grid.Column="7" Classes="head" Content="{Binding Heads[7].Text}" CommandParameter="Last" />
+      <Button Grid.Column="8" Classes="head" Content="{Binding Heads[8].Text}" CommandParameter="Notes" />
+    </Grid>
+
+    <Panel>
+      <TextBlock IsVisible="{Binding !Rows.Count}" Classes="label" TextWrapping="Wrap" Margin="8" VerticalAlignment="Top"
+                 Text="{Binding EmptyText}" />
+      <ListBox x:Name="List" ItemsSource="{Binding Rows}" SelectionMode="Multiple" Background="{DynamicResource PanelBg}" CornerRadius="8"
+               SelectionChanged="OnSelectionChanged" DoubleTapped="OnRowDoubleTapped" IsVisible="{Binding !!Rows.Count}">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="MinHeight" Value="0" />
+          </Style>
+          <Style Selector="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+          </Style>
+          <Style Selector="Grid.dim TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
+          </Style>
+          <Style Selector="TextBlock.flag">
+            <Setter Property="Foreground" Value="{DynamicResource WarnText}" />
+          </Style>
+        </ListBox.Styles>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:HitRow">
+            <Grid Classes.dim="{Binding Dim}" ToolTip.Tip="{Binding Tip}">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="{Binding Heads[0].Shown}" />
+                <ColumnDefinition Width="{Binding Heads[1].Shown}" />
+                <ColumnDefinition Width="{Binding Heads[2].Shown}" />
+                <ColumnDefinition Width="{Binding Heads[3].Shown}" />
+                <ColumnDefinition Width="{Binding Heads[4].Shown}" />
+                <ColumnDefinition Width="{Binding Heads[5].Shown}" />
+                <ColumnDefinition Width="{Binding Heads[6].Shown}" />
+                <ColumnDefinition Width="{Binding Heads[7].Shown}" />
+                <ColumnDefinition Width="{Binding Heads[8].Shown}" MinWidth="80" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="{Binding Frequency}" FontWeight="SemiBold" />
+              <TextBlock Grid.Column="1" Text="{Binding ModeText}" />
+              <TextBlock Grid.Column="2" Text="{Binding Code}" ToolTip.Tip="{Binding CodeTip}" />
+              <TextBlock Grid.Column="3" Text="{Binding Digital}" />
+              <TextBlock Grid.Column="4" Text="{Binding Times}" />
+              <TextBlock Grid.Column="5" Text="{Binding Heard}" />
+              <TextBlock Grid.Column="6" Text="{Binding Peak}" />
+              <TextBlock Grid.Column="7" Text="{Binding Last}" />
+              <TextBlock Grid.Column="8" Text="{Binding Notes}" Classes.flag="{Binding Flagged}" />
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Panel>
+  </DockPanel>
+</Window>

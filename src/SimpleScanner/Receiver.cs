@@ -7,6 +7,7 @@ using System.Diagnostics;
 using SimpleScanner.Audio;
 using SimpleScanner.Digital;
 using SimpleScanner.Dsp;
+using SimpleScanner.Hunter;
 using SimpleScanner.Radio;
 using SimpleScanner.Trunk;
 
@@ -362,7 +363,7 @@ public sealed partial class Receiver : IReceiver
                 _toneSquelch = value;
                 foreach (var s in _slots)
                 {
-                    s.ToneOn = value;
+                    s.ToneOn = value || _logHits;
                     s.Tone.Reset();
                 }
             }
@@ -387,6 +388,80 @@ public sealed partial class Receiver : IReceiver
         }
     }
     private ToneCode[]? _toneFilter;
+
+    /// <summary>
+    /// Signal Hunter: every channel a scan stops on is reported, once the stop is over, as a <see cref="SignalHit"/>
+    /// (<see cref="TakeHits"/>). CTCSS and DCS are decoded meanwhile whether or not TSQL is on, so that the hit says
+    /// what it carried.
+    /// </summary>
+    public bool LogHits
+    {
+        get => _logHits;
+        set
+        {
+            lock (_cfg)
+            {
+                if (value == _logHits) return;
+                if (!value) EndHitsLocked();
+                _logHits = value;
+                foreach (var s in _slots)
+                {
+                    bool on = value || _toneSquelch;
+                    if (s.ToneOn != on) s.Tone.Reset();
+                    s.ToneOn = on;
+                }
+            }
+        }
+    }
+    private volatile bool _logHits;
+
+    /// <summary>
+    /// Signal Hunter's hunt: a scan that only finds and moves on. It is silent; it holds one channel at a time (Multi
+    /// Monitor is not used); it stays on a signal only as long as it takes to tell what it is (<see cref="HuntConfirmSeconds"/>,
+    /// <see cref="HuntToneSeconds"/>, <see cref="HuntDigitalSeconds"/>, at most <see cref="HuntLongestSeconds"/>), then passes the
+    /// channel by for <see cref="HuntRevisitSeconds"/> (a steady carrier for <see cref="HuntSteadySkipSeconds"/>); and of
+    /// neighbouring channels that hear one signal, only the strongest is taken. Set it before <see cref="StartScan"/>; with
+    /// <see cref="LogHits"/> it is what fills the hunter's log.
+    /// </summary>
+    public bool Hunting
+    {
+        get => _hunting;
+        set
+        {
+            lock (_cfg) _hunting = value;
+        }
+    }
+    private volatile bool _hunting;
+
+    /// <summary>Hunt: once a tone, code, NAC or digital identity is heard, how much longer the signal is listened to (to be sure of it).</summary>
+    public double HuntConfirmSeconds { get; set; } = 0.25;
+    /// <summary>Hunt: how long an analogue signal is given for a CTCSS tone or DCS code to be found.</summary>
+    public double HuntToneSeconds { get; set; } = 1.2;
+    /// <summary>Hunt: how long a digital signal is given to say its NAC, colour code or RAN.</summary>
+    public double HuntDigitalSeconds { get; set; } = 2.0;
+    /// <summary>Hunt: the longest stay on any one channel.</summary>
+    public double HuntLongestSeconds { get; set; } = 3.0;
+    /// <summary>Hunt: a signal that drops is waited for this long before the hunt moves on.</summary>
+    public double HuntHangSeconds { get; set; } = 0.4;
+    /// <summary>Hunt: how long a channel just visited is passed by, so that the hunt covers its ranges rather than one busy channel.</summary>
+    public double HuntRevisitSeconds { get; set; } = 30;
+    /// <summary>Hunt: how long a steady carrier with nothing on it is passed by.</summary>
+    public double HuntSteadySkipSeconds { get; set; } = 300;
+    // The sound's mean power under which a carrier counts as having nothing on it (dB of full scale).
+    public const double UnmodulatedDb = -40;
+
+    // Hits made on the DSP thread, waiting to be taken. Kept to a few hundred: a window that takes none is not to fill the memory.
+    private readonly ConcurrentQueue<SignalHit> _hits = new();
+    private const int HitsKept = 500;
+
+    /// <summary>The hits reported since the last call, oldest first (see <see cref="LogHits"/>).</summary>
+    public IReadOnlyList<SignalHit> TakeHits()
+    {
+        if (_hits.IsEmpty) return [];
+        var list = new List<SignalHit>();
+        while (_hits.TryDequeue(out var hit)) list.Add(hit);
+        return list;
+    }
 
     /// <summary>The tone, code or NAC heard on the channel now: a P25 signal's NAC, or (with TSQL on) a CTCSS tone or DCS code.</summary>
     public ToneCode? Heard
@@ -759,6 +834,7 @@ public sealed partial class Receiver : IReceiver
     // the first, so that its sound goes on unbroken. Every other slot is let go.
     private void EndScanLocked()
     {
+        EndHitsLocked();
         _scan = ScanState.Off;
         OneChannelLocked(fade: true);
     }
@@ -1040,8 +1116,9 @@ public sealed partial class Receiver : IReceiver
         {
             double level = 10 * Math.Log10(_acc[c] / (SurveyFrames * _fftNorm) + 1e-14) - gain + LevelOffsetDb;
             best = Math.Max(best, level);
-            // Multi Monitor: one that was tried a moment ago and was nothing counts as not there at all.
-            if (_multi && _scanClock < _emptyUntil[c]) level = -140;
+            // Multi Monitor and a hunt: one that was tried a moment ago and was nothing counts as not there at
+            // all, so that it does not keep its neighbours out as the shadow of a signal.
+            if ((_multi || _hunting) && _scanClock < _emptyUntil[c]) level = -140;
             bool wanted = level >= SquelchDb && _scanClock >= _skipUntil[c] && now >= _avoidUntil[c] && !InSlotLocked(c);
             if (wanted) found.Add((level, c));
             _found[c] = level;
@@ -1051,7 +1128,7 @@ public sealed partial class Receiver : IReceiver
         _lookFailed = _shadowed = false;
         foreach (var (level, index) in found.OrderByDescending(f => f.level))
         {
-            if (_multi && ShadowedLocked(index, level))
+            if ((_multi || _hunting) && ShadowedLocked(index, level))
             {
                 _shadowed = true;
                 continue;
@@ -1322,9 +1399,17 @@ public sealed partial class Receiver : IReceiver
                         _lookFailed = true;
                         FreeLocked(slot);
                     }
-                    else NextCandidateLocked(slot);
+                    else
+                    {
+                        if (_hunting && slot.ScanIndex >= 0) _emptyUntil[slot.ScanIndex] = _scanClock + HuntRevisitSeconds;
+                        NextCandidateLocked(slot);
+                    }
                 }
                 return false;
+            case SlotState.Listen when _hunting:
+                slot.ListenTime += seconds;
+                // Once it has moved on, this block's squelch belongs to nothing (as when a scan leaves a channel).
+                return !HuntStepLocked(slot, open) && open;
             case SlotState.Listen:
                 // A digital signal with nothing to listen to (a control channel, a repeater sending idle bursts,
                 // an encrypted call) keeps the squelch open for as long as it likes. If a call was heard on this
@@ -1437,6 +1522,7 @@ public sealed partial class Receiver : IReceiver
         {
             try
             {
+                EndHitsLocked();
                 EndTrunkLocked();
                 OneChannelLocked(fade: false);
             }
@@ -1602,6 +1688,7 @@ public sealed partial class Receiver : IReceiver
                 Volatile.Write(ref _level, best > shown ? best : shown + 0.1 * (best - shown));
             }
             if (!survey && _multi && _scan == ScanState.Stay) WindowStepLocked(i, q, seconds);
+            if (_logHits) SweepHitsLocked();
             if (given == 0) return;
 
             // The slots may change places under the lock: the mixer gets them as they stood in this block.
@@ -1672,7 +1759,103 @@ public sealed partial class Receiver : IReceiver
         if (count > 0)
             slot.DigitalVoice.Process(open || slot.State == SlotState.Leaving, _scan != ScanState.Off && slot.State is SlotState.Look or SlotState.Settle,
                 slot.Channel.Mode, slot.Left, slot.Right, count);
-        slot.Sound.Give(slot.Left.AsSpan(0, count), slot.Right.AsSpan(0, count), heard);
+        // A hunt is silent: the sound goes on under a shut fade.
+        slot.Sound.Give(slot.Left.AsSpan(0, count), slot.Right.AsSpan(0, count), heard && !(_hunting && _scan != ScanState.Off));
+        if (_logHits && _scan != ScanState.Off && slot.State == SlotState.Listen && slot.ScanIndex >= 0) HitStepLocked(slot, level, seconds, count);
         return true;
+    }
+
+    // ---- Signal Hunter -----------------------------------------------------------------------
+
+    // One block of a slot holding a channel while hits are logged: how long, how strong, and what it carries.
+    private void HitStepLocked(MonitorSlot slot, double level, double seconds, int count)
+    {
+        if (slot.HitIndex != slot.ScanIndex)
+        {
+            EndHitLocked(slot);
+            var ch = _scanList[slot.ScanIndex];
+            slot.HitIndex = slot.ScanIndex;
+            slot.HitHz = ch.FrequencyHz;
+            slot.HitMode = ch.Mode;
+            slot.HitBandwidthHz = ch.BandwidthHz;
+            slot.HitStart = DateTime.UtcNow - TimeSpan.FromSeconds(slot.ListenTime);
+            slot.HitListen = slot.HitHeard = 0;
+            slot.HitPeak = -140;
+            slot.HitCode = null;
+            slot.HitDigital = null;
+            slot.HitEncrypted = slot.HitControl = false;
+            slot.HitPower = 0;
+            slot.HitSamples = 0;
+        }
+        slot.HitListen += seconds;
+        if (!slot.CarrierOpen) return;
+        slot.HitHeard += seconds;
+        var left = slot.Left;
+        double power = 0;
+        for (int k = 0; k < count; k++) power += left[k] * left[k];
+        slot.HitPower += power;
+        slot.HitSamples += count;
+        if (level > slot.HitPeak) slot.HitPeak = level;
+        if (HeardLocked(slot) is { } code) slot.HitCode = code;
+        var status = slot.DigitalVoice.Status;
+        slot.HitDigital = SignalHit.Better(slot.HitDigital, status);
+        if (status is { Encrypted: true }) slot.HitEncrypted = true;
+        if (status is P25Status { ControlChannel: true }) slot.HitControl = true;
+    }
+
+    // The sound while the squelch was open was all but silent: nothing on the carrier.
+    private static double SoundDbLocked(MonitorSlot slot) =>
+        slot.HitSamples > 0 ? Math.Round(10 * Math.Log10(slot.HitPower / slot.HitSamples + 1e-20), 1) : 0;
+
+    // A hunt's stop on a channel, once a block in place of the usual listening: is it known yet what the signal is? Then on.
+    // Returns whether it has left the channel.
+    private bool HuntStepLocked(MonitorSlot slot, bool open)
+    {
+        // ScanTimer counts the time since the squelch was last open.
+        if (open) slot.ScanTimer = 0;
+        bool sameStop = slot.HitIndex == slot.ScanIndex;
+        bool identified = sameStop && (slot.HitCode is not null || slot.HitDigital is DmrStatus { ColorCode: >= 0 } or NxdnStatus { Ran: >= 0 }
+            or DstarStatus or YsfStatus);
+        double t = slot.ListenTime;
+        // When it was first known what the signal is: the confirming time counts from there.
+        if (!identified) slot.HuntKnownAt = -1;
+        else if (slot.HuntKnownAt < 0) slot.HuntKnownAt = t;
+        bool done = identified ? t - slot.HuntKnownAt >= HuntConfirmSeconds
+            : sameStop && slot.HitDigital is not null ? t >= HuntDigitalSeconds
+            : t >= HuntToneSeconds && !(sameStop && slot.DigitalVoice.Status is not null);
+        if (!open && slot.ScanTimer >= HuntHangSeconds) done = true;
+        if (t >= HuntLongestSeconds) done = true;
+        if (!done) return false;
+        bool steady = sameStop && slot.HitCode is null && slot.HitDigital is null && slot.HitHeard >= 0.9 * slot.HitListen && SoundDbLocked(slot) < UnmodulatedDb;
+        if (slot.ScanIndex >= 0) _skipUntil[slot.ScanIndex] = _scanClock + (steady ? HuntSteadySkipSeconds : HuntRevisitSeconds);
+        slot.HuntKnownAt = -1;
+        NextCandidateLocked(slot);
+        return true;
+    }
+
+    // Once a block: a slot that no longer holds the channel it was following has a hit to report.
+    private void SweepHitsLocked()
+    {
+        foreach (var s in _slots)
+            if (s.HitIndex >= 0 && !(s.State == SlotState.Listen && s.ScanIndex == s.HitIndex)) EndHitLocked(s);
+    }
+
+    // The scan is over or changing, or the logging stops: every hit under way is reported now.
+    private void EndHitsLocked()
+    {
+        foreach (var s in _slots) EndHitLocked(s);
+    }
+
+    private void EndHitLocked(MonitorSlot slot)
+    {
+        if (slot.HitIndex < 0) return;
+        slot.HitIndex = -1;
+        if (slot.HitHeard <= 0) return;
+        var d = slot.HitDigital;
+        var hit = new SignalHit(slot.HitHz, slot.HitMode, slot.HitBandwidthHz, slot.HitStart, slot.HitListen, slot.HitHeard, slot.HitPeak,
+            slot.HitCode, SignalHit.FormatOf(d), d is DmrStatus dmr ? dmr.ColorCode : -1, d is NxdnStatus nxdn ? nxdn.Ran : -1,
+            slot.HitEncrypted, slot.HitControl, SoundDbLocked(slot));
+        _hits.Enqueue(hit);
+        while (_hits.Count > HitsKept && _hits.TryDequeue(out _)) { }
     }
 }

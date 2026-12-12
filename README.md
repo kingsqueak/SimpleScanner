@@ -51,6 +51,10 @@ talkgroups and the recent calls with what became of each.
 - Stored channels in groups (a channel can be in several), a scan over the groups chosen that
   looks at several megahertz at a time, and a search between two frequencies, with quick range
   buttons you can add to, change and put in your own order
+- Signal Hunter: a search logs every frequency it stops on that you have not stored, with the
+  tone, DCS code, NAC or digital format heard, for you to look over, ignore, or save to a group;
+  a silent hunt through several ranges stops on each signal only long enough to tell what it is;
+  your county's RadioReference listings, fetched into the hunter's own file, say whose they may be
 - Several radios at once, each with its own display, groups and scan (see "Several radios" below)
 - Multi Monitor: a scan that finds several active channels within one tuning of the radio plays
   up to four at once, each from its own place between the speakers (see "Multi Monitor" below)

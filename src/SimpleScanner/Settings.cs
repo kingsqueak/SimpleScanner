@@ -142,6 +142,14 @@ public sealed class Settings
     /// <summary>The Search tab's quick ranges, in the user's order; null (never set) is <see cref="QuickRange.Defaults"/>.
     /// Made good on loading (see <see cref="QuickRange.Clean"/>).</summary>
     public List<QuickRange>? SearchRanges { get; set; }
+    /// <summary>The Signal Hunter: what a search stops on and is not stored goes in its log.</summary>
+    public bool HuntLogSearch { get; set; } = true;
+    /// <summary>The Signal Hunter: the quick ranges (by name) a hunt goes through.</summary>
+    public List<string>? HuntRanges { get; set; }
+    /// <summary>The Signal Hunter: the counties (RadioReference's numbers) its fill-in fetches, besides the home county.</summary>
+    public List<int>? HuntRrCounties { get; set; }
+    /// <summary>The Signal Hunter: the most requests one fill-in from RadioReference makes.</summary>
+    public int HuntRrLimit { get; set; } = 200;
     /// <summary>The EQ and compressor, the same for every radio; null is the default.</summary>
     public SoundShaping? Shaping { get; set; }
 

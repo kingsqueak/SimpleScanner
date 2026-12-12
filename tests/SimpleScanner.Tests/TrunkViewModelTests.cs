@@ -125,6 +125,9 @@ internal sealed class FakeTrunkReceiver : IReceiver
     public TrunkStatus? Trunk { get; set; }
 
     public long DroppedBlocks => 0;
+    public bool LogHits { get; set; }
+    public bool Hunting { get; set; }
+    public IReadOnlyList<SimpleScanner.Hunter.SignalHit> TakeHits() => [];
     public void Dispose() { }
 }
 

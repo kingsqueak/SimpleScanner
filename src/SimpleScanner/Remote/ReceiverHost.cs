@@ -140,6 +140,9 @@ internal sealed class ReceiverHost
                 continue;
             }
             if (!Send(new WireMessage { Op = "status", Status = status })) return;
+            // The Signal Hunter's hits, if there are any: they come out of the receiver once, so they are sent once.
+            if (_rx.TakeHits() is { Count: > 0 } hits
+                && !Send(new WireMessage { Op = "hits", Arg = JsonSerializer.SerializeToElement(hits, WireMessage.Json) })) return;
             Thread.Sleep(50);
         }
     }
@@ -201,6 +204,8 @@ internal sealed class ReceiverHost
             Volume = rx.Volume,
             Pan = rx.Pan,
             ShapingOn = rx.ShapingOn,
+            LogHits = rx.LogHits,
+            Hunting = rx.Hunting,
             ShapingReductionDb = rx.ShapingReductionDb,
             ScanHangSeconds = rx.ScanHangSeconds,
             ScanSkipSeconds = rx.ScanSkipSeconds,

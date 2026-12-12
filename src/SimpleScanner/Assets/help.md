@@ -200,6 +200,42 @@ The **Search** tab looks through a range of frequencies for anything above the s
 - It uses the band's usual channel spacing unless a Step is chosen in Tune.
 - **Skip** leaves a frequency out for ten minutes. **Store** keeps the one it has stopped on: it opens Channels with the name box ready.
 
+## Signal Hunter: what a search finds, and the hunt
+
+With **Log what it finds** ticked on the Search tab, every frequency a search stops on that is not among your stored channels or trunked systems goes in a log of its own, with what was heard there: how often and for how long, how strong, the CTCSS tone, DCS code or P25 NAC, and the digital format (with DMR's colour code or NXDN's RAN). While it searches, tones and codes are decoded whether or not TSQL is on.
+
+- A stored frequency heard with a tone, code or NAC that none of the channels on it has is logged too, marked **New tone/NAC**: the stored tone may be out of date, or someone else shares the frequency.
+- **Found…** opens the log. Click a column's heading to sort by it; **Show** and the filter box narrow the list.
+- **Tune** (or a double-click) puts the radio selected in the main window on the frequency, in the mode it was heard in.
+- **Ignore** keeps a frequency in the log, so it is not offered as new again, but out of the list. **Back to new** undoes it. **Delete** takes it out of the log altogether; heard again, it comes back as new.
+- **Note** is your own words on a frequency. **Save to group** adds the frequencies picked to your stored channels in the group named (a new name makes a new group), each with its mode and the tone heard most; a note becomes the channel's name. Nothing else of the log goes into your channels.
+- The log is kept in its own file, hunter.db, beside the app's settings.
+
+### What RadioReference says
+
+**Fill in from RadioReference…**, in the log window, fetches the conventional frequencies of your county from RadioReference into the hunter's own file, so that the log can say whose a frequency heard may be. Your stored channels are not touched.
+
+- It uses the account of the RadioReference window: sign in there once with **Remember** ticked, and choose your state and county (or look up your ZIP code). That county is the home county.
+- Tick any neighbouring counties to fetch as well. A county takes one request for each of its lists and for each agency listed in it; statewide and nationwide agencies are left out. **At most … requests** stops a fetch there; what was fetched in the last week costs nothing, so **Fetch** again carries on. **Forget** takes a county's frequencies out again.
+- Each frequency of the log with an entry there shows it in its Notes ("RR: Manchester: Police Dispatch · 136.5 PL · FMN"). With one frequency picked, the **RadioReference** list under the log gives every entry on it, likeliest first: the one with the tone or code heard, then one of the digital format heard, then the home county's.
+- With **Save with its details** ticked, a frequency saved to a group takes RadioReference's entry (the one chosen, or the likeliest when several frequencies are saved): its name, agency, tone, format and location, as the RadioReference window would load it. A frequency already among your channels from RadioReference joins the group instead of being stored twice.
+- A frequency RadioReference has nothing on: **Look it up** opens your county's page on radioreference.com with the frequency on the clipboard, to find there or in its wiki.
+
+### The hunt
+
+**Hunt**, in the Signal Hunter card under the search, goes through the quick ranges ticked under **Hunt in** (several at once; with none ticked, the From–To range above) looking for what is on the air, not to listen to it:
+
+- It is silent, and holds one frequency at a time: Multi Monitor rests while the radio hunts and is back afterwards.
+- On a signal it stays only as long as it takes to tell what it is: about a quarter of a second more once a tone, code, NAC or digital identity is heard; up to a second and a bit for an analogue signal to show a tone; up to two seconds for a digital one to give its NAC, colour code or RAN; three seconds at most. A signal that drops is left after under half a second.
+- Then it moves on, and passes that frequency by for half a minute, so that it covers its ranges instead of sitting on one busy channel.
+- Of neighbouring channels that hear one strong signal, only the strongest is taken.
+- Your stored frequencies with no tone or code stored are not stopped on: nothing heard there would be new. Stored frequencies with a tone or code are, so that a new tone is found.
+- A carrier that is there the whole stop with nothing on it (no sound, tone or code) is passed by for five minutes. Heard that way three times and never otherwise, it is marked **Steady carrier** in the log and later hunts leave it out, as they do what you ignore. Such carriers are often made by the radio itself ("birdies") or by equipment nearby.
+- Each radio hunts on its own: one can hunt while another scans or listens. The radio's display shows how many signals it has found and the last one.
+- **Stop hunt**, tuning the radio, or starting a scan ends the hunt.
+
+> P25 Phase 2 (TDMA) cannot be told on a frequency nothing is known about: such a signal is logged as heard, without a digital format. Very short transmissions can be missed between two passes of the search.
+
 # Trunk mode
 
 A trunked radio system shares a few frequencies among many talkgroups. One frequency of each site, its control channel, says all the time which talkgroup has been given which voice frequency. In trunk mode a radio listens to the control channel, goes to the voice frequency of each call you want to hear, and comes back after it.

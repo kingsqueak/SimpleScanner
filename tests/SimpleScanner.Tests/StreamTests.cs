@@ -16,6 +16,7 @@ using SimpleScanner.ViewModels;
 namespace SimpleScanner.Tests;
 
 /// <summary>The radios' streams: the MP3 encoder, each receiver's feed, the built-in server and its settings.</summary>
+[Collection(AloneTests.Name)]
 public class StreamTests
 {
     private const int Rate = ChannelReceiver.AudioRate;

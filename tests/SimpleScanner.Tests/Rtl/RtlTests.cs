@@ -121,6 +121,7 @@ public class RtlRuleTests
 }
 
 /// <summary>The RTL source against the fake rtl_tcp server, at real pace.</summary>
+[Collection(AloneTests.Name)]
 public sealed class RtlTcpSourceTests : IDisposable
 {
     private readonly List<IDisposable> _cleanup = [];

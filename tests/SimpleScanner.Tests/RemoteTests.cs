@@ -8,7 +8,7 @@ using SimpleScanner.Remote;
 namespace SimpleScanner.Tests;
 
 /// <summary>A receiver worked through the helper's messages: here both ends are in the test, joined by two pipes.</summary>
-[Collection(LogFile.Tests)]
+[Collection(AloneTests.Name)]
 public class RemoteTests
 {
     private static bool Wait(Func<bool> condition, double seconds)

@@ -2,14 +2,17 @@
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
 using System.Runtime.CompilerServices;
+using Xunit;
 
 namespace SimpleScanner.Tests;
 
-/// <summary>The collection of the tests that send the radio log to a file of their own (RadioLog.FileOverride): there is one
-/// such setting, so classes using it must not run at the same time, or one's lines go to the other's file.</summary>
-internal static class LogFile
+/// <summary>Tests that run one at a time, after all the others: those against a pretend radio or a server at real pace, which the
+/// decoder tests beside them can starve on a small CI machine, and those that send the radio log to a file of their own
+/// (RadioLog.FileOverride is one setting for all).</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class AloneTests
 {
-    public const string Tests = "the radio log's file";
+    public const string Name = "alone";
 }
 
 internal static class TestSetup

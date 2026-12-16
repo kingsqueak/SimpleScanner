@@ -573,7 +573,7 @@ A dongle plugged into this computer is listed in the **Receiver** box beside any
 
 **What to expect beside an RSP**
 
-- It watches about 2 MHz from one tuning, where an RSP watches about 6.4 MHz, and takes longer to retune. A scan or search over a wide range is slow: measured here at about a tenth of an RSPdx's speed. Give it channels that lie close together, and it keeps up well.
+- It watches about 2 MHz from one tuning, where an RSP watches about 6.4 MHz, and takes longer to retune. A scan or search over a wide range is slower: measured on a Mac, with an R820T tuner, at a little over half an RSPdx's speed. On Linux it is slower still, as the system's librtlsdr takes longer to retune. Give it channels that lie close together, and it keeps up well.
 - Its samples are coarser (8 bits), so strong local signals hide weak ones sooner.
 - Trunk mode suits sites whose control and voice channels lie within about 2 MHz. A call outside that takes the dongle off the control channel until it ends. **Multi** likewise plays only channels inside the 2 MHz.
 

@@ -99,8 +99,8 @@ internal static class RtlBench
     {
         for (int k = 0; k < i.Length; k++)
         {
-            i[k] = (raw[2 * k] - 127.5f) / 128f;
-            q[k] = (raw[2 * k + 1] - 127.5f) / 128f;
+            i[k] = (raw[2 * k] - RtlSourceBase.ZeroCode) / 128f;
+            q[k] = (raw[2 * k + 1] - RtlSourceBase.ZeroCode) / 128f;
         }
     }
 
@@ -240,8 +240,8 @@ internal static class RtlBench
             ToFloats(raw, fi, fq);
             rawChunker.Add(fi, fq);
         };
-        var traces = new List<(double Hz, long Began, long Returned, bool Ok, double AtMs)>();
-        src.RetuneTrace = (hz, began, returned, ok) => { lock (gate) traces.Add((hz, began, returned, ok, clock.Elapsed.TotalMilliseconds)); };
+        var traces = new List<(double Hz, long Began, long Returned, long Clean, bool Ok, double AtMs)>();
+        src.RetuneTrace = (hz, began, returned, clean, ok) => { lock (gate) traces.Add((hz, began, returned, clean, ok, clock.Elapsed.TotalMilliseconds)); };
 
         src.Start(rate, tunings[0]);
         Console.WriteLine($"{src.Description}, {src.TunerChip}, {rate / 1e6} MS/s; gain {(src.AutoGain ? "automatic" : $"{src.TunerGainDb:F1} dB fixed")}; "
@@ -316,7 +316,7 @@ internal static class RtlBench
 
         // Raw: for each retune, where the samples really became the new tuning's, counted from the call's return.
         List<(long Index, int Class, double Plus, double Minus)> raw;
-        List<(double Hz, long Began, long Returned, bool Ok, double AtMs)> tr;
+        List<(double Hz, long Began, long Returned, long Clean, bool Ok, double AtMs)> tr;
         lock (gate)
         {
             raw = rawClasses.ToList();
@@ -330,8 +330,7 @@ internal static class RtlBench
         var oldEndMs = new List<double>();
         var farMs = new List<double>();
         int failed = 0, notSeen = 0;
-        double inFlight = (double)RtlSdrSource.BufferCount * RtlSdrSource.BufferBytesFor(rate) / 2;
-        double cleanAfter = inFlight + rate * RtlSourceBase.SettleSeconds;
+        var droppedMs = new List<double>();
         var notes = new List<string>();
         for (int k = 0; k < tr.Count; k++)
         {
@@ -354,7 +353,8 @@ internal static class RtlBench
             callMs.Add((t.Returned - t.Began) / rate * 1000);
             changeMs.Add((changed - t.Returned) / rate * 1000);
             (want != 2 && old != 2 ? nearMs : farMs).Add(changeMs[^1]);
-            cleanMarginMs.Add((t.Returned + cleanAfter - changed) / rate * 1000);
+            cleanMarginMs.Add((t.Clean - changed) / rate * 1000);
+            droppedMs.Add((t.Clean - t.Returned) / rate * 1000);
             // Between the old tuning and the new, chunks that look like neither (the tuner on its way).
             junkMs.Add(span.Take(lastOther + 1).Count(c => c.Class != want && c.Class != old) * chunk / rate * 1000);
         }
@@ -362,7 +362,8 @@ internal static class RtlBench
         Console.WriteLine($"    the tuning call took, ms:                          {Spread(callMs)}");
         Console.WriteLine($"    the old tuning's last from the return, ms:         {Spread(oldEndMs)}   (resolution {chunk / rate * 1000:F1} ms)");
         Console.WriteLine($"    the new tuning from its return, ms:                {Spread(changeMs)}");
-        Console.WriteLine($"    margin left by the flag ({inFlight / rate * 1000:F1} ms in flight + {RtlSourceBase.SettleSeconds * 1000:F0} ms settle), ms: {Spread(cleanMarginMs)}");
+        Console.WriteLine($"    dropped after the return (with {RtlSourceBase.SettleSeconds * 1000:F0} ms settle), ms:  {Spread(droppedMs)}");
+        Console.WriteLine($"    margin left by the flag, ms:                       {Spread(cleanMarginMs)}");
         Console.WriteLine($"    neither tuning on the way, ms:                     {Spread(junkMs)}");
         Console.WriteLine($"      near hops (A and B, 800 kHz apart):              {Spread(nearMs)}");
         Console.WriteLine($"      far hops (to or from C):                         {Spread(farMs)}");

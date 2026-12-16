@@ -11,11 +11,11 @@ namespace SimpleScanner.Radio.Rtl;
 ///
 /// <list type="bullet">
 /// <item>The dongle runs at the rate asked for (2.4 MS/s by default), which the channel receivers take as it is.</item>
-/// <item><b>Retunes are made on the control thread</b>, never on the caller's: the tuning call blocks for about
+/// <item><b>Retunes are made on the control thread</b>, never on the caller's: the tuning call blocks for 14 to
 /// 30 ms, and the scan calls <see cref="Tune"/> from its DSP thread. Only the newest request is carried out.
-/// From the request on, samples are dropped; when the call returns, whatever may still be from before it (the
-/// transport's buffers in flight, <see cref="InFlightPairs"/>, and <see cref="SettleSeconds"/> for the tuner)
-/// is dropped too, and the first block wholly from the new frequency carries the "retuned" flag. A failed
+/// From the request on, samples are dropped; when the call returns, whatever may still be from before it (what the
+/// transport has yet to deliver, told by <see cref="StreamClock"/> and at most <see cref="InFlightPairs"/>, and
+/// <see cref="SettleSeconds"/> for the tuner) is dropped too, and the first block from the new frequency carries the "retuned" flag. A failed
 /// tune is announced the same way, at once, or the scan would wait for it.</item>
 /// <item><b>Gain per tuning.</b> Under automatic gain the step each tuning wants is remembered (in 100 kHz
 /// steps, as the RSP's IF gain is) and set with the frequency, before it. It is learned from the samples taken
@@ -61,11 +61,18 @@ public abstract class RtlSourceBase : IIqSource
     public const double DirectMeterTrimDb = -34, TunerMeterTrimDb = -37;
 
     /// <summary>How long after a tuning or gain call returns the tuner may still be settling, beyond what the
-    /// transport holds in flight. Measured with rsp-bench flagtest on an R820T (2026-12-15, about 1,000 retunes between
-    /// 30, 162 and 855 MHz, fixed and automatic gain): the new frequency was in the samples by the call's return, at
-    /// worst 1.6 ms after it counted in samples delivered, against 27 ms allowed for the buffers in flight. 5 ms is a
-    /// margin for tuners not measured.</summary>
-    internal static double SettleSeconds { get; set; } = 0.005;
+    /// transport has yet to deliver. See rsp-bench flagtest: on an R820T the new frequency is in the samples several
+    /// milliseconds before the call returns (the lock check and the last register writes come after the change), so
+    /// this is a margin, for the estimate of what is on its way and for tuners not measured.</summary>
+    internal static double SettleSeconds { get; set; } = 0.002;
+
+    /// <summary>The converter's zero in its 8-bit codes. Not 127.5: the samples come out of an RTL2832 with a mean of
+    /// 127.39 to 127.40 at every frequency and gain (an R820T, 2026-12-16), and taken as 127.5 that tenth was a carrier at
+    /// the centre, 10 dB over the noise at low gain. With it right, nothing is left there.</summary>
+    internal const float ZeroCode = 127.396f;
+    /// <summary>A tuning's gain is learned from this much of its samples, over as many visits as it takes: a scan's are
+    /// a few milliseconds each.</summary>
+    private const double LearnSeconds = 0.01;
 
     // The ways of receiving below the tuner's range (HfModes).
     public const string HfAutomatic = "Automatic", HfTuner = "Tuner", HfDirectI = "Direct I", HfDirectQ = "Direct Q";
@@ -127,6 +134,8 @@ public abstract class RtlSourceBase : IIqSource
     private long _clipHoldUntil;
     private readonly Dictionary<long, Remembered> _memory = [];
     private readonly record struct Remembered(int Step, long NoRaiseUntil);
+    private readonly Dictionary<long, Tally> _tallies = [];     // visits too short to learn from, added up
+    private readonly record struct Tally(int Step, double Power, long Count, long Clips);
     private double _rate;
 
     // ---- the tune request: under _tuneGate ----
@@ -145,6 +154,7 @@ public abstract class RtlSourceBase : IIqSource
     private byte[] _joined = [];
     private float[] _i = [], _q = [];
     private long _lastBytesTicks;
+    private readonly StreamClock _clock = new();
     private volatile string? _streamEnded;
     private long _statsFrom;                            // written by the control thread: pairs before it are not counted
 
@@ -170,6 +180,12 @@ public abstract class RtlSourceBase : IIqSource
     /// <summary>True: the gain set by <see cref="DeviceSetTunerGain"/>; false: the tuner's own AGC.</summary>
     protected abstract void DeviceSetTunerGainMode(bool manual);
     protected abstract void DeviceSetTunerGain(int tenthsDb);
+    /// <summary>Both at once, the tuner's gain being set by hand; a transport that can do it quicker than one by one does.</summary>
+    protected virtual void DeviceSetCenterAndGain(uint hz, int tenthsDb)
+    {
+        DeviceSetTunerGain(tenthsDb);
+        DeviceSetCenter(hz);
+    }
     /// <summary>The RTL2832's digital AGC.</summary>
     protected abstract void DeviceSetRtlAgc(bool on);
     protected abstract void DeviceSetPpm(int ppm);
@@ -184,6 +200,10 @@ public abstract class RtlSourceBase : IIqSource
     /// <summary>How many sample pairs may still be on their way from before a device call when it returns: what
     /// the transport holds in flight. They are dropped after a retune, and not counted after a gain change.</summary>
     protected abstract long InFlightPairs { get; }
+
+    /// <summary>Samples arrive as they are taken but for what the transport's queue holds, so that the time they come
+    /// tells how many are still on their way (<see cref="StreamClock"/>). Not so over a network.</summary>
+    protected virtual bool ArrivesOnTime => false;
 
     /// <summary>Whether a failed open is worth trying again once the dongle is back (it reset itself).</summary>
     protected virtual bool WorthAnotherOpen(Exception ex) => false;
@@ -214,6 +234,9 @@ public abstract class RtlSourceBase : IIqSource
     /// <summary>Fail rather than open another dongle when the one named by <see cref="Serial"/> is not there.</summary>
     public bool OnlyThisRadio { get; set; }
     public double SampleRate => Volatile.Read(ref _rate);
+    /// <summary>An R82xx gives the RTL2832 a low IF, not zero: there is nothing at the centre (see <see cref="ZeroCode"/>).
+    /// The other tuners are zero-IF. Not known before the first start.</summary>
+    public bool HasCentreSpur => _tuner is not (RtlTuner.R820T or RtlTuner.R828D);
     public double CenterHz { get { lock (_tuneGate) return _wantHz; } }
     public bool IsRunning => _running;
     public event IqHandler? Samples;
@@ -390,6 +413,7 @@ public abstract class RtlSourceBase : IIqSource
             long clean = InFlightPairs + SettlePairs;
             Volatile.Write(ref _statsFrom, clean);
             lock (_tuneGate) _cleanFrom = clean;
+            _clock.Restart(rate, Stopwatch.GetTimestamp());
             DeviceStartStream();
         }
         catch
@@ -456,8 +480,8 @@ public abstract class RtlSourceBase : IIqSource
     /// the bytes, I and Q. On the stream's thread.</summary>
     internal RawPairsHandler? RawTap { get; set; }
     /// <summary>Each retune carried out: the frequency, the pair count when the tuning call began and when it returned,
-    /// and whether it worked. On the control thread.</summary>
-    internal Action<double, long, long, bool>? RetuneTrace { get; set; }
+    /// the first pair delivered, and whether it worked. On the control thread.</summary>
+    internal Action<double, long, long, long, bool>? RetuneTrace { get; set; }
     /// <summary>Called by Start once the dongle is open and sending, just before it is marked running. For tests.</summary>
     internal Action? BeforeRunning { get; set; }
 
@@ -644,7 +668,10 @@ public abstract class RtlSourceBase : IIqSource
     private bool LoopActs => _autoGain && !_tunerAgc && !_digitalAgc && _direct == 0;
 
     // Under _ctl. Sends the gain as the settings and the active step say.
-    private void ApplyGainLocked()
+    private void ApplyGainLocked() => ApplyGainLocked(null);
+
+    // With a frequency: that too, in one call where the gain is only to be changed.
+    private void ApplyGainLocked(uint? center)
     {
         double db = _direct != 0 ? 0 : StepDb(_activeStep);
         Volatile.Write(ref _gainDbNow, db);
@@ -652,14 +679,21 @@ public abstract class RtlSourceBase : IIqSource
         // What was measured at the old gain says nothing at the new: a visit's tally is started again.
         Volatile.Write(ref _statsFrom, Volatile.Read(ref _pairs) + InFlightPairs + SettlePairs);
         TakeStats(visit: true);
-        if (_direct != 0) return;
+        if (_direct != 0)
+        {
+            if (center is { } there) DeviceSetCenter(there);
+            return;
+        }
         bool manual = !_tunerAgc;
         if (_manualGainSent != manual)
         {
             DeviceSetTunerGainMode(manual);
             _manualGainSent = manual;
         }
-        if (manual) DeviceSetTunerGain(_gains[Math.Clamp(_gains.Length - 1 - _activeStep, 0, _gains.Length - 1)]);
+        int tenths = _gains[Math.Clamp(_gains.Length - 1 - _activeStep, 0, _gains.Length - 1)];
+        if (manual && center is { } to) DeviceSetCenterAndGain(to, tenths);
+        else if (manual) DeviceSetTunerGain(tenths);
+        else if (center is { } hz) DeviceSetCenter(hz);
     }
 
     // Under _ctl, on the tuner (librtlsdr refuses offset tuning while direct sampling; it is sent on the way back).
@@ -684,7 +718,8 @@ public abstract class RtlSourceBase : IIqSource
     /// Called on the transport's stream thread only.</summary>
     protected void OnRawBytes(ReadOnlySpan<byte> raw)
     {
-        Volatile.Write(ref _lastBytesTicks, Stopwatch.GetTimestamp());
+        long arrived = Stopwatch.GetTimestamp();
+        Volatile.Write(ref _lastBytesTicks, arrived);
         if (raw.IsEmpty) return;
         if (_oddByte >= 0)
         {
@@ -701,6 +736,7 @@ public abstract class RtlSourceBase : IIqSource
 
         long start = _pairs, end = start + pairs;
         Volatile.Write(ref _pairs, end);
+        _clock.Arrived(end, arrived);
         RawTap?.Invoke(start, raw[..(2 * pairs)]);
         long clean = Volatile.Read(ref _cleanFrom);
         if (end <= clean) return;                                    // before the last retune or setup: dropped
@@ -718,7 +754,7 @@ public abstract class RtlSourceBase : IIqSource
         for (int k = 0; k < n; k++)
         {
             byte bi = bytes[2 * k], bq = bytes[2 * k + 1];
-            float i = (bi - 127.5f) / 128f, q = (bq - 127.5f) / 128f;
+            float i = (bi - ZeroCode) / 128f, q = (bq - ZeroCode) / 128f;
             _i[k] = i;
             _q[k] = q;
             power += i * i + q * q;
@@ -842,22 +878,29 @@ public abstract class RtlSourceBase : IIqSource
                 RadioLog.Write($"rtl: {hz / 1e6:0.####} MHz is above the {TunerMaxHz / 1e6:0} MHz the dongle reaches: silence there");
             }
         }
-        long now;
+        long now, clean, returned = Stopwatch.GetTimestamp();
         lock (_tuneGate)
         {
             _doneSeq = seq;
             now = Volatile.Read(ref _pairs);
+            // What was taken before the call returned is dropped: at most all that the transport can hold, and where the
+            // arrivals tell, only what was still to come.
+            clean = now + InFlightPairs;
+            if (ArrivesOnTime && _clock.At(returned) is { } taken) clean = Math.Clamp(taken, now, clean);
+            clean = ok ? clean + SettlePairs : now;
             if (_tuneSeq == seq)                         // otherwise a newer request: the loop goes round again at once
             {
                 // Failed: said at once, with the next block, or the scan would wait for it (its wait counts samples
                 // delivered). But the dongle is still where it was, so until a tuning works what it sends is
                 // delivered as silence: the old frequency's signals are never credited to the new one's channels.
-                _cleanFrom = ok ? now + InFlightPairs + SettlePairs : now;
+                _cleanFrom = clean;
+                // The gain was set before the frequency: all that is delivered is at it, and counts.
+                Volatile.Write(ref _statsFrom, clean);
                 _silent = !ok;
                 _announce = true;
             }
         }
-        RetuneTrace?.Invoke(hz, began, now, ok);
+        RetuneTrace?.Invoke(hz, began, now, clean, ok);
     }
 
     private int _tuneFailures;
@@ -891,9 +934,9 @@ public abstract class RtlSourceBase : IIqSource
             if (pathChanged || step != _activeStep)
             {
                 _activeStep = step;
-                ApplyGainLocked();
+                ApplyGainLocked((uint)hz);
             }
-            DeviceSetCenter((uint)hz);
+            else DeviceSetCenter((uint)hz);
             _appliedHz = hz;
             if (_tuneFailures > 0) RadioLog.Write($"rtl: tuning works again after {_tuneFailures} failures");
             _tuneFailures = 0;
@@ -913,8 +956,21 @@ public abstract class RtlSourceBase : IIqSource
     private void LearnLeaving()
     {
         var (power, count, clips) = TakeStats(visit: true);
-        if (count < SampleRate * 0.01) return;          // under 10 ms: too little to go by
+        if (count == 0) return;
         long key = Key(_appliedHz), now = Stopwatch.GetTimestamp();
+        // Too little to go by: kept for the next visit, as long as that is at the same gain.
+        if (_tallies.Remove(key, out var before) && before.Step == _activeStep)
+        {
+            power += before.Power;
+            count += before.Count;
+            clips += before.Clips;
+        }
+        if (count < SampleRate * LearnSeconds)
+        {
+            if (_tallies.Count > 4096) _tallies.Clear();
+            _tallies[key] = new Tally(_activeStep, power, count, clips);
+            return;
+        }
         _memory.TryGetValue(key, out var was);
         int last = _gains.Length - 1, step;
         long noRaise = was.NoRaiseUntil;

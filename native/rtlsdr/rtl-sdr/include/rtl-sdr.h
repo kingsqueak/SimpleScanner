@@ -144,6 +144,9 @@ RTLSDR_API int rtlsdr_read_eeprom(rtlsdr_dev_t *dev, uint8_t *data,
 
 RTLSDR_API int rtlsdr_set_center_freq(rtlsdr_dev_t *dev, uint32_t freq);
 
+/* SimpleScanner's addition: the tuner gain (manual gain mode) and the frequency together. */
+RTLSDR_API int rtlsdr_set_center_freq_and_gain(rtlsdr_dev_t *dev, uint32_t freq, int gain);
+
 /*!
  * Get actual frequency the device is tuned to.
  *

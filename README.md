@@ -200,7 +200,8 @@ trunked systems, alone (the SDRplay API is then not needed) or beside an RSP. It
 sample rate, tuner filter, HF reception and correction are on the Radio tab.
 
 - It watches about 2 MHz from one tuning against an RSP's 6.4, and retunes more slowly: over wide
-  ranges it scans at about a tenth of an RSPdx's speed. It does best on channels that lie close together.
+  ranges it scans at a little over half an RSPdx's speed on a Mac (from 0.8.1; R820T tuner), and more slowly on
+  Linux, whose own librtlsdr takes longer to retune. It does best on channels that lie close together.
 - **macOS**: nothing to install. **Windows**: give the dongle the WinUSB driver once, with
   [Zadig](https://zadig.akeo.ie). **Linux**: the packages install librtlsdr with them.
 - Tried with a Nooelec NESDR SMArt v5 (R820T tuner) beside an RSPdx, on macOS. Reports on other

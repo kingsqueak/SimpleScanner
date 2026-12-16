@@ -274,12 +274,17 @@ static int r82xx_write(struct r82xx_priv *priv, uint8_t reg, const uint8_t *val,
 {
 	int rc, size, pos = 0;
 
+	uint32_t bits = reg >= REG_SHADOW_START ? ((1u << len) - 1) << (reg - REG_SHADOW_START) : 0;
+
 	/* Avoid setting registers unnecessarily since it's slow */
-	if (shadow_equal(priv, reg, val, len))
+	if (!(priv->unsure & bits) && shadow_equal(priv, reg, val, len))
 		return 0;
 
 	/* Store the shadow registers */
 	shadow_store(priv, reg, val, len);
+	/* SimpleScanner: until all of it has been sent, not taken for written: a failed write
+	 * was otherwise never made again, and the tuner stayed on the old frequency. */
+	priv->unsure |= bits;
 
 	do {
 		if (len > priv->cfg->max_i2c_msg_len - 1)
@@ -307,6 +312,7 @@ static int r82xx_write(struct r82xx_priv *priv, uint8_t reg, const uint8_t *val,
 		pos += size;
 	} while (len > 0);
 
+	priv->unsure &= ~bits;
 	return 0;
 }
 
@@ -351,16 +357,20 @@ static int r82xx_read(struct r82xx_priv *priv, uint8_t reg, uint8_t *val, int le
 	int rc, i;
 	uint8_t *p = &priv->buf[1];
 
-	priv->buf[0] = reg;
+	/* SimpleScanner: an R820T always reads from register 0, so there the address is
+	 * not sent (one USB request less, about 2 ms). */
+	if (reg != 0 || priv->cfg->rafael_chip != CHIP_R820T) {
+		priv->buf[0] = reg;
 
-	rc = rtlsdr_i2c_write_fn(priv->rtl_dev, priv->cfg->i2c_addr, priv->buf, 1);
+		rc = rtlsdr_i2c_write_fn(priv->rtl_dev, priv->cfg->i2c_addr, priv->buf, 1);
 
-	if (rc != 1) {
-		fprintf(stderr, "%s: i2c wr failed=%d reg=%02x len=%d\n",
-			   __FUNCTION__, rc, reg, 1);
-		if (rc < 0)
-			return rc;
-		return -1;
+		if (rc != 1) {
+			fprintf(stderr, "%s: i2c wr failed=%d reg=%02x len=%d\n",
+				   __FUNCTION__, rc, reg, 1);
+			if (rc < 0)
+				return rc;
+			return -1;
+		}
 	}
 
 	rc = rtlsdr_i2c_read_fn(priv->rtl_dev, priv->cfg->i2c_addr, p, len);
@@ -499,14 +509,19 @@ static int r82xx_set_pll(struct r82xx_priv *priv, uint32_t freq)
 		mix_div = mix_div << 1;
 	}
 
-	rc = r82xx_read(priv, 0x00, data, sizeof(data));
-	if (rc < 0)
-		return rc;
+	/* SimpleScanner: the VCO fine tune is the one read with the last lock check,
+	 * where there was a lock; it is asked for again only where there was not. */
+	if (!priv->has_lock || priv->fine_tune < 0) {
+		rc = r82xx_read(priv, 0x00, data, sizeof(data));
+		if (rc < 0)
+			return rc;
+		priv->fine_tune = (data[4] & 0x30) >> 4;
+	}
 
 	if (priv->cfg->rafael_chip == CHIP_R828D || rtlsdr_check_dongle_model(priv->rtl_dev, "RTLSDRBlog", "Blog V4L"))
 		vco_power_ref = 1;
 
-	vco_fine_tune = (data[4] & 0x30) >> 4;
+	vco_fine_tune = priv->fine_tune;
 
 	if (vco_fine_tune > vco_power_ref)
 		div_num = div_num - 1;
@@ -560,17 +575,20 @@ static int r82xx_set_pll(struct r82xx_priv *priv, uint32_t freq)
 	if (rc < 0)
 		return rc;
 
-	for (i = 0; i < 2; i++) {
+	/* SimpleScanner: the check comes sooner than it did (see r82xx_read), so it is made
+	 * once more before the VCO current is raised. It reads the fine tune too. */
+	priv->fine_tune = -1;
+	for (i = 0; i < 3; i++) {
 //		usleep_range(sleep_time, sleep_time + 1000);
 
 		/* Check if PLL has locked */
-		rc = r82xx_read(priv, 0x00, data, 3);
+		rc = r82xx_read(priv, 0x00, data, sizeof(data));
 		if (rc < 0)
 			return rc;
 		if (data[2] & 0x40)
 			break;
 
-		if (!i) {
+		if (i == 1) {
 			/* Didn't lock. Increase VCO current */
 			rc = r82xx_write_reg_mask(priv, 0x12, 0x60, 0xe0);
 			if (rc < 0)
@@ -585,6 +603,7 @@ static int r82xx_set_pll(struct r82xx_priv *priv, uint32_t freq)
 	}
 
 	priv->has_lock = 1;
+	priv->fine_tune = (data[4] & 0x30) >> 4;
 
 	/* set pll autotune = 8kHz */
 	rc = r82xx_write_reg_mask(priv, 0x1a, 0x08, 0x08);
@@ -983,21 +1002,7 @@ int r82xx_set_gain(struct r82xx_priv *priv, int set_manual_gain, int gain)
 	if (set_manual_gain) {
 		int i, total_gain = 0;
 		uint8_t mix_index = 0, lna_index = 0;
-		uint8_t data[4];
-
-		/* LNA auto off */
-		rc = r82xx_write_reg_mask(priv, 0x05, 0x10, 0x10);
-		if (rc < 0)
-			return rc;
-
-		 /* Mixer auto off */
-		rc = r82xx_write_reg_mask(priv, 0x07, 0, 0x10);
-		if (rc < 0)
-			return rc;
-
-		rc = r82xx_read(priv, 0x00, data, sizeof(data));
-		if (rc < 0)
-			return rc;
+		uint8_t regs[3];
 
 		/* set fixed VGA gain for now (16.3 dB) */
 		rc = r82xx_write_reg_mask(priv, 0x0c, 0x08, 0x9f);
@@ -1016,13 +1021,13 @@ int r82xx_set_gain(struct r82xx_priv *priv, int set_manual_gain, int gain)
 			total_gain += r82xx_mixer_gain_steps[++mix_index];
 		}
 
-		/* set LNA gain */
-		rc = r82xx_write_reg_mask(priv, 0x05, lna_index, 0x0f);
-		if (rc < 0)
-			return rc;
-
-		/* set Mixer gain */
-		rc = r82xx_write_reg_mask(priv, 0x07, mix_index, 0x0f);
+		/* SimpleScanner: LNA auto off and its gain (0x05), and Mixer auto off and its
+		 * gain (0x07), in one write with 0x06 between them left as it is; and a
+		 * read whose answer was not used is gone. */
+		memcpy(regs, &priv->regs[0x05 - REG_SHADOW_START], 3);
+		regs[0] = mask_reg8(regs[0], 0x10 | lna_index, 0x1f);
+		regs[2] = mask_reg8(regs[2], mix_index, 0x1f);
+		rc = r82xx_write(priv, 0x05, regs, 3);
 		if (rc < 0)
 			return rc;
 	} else {
@@ -1398,6 +1403,8 @@ int r82xx_init(struct r82xx_priv *priv)
 
 	/* TODO: R828D might need r82xx_xtal_check() */
 	priv->xtal_cap_sel = XTAL_HIGH_CAP_0P;
+
+	priv->fine_tune = -1;
 
 	/* Initialize registers */
 	memset(priv->regs, 0, NUM_REGS);

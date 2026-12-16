@@ -75,6 +75,7 @@ internal sealed class FakeSource : IIqSource
     public double CenterHz => Volatile.Read(ref _center);
     public bool IsRunning => _run;
     public double UsableBandwidthHz => SampleRate * 0.8;
+    public bool HasCentreSpur { get; set; } = true;
     public event IqHandler? Samples;
 #pragma warning disable CS0067
     public event Action<string>? Failed;
@@ -556,6 +557,40 @@ public class ScanTests
         foreach (var w in plan)
             foreach (int c in w.Channels)
                 Assert.True(ScanPlan.Fits(list[c].FrequencyHz - w.CenterHz, list[c].BandwidthHz, 6.44e6));
+    }
+
+    [Theory]
+    [InlineData(150e6, 174e6)]
+    [InlineData(108e6, 137e6)]
+    public void WithNoSpurAtTheCentreASearchTakesHalfTheWindows(double loHz, double hiHz)
+    {
+        const double usable = 1.92e6;                                   // an RTL-SDR's
+        var list = SearchList(loHz, hiHz);
+        int with = ScanPlan.Build(list, usable).Count;
+        var plan = ScanPlan.Build(list, usable, centreSpur: false);
+        Assert.InRange(plan.Count, 1, with / 2 + 1);
+        Assert.Equal(Enumerable.Range(0, list.Count), plan.SelectMany(w => w.Channels));
+        foreach (var w in plan)
+            foreach (int c in w.Channels)
+                Assert.True(Math.Abs(list[c].FrequencyHz - w.CenterHz) + list[c].BandwidthHz / 2 <= usable / 2);
+    }
+
+    [Fact]
+    public void AScanOnADongleFindsASignalOnTheVeryCentre()
+    {
+        // A search, so one window has a channel on its centre: the signal is put there.
+        var list = SearchList(150e6, 154e6);
+        var plan = ScanPlan.Build(list, 2.4e6 * 0.8, centreSpur: false);
+        double hz = list.Select(c => c.FrequencyHz).First(f => plan.Any(w => Math.Abs(w.CenterHz - f) < 1));
+        using var src = new FakeSource { Family = SimpleScanner.Radio.RadioFamily.Rtl, HasCentreSpur = false, CarrierHz = hz };
+        using var rx = new Receiver(src, playAudio: false, sampleRate: 2.4e6) { SquelchDb = -60 };
+        rx.Start();
+        rx.StartScan(list);
+        Assert.Equal(plan.Count, rx.ScanWindows);
+        Assert.True(Wait(() => rx.ScanListening, 5));
+        Assert.Equal(hz, rx.FrequencyHz);
+        Assert.InRange(rx.LevelDb, -32, -20);                           // 0.05 of full scale, as anywhere else in the span
+        rx.Stop();
     }
 
     [Fact]

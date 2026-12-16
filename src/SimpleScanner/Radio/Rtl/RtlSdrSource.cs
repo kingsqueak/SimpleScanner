@@ -13,22 +13,22 @@ namespace SimpleScanner.Radio.Rtl;
 /// upconvert HF inside the tuning call. Dongles are known by their serial number, which many share ("00000001"):
 /// rtl_eeprom -s gives each its own.
 ///
-/// Small USB transfers (about 3.4 ms each at 2.4 MS/s, eight in flight), not librtlsdr's default of fifteen
-/// of 256 KB: everything in flight when a retune call returns may be from the old frequency, and is dropped.
+/// Small USB transfers (about 1.7 ms each at 2.4 MS/s, sixteen in flight), not librtlsdr's default of fifteen
+/// of 256 KB: a scan waits for the transfer that holds the end of what it needs, on every window.
 /// </summary>
 public sealed unsafe class RtlSdrSource : RtlSourceBase
 {
     /// <summary>USB transfers librtlsdr keeps in flight. Set from measurements by rsp-bench (stage 3).</summary>
-    internal static uint BufferCount { get; set; } = 8;
-    /// <summary>About this long of samples in each transfer, within 4 to 16 KB (a multiple of 512 bytes, as libusb wants).</summary>
-    internal static double BufferSeconds { get; set; } = 0.0034;
+    internal static uint BufferCount { get; set; } = 16;
+    /// <summary>About this long of samples in each transfer, within 2 to 8 KB (a multiple of 512 bytes, as libusb wants).</summary>
+    internal static double BufferSeconds { get; set; } = 0.0017;
 
-    private const int ErrorNoDevice = -4, ErrorAccess = -3, ErrorBusy = -6;
+    private const int ErrorNoDevice = -4, ErrorAccess = -3, ErrorBusy = -6, ErrorStall = -9;
 
     private nint _dev;
     private Thread? _reader;
     private Stream? _stream;
-    private uint _bufferBytes = 16_384;
+    private uint _bufferBytes = 8192;
 
     // One per stream: its own stop flag, and the handle librtlsdr's callback is given. The handle is freed by the read
     // thread once rtlsdr_read_async has returned (no callback can come after that), never before, so a read that
@@ -54,15 +54,16 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
     internal static bool IsBlogV4(string manufacturer, string product) =>
         manufacturer == "RTLSDRBlog" && product is "Blog V4" or "Blog V4L";
 
-    /// <summary>Bytes in each USB transfer at a rate: about <see cref="BufferSeconds"/>, within 4 and 16 KB.</summary>
+    /// <summary>Bytes in each USB transfer at a rate: about <see cref="BufferSeconds"/>, within 2 and 8 KB.</summary>
     internal static uint BufferBytesFor(double rate)
     {
         double want = rate * 2 * BufferSeconds;
         uint bytes = (uint)(Math.Ceiling(want / 512) * 512);
-        return Math.Clamp(bytes, 4096u, 16_384u);
+        return Math.Clamp(bytes, 2048u, 8192u);
     }
 
     protected override long InFlightPairs => BufferCount * (long)_bufferBytes / 2;
+    protected override bool ArrivesOnTime => true;
 
     protected override Opened OpenDevice(string? serial, bool onlyThis)
     {
@@ -178,10 +179,26 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
         _bufferBytes = BufferBytesFor(hz);
     }
 
-    protected override void DeviceSetCenter(uint hz) => Check(RtlSdrNative.SetCenterFreq(_dev, hz), "the frequency");
+    protected override void DeviceSetCenter(uint hz) => Check(Tuned(() => RtlSdrNative.SetCenterFreq(_dev, hz)), "the frequency");
+
+    // Now and then (one retune in thousands) the dongle stalls a request, and where the one lost was the switch that lets
+    // the tuner be written to, only the whole call again helps. Not with the system's librtlsdr: that takes a register whose
+    // write failed for written, and a second call would say all is well with the tuner still on the old frequency.
+    private static int Tuned(Func<int> call)
+    {
+        int r = call();
+        return r == ErrorStall && RtlSdrNative.HasCenterAndGain ? call() : r;
+    }
+
     protected override void DeviceSetDirectSampling(int mode) => Check(RtlSdrNative.SetDirectSampling(_dev, mode), "direct sampling");
     protected override void DeviceSetTunerGainMode(bool manual) => Check(RtlSdrNative.SetTunerGainMode(_dev, manual ? 1 : 0), "the gain mode");
     protected override void DeviceSetTunerGain(int tenthsDb) => Check(RtlSdrNative.SetTunerGain(_dev, tenthsDb), "the gain");
+    // SimpleScanner's own librtlsdr has one call for the two, 4 ms quicker; the system's (Linux) has not.
+    protected override void DeviceSetCenterAndGain(uint hz, int tenthsDb)
+    {
+        if (RtlSdrNative.HasCenterAndGain) Check(Tuned(() => RtlSdrNative.SetCenterFreqAndGain(_dev, hz, tenthsDb)), "the frequency and gain");
+        else base.DeviceSetCenterAndGain(hz, tenthsDb);
+    }
     protected override void DeviceSetRtlAgc(bool on) => Check(RtlSdrNative.SetAgcMode(_dev, on ? 1 : 0), "the RTL AGC");
     protected override void DeviceSetBandwidth(uint hz) => Check(RtlSdrNative.SetTunerBandwidth(_dev, hz), "the tuner filter");
     protected override void DeviceSetOffsetTuning(bool on) => Check(RtlSdrNative.SetOffsetTuning(_dev, on ? 1 : 0), "offset tuning");

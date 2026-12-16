@@ -8,8 +8,8 @@ public sealed record ScanWindow(double CenterHz, int[] Channels);
 
 /// <summary>
 /// Divides a scan list into as few tunings of the radio as its bandwidth allows: every channel
-/// of a window lies inside the radio's flat passband and clear of the centre, where a zero-IF
-/// receiver has a spur.
+/// of a window lies inside the radio's flat passband and, where the radio has a spur there (a
+/// zero-IF receiver), clear of the centre. Without one, a search of a band takes half the tunings.
 /// </summary>
 public static class ScanPlan
 {
@@ -34,9 +34,9 @@ public static class ScanPlan
 
     /// <summary>
     /// The windows for these channels. <paramref name="channels"/> must be in frequency order;
-    /// each window's indices refer to it.
+    /// each window's indices refer to it. <paramref name="centreSpur"/> false: a channel may lie on the centre.
     /// </summary>
-    public static List<ScanWindow> Build(IReadOnlyList<ScanChannel> channels, double usableHz)
+    public static List<ScanWindow> Build(IReadOnlyList<ScanChannel> channels, double usableHz, bool centreSpur = true)
     {
         var windows = new List<ScanWindow>();
         int n = channels.Count;
@@ -69,7 +69,7 @@ public static class ScanPlan
             double? center = null;
             for (; j > i; j--)
             {
-                center = FindCenter(new Window(channels, hz, i, j, topOf[j], bottomOf[j], widest / 2 + DcGuardHz), lo, usableHz);
+                center = FindCenter(new Window(channels, hz, i, j, topOf[j], bottomOf[j], widest / 2 + DcGuardHz, centreSpur), lo, usableHz);
                 if (center is not null) break;
             }
             center ??= channels[i].FrequencyHz - SingleOffsetFor(channels[i].FrequencyHz);
@@ -138,7 +138,7 @@ public static class ScanPlan
     /// one reaching lowest (<c>Bottom</c>), and how far from a channel's frequency a centre can still be too close to it
     /// (<c>Reach</c>: the widest channel's half width and the guard).
     /// </summary>
-    private readonly record struct Window(IReadOnlyList<ScanChannel> Channels, double[] Hz, int From, int To, int Top, int Bottom, double Reach)
+    private readonly record struct Window(IReadOnlyList<ScanChannel> Channels, double[] Hz, int From, int To, int Top, int Bottom, double Reach, bool CentreSpur)
     {
         /// <summary>
         /// Whether every channel fits (<see cref="Fits"/>) around this centre. Only the channels within <c>Reach</c> of
@@ -149,6 +149,7 @@ public static class ScanPlan
         public bool AllFit(double center, double usableHz)
         {
             if (!FitsAt(Top, center, usableHz) || !FitsAt(Bottom, center, usableHz)) return false;
+            if (!CentreSpur) return true;
             int lo = From, hi = To + 1;
             while (lo < hi)
             {
@@ -161,7 +162,11 @@ public static class ScanPlan
             return true;
         }
 
-        private bool FitsAt(int k, double center, double usableHz) => Fits(Channels[k].FrequencyHz - center, Channels[k].BandwidthHz, usableHz);
+        private bool FitsAt(int k, double center, double usableHz)
+        {
+            double offset = Channels[k].FrequencyHz - center, width = Channels[k].BandwidthHz;
+            return CentreSpur ? Fits(offset, width, usableHz) : Math.Abs(offset) + width / 2 <= usableHz / 2;
+        }
     }
 
     // The middle of the group if no channel sits on it; otherwise the nearest place to the

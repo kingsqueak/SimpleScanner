@@ -83,6 +83,8 @@ struct r82xx_priv {
 	uint8_t				fil_cal_code;
 	uint8_t				input;
 	int				has_lock;
+	uint32_t			unsure;		/* SimpleScanner: a bit for each of regs whose last write failed */
+	int				fine_tune;	/* SimpleScanner: VCO fine tune at the last lock, -1 unknown */
 	int				init_done;
 
 	/* Store current mode */

@@ -58,10 +58,10 @@ public class RtlRuleTests
     }
 
     [Theory]
-    [InlineData(2_400_000, 16_384)]      // 3.4 ms
-    [InlineData(2_880_000, 16_384)]      // no more than 16 KB
-    [InlineData(1_920_000, 13_312)]
-    [InlineData(960_000, 6_656)]
+    [InlineData(2_400_000, 8_192)]       // 1.7 ms
+    [InlineData(2_880_000, 8_192)]       // no more than 8 KB
+    [InlineData(1_920_000, 6_656)]
+    [InlineData(960_000, 3_584)]
     public void UsbTransfersAreSmallAndWhole512s(double rate, uint want)
     {
         Assert.Equal(want, RtlSdrSource.BufferBytesFor(rate));
@@ -498,6 +498,44 @@ public sealed class RtlTcpSourceTests : IDisposable
         int gainBefore = cmds.FindLastIndex(lastA, c => c.Code == 0x04);
         int freqBefore = cmds.FindLastIndex(lastA - 1, c => c.Code == 0x01);
         Assert.True(gainBefore > freqBefore, "A's gain was not sent with its frequency");
+    }
+
+    [Fact]
+    public void VisitsTooShortToLearnTheGainFromAreAddedUp()
+    {
+        // As a scan does it: away again with the first block, a few milliseconds each time.
+        var server = Server();
+        server.LevelFollowsGain = true;
+        long a = 150_000_000, b = 160_000_000;
+        server.CarriersHz = [a + 300_000];
+        server.CarrierDbfs = -5;
+        server.NoiseDbfs = -45;
+        var src = Source(server);
+        src.InFlight = 12_000;
+        var visits = new List<int>();
+        src.Samples += (i, q, retuned) =>
+        {
+            if (!retuned) return;
+            int n;
+            lock (visits)
+            {
+                visits.Add(i.Length);
+                n = visits.Count;
+            }
+            src.Tune(n % 2 == 1 ? a : b);
+        };
+        src.Start(Rate, b);
+        src.Tune(b);
+        // The gain sent last before A's frequency: about 9 dB once learned, where it began with 29.7.
+        int GainAtA()
+        {
+            var cmds = server.Commands.ToList();
+            int at = cmds.FindLastIndex(c => c.Code == 0x01 && c.Arg == a);
+            int gain = at < 0 ? -1 : cmds.FindLastIndex(at, c => c.Code == 0x04);
+            return gain < 0 ? -1 : (int)cmds[gain].Arg;
+        }
+        Assert.True(WaitFor(() => GainAtA() is >= 77 and <= 125, 10_000), $"A is still given {GainAtA() / 10.0} dB");
+        lock (visits) Assert.True(visits.Order().ElementAt(visits.Count / 2) < 0.01 * Rate, "the visits were long enough by themselves");
     }
 
     [Fact]

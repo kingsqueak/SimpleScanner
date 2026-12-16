@@ -132,6 +132,17 @@ internal static unsafe partial class RtlSdrNative
     [LibraryImport(Lib, EntryPoint = "rtlsdr_set_tuner_gain_mode")] public static partial int SetTunerGainMode(nint dev, int manual);
     [LibraryImport(Lib, EntryPoint = "rtlsdr_set_agc_mode")] public static partial int SetAgcMode(nint dev, int on);
     [LibraryImport(Lib, EntryPoint = "rtlsdr_set_center_freq")] public static partial int SetCenterFreq(nint dev, uint hz);
+    /// <summary>The gain and the frequency in one call: an addition in native/rtlsdr. See <see cref="HasCenterAndGain"/>.</summary>
+    [LibraryImport(Lib, EntryPoint = "rtlsdr_set_center_freq_and_gain")] public static partial int SetCenterFreqAndGain(nint dev, uint hz, int tenthsDb);
+    /// <summary>Whether the librtlsdr loaded is SimpleScanner's own, with <see cref="SetCenterFreqAndGain"/>.</summary>
+    public static bool HasCenterAndGain => OwnLibrary.Value;
+    private static readonly Lazy<bool> OwnLibrary = new(() =>
+    {
+        // The first that loads is the one the resolver loads too (same list, same order).
+        foreach (string candidate in LibraryCandidates())
+            if (NativeLibrary.TryLoad(candidate, out nint lib)) return NativeLibrary.TryGetExport(lib, "rtlsdr_set_center_freq_and_gain", out _);
+        return false;
+    });
     /// <summary>Returns -2 when the value is the one already set.</summary>
     [LibraryImport(Lib, EntryPoint = "rtlsdr_set_freq_correction")] public static partial int SetFreqCorrection(nint dev, int ppm);
     [LibraryImport(Lib, EntryPoint = "rtlsdr_set_sample_rate")] public static partial int SetSampleRate(nint dev, uint hz);

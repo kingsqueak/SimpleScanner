@@ -81,6 +81,11 @@ public sealed partial class Receiver : IReceiver
     private const double SettleSeconds = 0.006, LookSeconds = 0.012, LookLongestSeconds = 0.05;
     private const double SurveySettleSeconds = 0.003;
     private const int SurveyFrames = 8;
+    // A look on an RTL-SDR: each frame starts half a frame after the last, so the eight take 3.8 ms, not 6.8, and say nearly as
+    // much (with the Hann window, as 7.6 frames end to end do); and no settling beyond what the source itself has waited.
+    // On an RSP the retune itself is most of a window's time, and the DSP thread has less to spare.
+    private readonly int _surveyHop;
+    private readonly double _surveySettle;
 
     private const double ResurveySeconds = 0.2;      // Multi Monitor: how often a window with a slot held is looked over again
 
@@ -202,6 +207,9 @@ public sealed partial class Receiver : IReceiver
         int size = 256;
         while (size < sampleRate / 1900 && size < 16384) size *= 2;
         _fft = new Fft(size);
+        bool rtl = source.Family == RadioFamily.Rtl;
+        _surveyHop = rtl ? size / 2 : size;
+        _surveySettle = rtl ? 0 : SurveySettleSeconds;
         _fftWindow = new float[size];
         double sumSquares = 0;
         for (int i = 0; i < size; i++)
@@ -864,7 +872,7 @@ public sealed partial class Receiver : IReceiver
         // The plan is made before the lock: the DSP thread waits for the lock, and for a search of thousands of
         // channels the plan took long enough (150 ms for 10 MHz, 3 s for 136-512 MHz) for blocks to be dropped.
         var list = channels.Where(c => !BandPlan.IsBlocked(c.FrequencyHz, c.BandwidthHz)).OrderBy(c => c.FrequencyHz).ToList();
-        var plan = list.Count > 0 ? ScanPlan.Build(list, _source.UsableBandwidthHz) : [];
+        var plan = list.Count > 0 ? ScanPlan.Build(list, _source.UsableBandwidthHz, _source.HasCentreSpur) : [];
         lock (_cfg)
         {
             EndScanLocked();
@@ -1064,7 +1072,7 @@ public sealed partial class Receiver : IReceiver
         {
             _flushUntilRetuned = true;
             _source.Tune(w.CenterHz);
-            _surveySkip = (int)(SurveySettleSeconds * _rate);
+            _surveySkip = (int)(_surveySettle * _rate);
         }
         _scan = ScanState.Survey;
         var slots = _slots;
@@ -1147,12 +1155,15 @@ public sealed partial class Receiver : IReceiver
             _fftFill += take;
             pos += take;
             if (_fftFill < size) break;
-            _fftFill = 0;
             for (int i = 0; i < size; i++)
             {
                 _workRe[i] = _fftRe[i] * _fftWindow[i];
                 _workIm[i] = _fftIm[i] * _fftWindow[i];
             }
+            // What the next frame shares with this one.
+            _fftFill = size - _surveyHop;
+            _fftRe.AsSpan(_surveyHop).CopyTo(_fftRe);
+            _fftIm.AsSpan(_surveyHop).CopyTo(_fftIm);
             _fft.Transform(_workRe, _workIm);
             double binHz = _rate / size;
             foreach (int c in w.Channels)

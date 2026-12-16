@@ -200,7 +200,8 @@ source files. libusb is free software under the GNU Lesser General Public
 License, version 2.1 or (at your option) any later version. The text is
 below.
 
-Both are unchanged. Their source is in native/rtlsdr of SimpleScanner's source
+librtlsdr is changed to retune faster (see UPSTREAM
+there); libusb is unchanged. Their source is in native/rtlsdr of SimpleScanner's source
 (https://github.com/kingsqueak/SimpleScanner); the library can be built again
 from it, or with another libusb, with native/rtlsdr/build.sh and put in place
 of the one supplied.

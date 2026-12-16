@@ -40,6 +40,8 @@ public interface IIqSource : IDisposable
     double CenterHz { get; }
     /// <summary>The width round the centre over which the radio's response is flat, at the present sample rate.</summary>
     double UsableBandwidthHz { get; }
+    /// <summary>There is a spur at the centre, as a zero-IF receiver has: a scan keeps its channels clear of it.</summary>
+    bool HasCentreSpur => true;
     bool IsRunning { get; }
 
     /// <summary>Raised on the radio's own thread. Samples sent while a retune is in flight are dropped.</summary>

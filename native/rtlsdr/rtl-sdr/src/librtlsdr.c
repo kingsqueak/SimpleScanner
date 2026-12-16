@@ -402,12 +402,27 @@ enum blocks {
 	IICB			= 6,
 };
 
+/* SimpleScanner: a control transfer the dongle stalls (LIBUSB_ERROR_PIPE) is made again, up to
+ * twice, once the tuner is known (before that a stall is how a tuner not there answers).
+ * The stall is over with the next request. */
+static int control_transfer(rtlsdr_dev_t *dev, uint8_t type, uint16_t value, uint16_t index,
+			    unsigned char *data, uint16_t len)
+{
+	int r, tries = dev->tuner ? 3 : 1;
+
+	do {
+		r = libusb_control_transfer(dev->devh, type, 0, value, index, data, len, CTRL_TIMEOUT);
+	} while (r == LIBUSB_ERROR_PIPE && --tries > 0);
+
+	return r;
+}
+
 int rtlsdr_read_array(rtlsdr_dev_t *dev, uint8_t block, uint16_t addr, uint8_t *array, uint8_t len)
 {
 	int r;
 	uint16_t index = (block << 8);
 
-	r = libusb_control_transfer(dev->devh, CTRL_IN, 0, addr, index, array, len, CTRL_TIMEOUT);
+	r = control_transfer(dev, CTRL_IN, addr, index, array, len);
 #if 0
 	if (r < 0)
 		fprintf(stderr, "%s failed with %d\n", __FUNCTION__, r);
@@ -420,7 +435,7 @@ int rtlsdr_write_array(rtlsdr_dev_t *dev, uint8_t block, uint16_t addr, uint8_t 
 	int r;
 	uint16_t index = (block << 8) | 0x10;
 
-	r = libusb_control_transfer(dev->devh, CTRL_OUT, 0, addr, index, array, len, CTRL_TIMEOUT);
+	r = control_transfer(dev, CTRL_OUT, addr, index, array, len);
 #if 0
 	if (r < 0)
 		fprintf(stderr, "%s failed with %d\n", __FUNCTION__, r);
@@ -574,7 +589,13 @@ void rtlsdr_set_gpio_output(rtlsdr_dev_t *dev, uint8_t gpio)
 
 void rtlsdr_set_i2c_repeater(rtlsdr_dev_t *dev, int on)
 {
-	rtlsdr_demod_write_reg(dev, 1, 0x01, on ? 0x18 : 0x10, 1);
+	/* SimpleScanner: written without the read rtlsdr_demod_write_reg() makes after
+	 * every write: each request takes the RTL2832's firmware about 2 ms, and
+	 * this is called twice for every retune. */
+	unsigned char data = on ? 0x18 : 0x10;
+
+	if (control_transfer(dev, CTRL_OUT, (0x01 << 8) | 0x20, 0x10 | 1, &data, 1) < 0)
+		fprintf(stderr, "%s failed\n", __FUNCTION__);
 }
 
 int rtlsdr_set_fir(rtlsdr_dev_t *dev)
@@ -910,6 +931,32 @@ uint32_t rtlsdr_get_center_freq(rtlsdr_dev_t *dev)
 		return 0;
 
 	return dev->freq;
+}
+
+/* SimpleScanner: the gain (tenths of a dB) and the frequency in one go, with the
+ * I2C repeater switched on and off once for both. Either is as its own call does it. */
+int rtlsdr_set_center_freq_and_gain(rtlsdr_dev_t *dev, uint32_t freq, int gain)
+{
+	int r, rg;
+
+	if (!dev || !dev->tuner)
+		return -1;
+
+	if (dev->direct_sampling || !dev->tuner->set_freq || !dev->tuner->set_gain) {
+		rg = rtlsdr_set_tuner_gain(dev, gain);
+		r = rtlsdr_set_center_freq(dev, freq);
+		return r ? r : rg;
+	}
+
+	rtlsdr_set_i2c_repeater(dev, 1);
+	rg = dev->tuner->set_gain((void *)dev, gain);
+	r = dev->tuner->set_freq(dev, freq - dev->offs_freq);
+	rtlsdr_set_i2c_repeater(dev, 0);
+
+	dev->gain = rg ? 0 : gain;
+	dev->freq = r ? 0 : freq;
+
+	return r ? r : rg;
 }
 
 int rtlsdr_set_freq_correction(rtlsdr_dev_t *dev, int ppm)

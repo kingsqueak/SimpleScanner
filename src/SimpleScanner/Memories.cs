@@ -28,7 +28,32 @@ public sealed class MemoryChannel
             if (!string.IsNullOrWhiteSpace(value) && !Groups.Contains(value)) Groups.Add(value);
         }
     }
+    /// <summary>The channel is scanned, by every radio that has no tick of its own for it in <see cref="RadioScan"/>.</summary>
     public bool Scan { get; set; } = true;
+    /// <summary>
+    /// The radios, by serial number, whose tick for this channel is not <see cref="Scan"/>; null when there is none.
+    /// It is this computer's own, as the settings are, and does not go in an exported file.
+    /// </summary>
+    [JsonIgnore]
+    public Dictionary<string, bool>? RadioScan { get; set; }
+
+    /// <summary>Whether the radio with that serial number scans this channel (null: a radio not known yet).</summary>
+    public bool ScannedBy(string? serial) => serial is not null && RadioScan is not null && RadioScan.TryGetValue(serial, out bool own) ? own : Scan;
+
+    /// <summary>Tick or untick the channel for one radio, leaving the others as they are.</summary>
+    public void SetScan(string serial, bool on)
+    {
+        if (on != Scan) (RadioScan ??= [])[serial] = on;
+        else if (RadioScan is not null && RadioScan.Remove(serial) && RadioScan.Count == 0) RadioScan = null;
+    }
+
+    /// <summary>Tick or untick the channel for every radio.</summary>
+    public void SetScanForAll(bool on)
+    {
+        Scan = on;
+        RadioScan = null;
+    }
+
     /// <summary>Null takes the mode and filter from the band plan.</summary>
     public Mode? Mode { get; set; }
     public double? BandwidthHz { get; set; }
@@ -132,7 +157,7 @@ public sealed class MemoryStore
                     [
                         c.Name, c.FrequencyHz, c.Scan ? 1 : 0, JsonSerializer.Serialize(c.Groups, Json), c.Mode?.ToString(), c.BandwidthHz,
                         c.Agency, c.Description, c.Tag, c.Format, c.Tone, c.Callsign, c.InputHz, c.StationClass, c.Location, c.ImportKey,
-                        c.ToneSquelch ? 1 : 0,
+                        c.ToneSquelch ? 1 : 0, c.RadioScan is { Count: > 0 } own ? JsonSerializer.Serialize(own, Json) : null,
                     ];
                     for (int i = 0; i < row.Length; i++)
                     {
@@ -168,9 +193,10 @@ public sealed class MemoryStore
     // ---- the database -------------------------------------------------------------------------
 
     private const string Columns =
-        "name, frequency_hz, scan, groups, mode, bandwidth_hz, agency, description, tag, format, tone, callsign, input_hz, station_class, location, import_key, tone_squelch";
+        "name, frequency_hz, scan, groups, mode, bandwidth_hz, agency, description, tag, format, tone, callsign, input_hz, station_class, location, import_key, tone_squelch, radio_scan";
 
-    // One row per channel; its groups are a JSON list of names. Every change to the table, by this
+    // One row per channel; its groups are a JSON list of names, and radio_scan is a JSON object of the radios (by
+    // serial number) whose tick differs from scan. Every change to the table, by this
     // program or by anything else (the sqlite3 tool), counts up "channels_changes" in meta, which
     // is how a change made elsewhere is noticed.
     private const string Schema = """
@@ -178,7 +204,7 @@ public sealed class MemoryStore
             id INTEGER PRIMARY KEY, name TEXT NOT NULL, frequency_hz REAL NOT NULL, scan INTEGER NOT NULL DEFAULT 1,
             groups TEXT NOT NULL DEFAULT '[]', mode TEXT, bandwidth_hz REAL, agency TEXT, description TEXT, tag TEXT,
             format TEXT, tone TEXT, callsign TEXT, input_hz REAL, station_class TEXT, location TEXT, import_key TEXT,
-            tone_squelch INTEGER NOT NULL DEFAULT 0);
+            tone_squelch INTEGER NOT NULL DEFAULT 0, radio_scan TEXT);
         CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
         INSERT OR IGNORE INTO meta (key, value) VALUES ('channels_changes', 0);
         CREATE TRIGGER IF NOT EXISTS channels_added AFTER INSERT ON channels
@@ -225,11 +251,14 @@ public sealed class MemoryStore
             using var r = info.ExecuteReader();
             while (r.Read()) have.Add(r.GetString(1));
         }
-        if (have.Contains("tone_squelch")) return;
-        using var add = db.CreateCommand();
         // Not counted as a change to the channels: no channel is any different.
-        add.CommandText = "ALTER TABLE channels ADD COLUMN tone_squelch INTEGER NOT NULL DEFAULT 0";
-        add.ExecuteNonQuery();
+        foreach (var (name, type) in new[] { ("tone_squelch", "INTEGER NOT NULL DEFAULT 0"), ("radio_scan", "TEXT") })
+        {
+            if (have.Contains(name)) continue;
+            using var add = db.CreateCommand();
+            add.CommandText = $"ALTER TABLE channels ADD COLUMN {name} {type}";
+            add.ExecuteNonQuery();
+        }
     }
 
     private static long Changes(SqliteConnection db)
@@ -262,13 +291,16 @@ public sealed class MemoryStore
             List<string> groups;
             try { groups = JsonSerializer.Deserialize<List<string>>(Text(3) ?? "[]", Json) ?? []; }
             catch (JsonException) { groups = []; }
+            Dictionary<string, bool>? own;
+            try { own = Text(17) is { } json ? JsonSerializer.Deserialize<Dictionary<string, bool>>(json, Json) : null; }
+            catch (JsonException) { own = null; }
             list.Add(new MemoryChannel
             {
                 Name = Text(0) ?? "", FrequencyHz = r.GetDouble(1), Scan = r.GetInt64(2) != 0, Groups = groups,
                 Mode = Enum.TryParse(Text(4), ignoreCase: true, out Mode mode) ? mode : null, BandwidthHz = Number(5),
                 Agency = Text(6), Description = Text(7), Tag = Text(8), Format = Text(9), Tone = Text(10), Callsign = Text(11),
                 InputHz = Number(12), StationClass = Text(13), Location = Text(14), ImportKey = Text(15),
-                ToneSquelch = !r.IsDBNull(16) && r.GetInt64(16) != 0,
+                ToneSquelch = !r.IsDBNull(16) && r.GetInt64(16) != 0, RadioScan = own is { Count: > 0 } ? own : null,
             });
         }
         return list;

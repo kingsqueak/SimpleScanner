@@ -19,7 +19,9 @@ public sealed record Choice(string Label, double Value)
 }
 
 /// <summary>A stored channel as a row in the memory list.</summary>
-public sealed partial class MemoryRow(MemoryChannel channel, Action changed) : ObservableObject
+/// <param name="scanned">Whether the radio selected scans a channel.</param>
+/// <param name="setScan">Ticks or unticks a channel for the radio selected.</param>
+public sealed partial class MemoryRow(MemoryChannel channel, Func<MemoryChannel, bool> scanned, Action<MemoryChannel, bool> setScan, Action changed) : ObservableObject
 {
     public MemoryChannel Channel { get; } = channel;
     public string Name => Channel.Name.Length > 0 ? Channel.Name : Channel.Description ?? Channel.Agency ?? "";
@@ -35,22 +37,26 @@ public sealed partial class MemoryRow(MemoryChannel channel, Action changed) : O
     public string GroupsText => string.Join(", ", Channel.Groups.Append(Channel.Location ?? "").Where(g => g.Length > 0));
     public string TagText => Channel.Tag ?? "";
 
+    /// <summary>The radio selected scans this channel.</summary>
     public bool Scan
     {
-        get => Channel.Scan;
+        get => scanned(Channel);
         set
         {
-            if (Channel.Scan == value) return;
-            Channel.Scan = value;
+            if (Scan == value) return;
+            setScan(Channel, value);
             OnPropertyChanged();
             changed();
         }
     }
+
+    /// <summary>The tick may be another one: the radio selected has become another.</summary>
+    public void ScanChanged() => OnPropertyChanged(nameof(Scan));
 }
 
 /// <summary>
-/// A frequency of the selected radio's groups, as a line under the user groups on Operate. Its tick is
-/// the Scan tick of the stored channels on that frequency.
+/// A frequency of the selected radio's groups, as a line of the In the scan list. Its tick is that radio's
+/// tick for the stored channels on that frequency.
 /// </summary>
 public sealed partial class ActiveFrequency(double place, double hz, string frequency, string name, bool scan, Action<ActiveFrequency> changed) : ObservableObject
 {
@@ -320,10 +326,8 @@ public sealed partial class MainViewModel : ObservableObject
             var kept = radios.Count == 0 ? settings.ForFirstRadio(rx.Source.Serial)
                 : rx.Source.Serial is { } serial ? settings.Entry(serial) : new RadioSettings();
             var radio = new RadioViewModel(rx, kept, memories, trunks: _trunks, listenUnknown: settings.TrunkListenUnknown);
-            // A radio that has no groups of its own yet starts with the ones that were shared. No group ticked was
-            // every group before 0.1.6, and is none now: a list kept empty without NoGroups is every group.
-            List<string> picked = [.. kept.Groups ?? settings.Groups ?? (settings.Group is { } g && g != AllGroups ? [g] : [])];
-            _groups[radio] = picked.Count == 0 && !kept.NoGroups ? AllGroupNames() : picked;
+            _groups[radio] = PickedGroups(kept);
+            _serials[radio] = radio.Serial;
             radio.IsTaken = s => radios.Any(o => o != radio && o.Serial == s);
             radios.Add(radio);
         }
@@ -337,8 +341,16 @@ public sealed partial class MainViewModel : ObservableObject
                 if (e.PropertyName is nameof(RadioViewModel.IsScanning) or nameof(RadioViewModel.IsSearching) or nameof(RadioViewModel.IsHunting)) ScanStateChanged();
                 else if (e.PropertyName is nameof(RadioViewModel.FrequencyHz) && r == _radio) MarkTuned();
                 else if (e.PropertyName is nameof(RadioViewModel.Name)) OnPropertyChanged(nameof(GroupsTitle));
-                else if (e.PropertyName is nameof(RadioViewModel.IsOn)) MarkInUse();
-                else if (e.PropertyName is nameof(RadioViewModel.IsBusy) && !r.IsBusy) ListReceivers();     // switched on or off, or changed over
+                else if (e.PropertyName is nameof(RadioViewModel.IsOn))
+                {
+                    FollowSerial(r);
+                    MarkInUse();
+                }
+                else if (e.PropertyName is nameof(RadioViewModel.IsBusy) && !r.IsBusy)     // switched on or off, or changed over
+                {
+                    FollowSerial(r);
+                    ListReceivers();
+                }
             };
             // The switch for talkgroups not in the list is one for every radio.
             r.Trunk.ListenUnknownChanged += on =>
@@ -506,8 +518,48 @@ public sealed partial class MainViewModel : ObservableObject
         if (radio.Serial is { Length: > 0 } from && _settings.Radios.TryGetValue(from, out var old)) old.Use = false;
         _settings.Entry(to.Serial).Use = true;
         radio.ChangeTo(to);
+        FollowSerial(radio);
         _dirty = true;
         ListReceivers();
+    }
+
+    // The groups kept for a radio. One that has none of its own yet starts with the ones that were shared. No group
+    // ticked was every group before 0.1.6, and is none now: a list kept empty without NoGroups is every group.
+    private List<string> PickedGroups(RadioSettings kept)
+    {
+        List<string> picked = [.. kept.Groups ?? _settings.Groups ?? (_settings.Group is { } g && g != AllGroups ? [g] : [])];
+        return picked.Count == 0 && !kept.NoGroups ? AllGroupNames() : picked;
+    }
+
+    private static void KeepGroups(RadioSettings entry, List<string> groups)
+    {
+        entry.Groups = groups;
+        entry.NoGroups = groups.Count == 0;
+    }
+
+    // The radio each receiver was last seen to be, by serial number.
+    private readonly Dictionary<RadioViewModel, string?> _serials = [];
+
+    // A receiver may have become another radio (changed over), or a radio not known until it was opened. The groups and
+    // the ticks belong to the radio: those of the one before are kept for it, and the new one's own are taken up.
+    private void FollowSerial(RadioViewModel r)
+    {
+        if (r.Serial is not { Length: > 0 } now || _serials[r] == now) return;
+        string? was = _serials[r];
+        _serials[r] = now;
+        if (was is { Length: > 0 })
+        {
+            KeepGroups(_settings.Entry(was), GroupsOf(r));
+            if (_settings.Radios.TryGetValue(now, out var kept) && kept.Groups is not null)
+            {
+                _groups[r] = PickedGroups(kept);
+                if (r == Radio) RefreshMemories(_groups[r]);
+            }
+            _dirty = true;
+        }
+        if (r != Radio) return;
+        foreach (var m in Memories) m.ScanChanged();
+        RefreshActive();
     }
 
     // The radio that is run when none is marked is the one in use: mark it, so the Use box says what is so.
@@ -528,9 +580,8 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The frequencies of the selected radio's groups, for the list under the user groups on Operate, each
-    /// with the Scan tick of its stored channels: the ticked ones are what that radio scans, whatever the
-    /// other radios scan.
+    /// The frequencies of the selected radio's groups, for the In the scan list on Groups, each with that
+    /// radio's own tick: the ticked ones are what it scans, whatever the other radios scan.
     /// </summary>
     [ObservableProperty] private IReadOnlyList<ActiveFrequency> _activeFrequencies = [];
     [ObservableProperty] private string _activeTitle = "Active Frequencies";
@@ -597,7 +648,15 @@ public sealed partial class MainViewModel : ObservableObject
 
     private bool _ticking;
 
-    // A frequency was ticked or unticked in the list on Operate: every stored channel shown on it takes the tick.
+    // Tick or untick a channel for the radio selected, and no other. While it is the only radio this program knows, the
+    // tick is the channel's own: the channel editor then shows the same, and a radio added later starts with it.
+    private void SetScan(MemoryChannel c, bool on)
+    {
+        if (Radio.Serial is { Length: > 0 } serial && (IsMulti || _settings.Radios.Keys.Any(k => k != serial))) c.SetScan(serial, on);
+        else c.SetScanForAll(on);
+    }
+
+    // A frequency was ticked or unticked in the In the scan list: every stored channel shown on it takes the tick.
     private void ActiveTicked(ActiveFrequency line)
     {
         _ticking = true;
@@ -606,7 +665,8 @@ public sealed partial class MainViewModel : ObservableObject
         ScanTicksChanged();
     }
 
-    // A channel's Scan tick has changed, here or in a list on Groups or Channels: the radios that are scanning take it up at once.
+    // A Scan tick of the radio selected has changed, on Groups or Channels: its scan takes it up at once. The others' lists
+    // are as they were, so their scans go on.
     private void ScanTicksChanged()
     {
         if (_ticking) return;
@@ -672,7 +732,7 @@ public sealed partial class MainViewModel : ObservableObject
             shown.Where(g => MemoryStore.InGroup(c, g)).Order().FirstOrDefault() ?? "";
         foreach (var c in _memories.Channels.Where(c => shown.Any(g => MemoryStore.InGroup(c, g)))
                      .OrderBy(First).ThenBy(c => c.FrequencyHz))
-            Memories.Add(new MemoryRow(c, ScanTicksChanged));
+            Memories.Add(new MemoryRow(c, c => c.ScannedBy(Radio.Serial), SetScan, ScanTicksChanged));
         _loading = false;
         RefreshActive();
         ApplyFilter();
@@ -923,7 +983,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (Radio == radio) ToggleScan();
     }
 
-    // A channel's Scan tick has changed: each radio scanning takes up its own list again, if the change touched it.
+    // Scan ticks or channels have changed: each radio scanning takes up its own list again, if the change touched it.
     private void Rescan()
     {
         foreach (var radio in Scanners.ToList())
@@ -945,13 +1005,13 @@ public sealed partial class MainViewModel : ObservableObject
     private static string ScanKey(ScanChannel c) => $"{c.FrequencyHz} {c.Mode} {c.BandwidthHz} {string.Join(",", c.Tones ?? [])}";
 
     /// <summary>
-    /// What a radio scans: the ticked stored channels of its own groups, and the scan list made from them
+    /// What a radio scans: the stored channels of its own groups that are ticked for it, and the scan list made from them
     /// (a frequency several stored channels have is visited once). Null when none is ticked.
     /// </summary>
     private (List<MemoryChannel> Members, List<ScanChannel> List)? ScanListOf(RadioViewModel radio)
     {
         var groups = GroupsOf(radio);
-        var members = _memories.Channels.Where(c => c.Scan && groups.Any(g => MemoryStore.InGroup(c, g))).ToList();
+        var members = _memories.Channels.Where(c => c.ScannedBy(radio.Serial) && groups.Any(g => MemoryStore.InGroup(c, g))).ToList();
         if (members.Count == 0) return null;
         // A frequency's channels in the scan decide what TSQL asks of it: only those, since only they are shown there.
         var list = members.GroupBy(c => Math.Round(c.FrequencyHz / 100)).OrderBy(g => g.First().FrequencyHz)
@@ -1061,12 +1121,12 @@ public sealed partial class MainViewModel : ObservableObject
         _dirty = false;
         foreach (var r in RadioList)
         {
+            FollowSerial(r);        // the groups are saved under the radio they belong to
             r.Dirty = false;
             if (r.Serial is not { Length: > 0 } serial) continue;
             var entry = _settings.Entry(serial);
             r.WriteTo(entry);
-            entry.Groups = GroupsOf(r);
-            entry.NoGroups = entry.Groups.Count == 0;
+            KeepGroups(entry, GroupsOf(r));
         }
         // What the window's own radio has goes in the one-radio fields too, for a build from before.
         var first = RadioList[0];

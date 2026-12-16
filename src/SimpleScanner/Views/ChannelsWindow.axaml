@@ -178,7 +178,7 @@
 
           <StackPanel Spacing="8" IsVisible="{Binding HasSelection}">
             <StackPanel Orientation="Horizontal" Spacing="2">
-              <Button Classes="seg" Content="Scan" Command="{Binding ScanSelectedCommand}" ToolTip.Tip="Tick the selected channels for scanning" />
+              <Button Classes="seg" Content="Scan" Command="{Binding ScanSelectedCommand}" ToolTip.Tip="Tick the selected channels for scanning, for every radio" />
               <Button Classes="seg" Content="Don't scan" Command="{Binding UnscanSelectedCommand}"
                       ToolTip.Tip="Untick the selected channels: they stay stored but the scan passes them by" />
               <Button Classes="seg" Content="Delete" Command="{Binding DeleteSelectedCommand}" Margin="12,0,0,0"
@@ -321,7 +321,8 @@
               <ColumnDefinition Width="{Binding Heads[7].Shown}" />
               <ColumnDefinition Width="{Binding Heads[8].Shown}" />
             </Grid.ColumnDefinitions>
-            <CheckBox Grid.Column="0" IsChecked="{Binding Scan}" MinWidth="0" MinHeight="0" ToolTip.Tip="Include this channel when scanning" />
+            <CheckBox Grid.Column="0" IsChecked="{Binding Scan}" MinWidth="0" MinHeight="0"
+                      ToolTip.Tip="Scan this channel, with every radio. A dash: the radios differ (each has its own ticks on the main window's Groups and Channels tabs); a click unticks it for every radio, and another ticks it for every radio." />
             <TextBlock Grid.Column="1" Text="{Binding Frequency}" />
             <TextBlock Grid.Column="2" Text="{Binding Name}" />
             <TextBlock Grid.Column="3" Text="{Binding Agency}" />

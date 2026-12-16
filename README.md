@@ -71,7 +71,7 @@ talkgroups and the recent calls with what became of each.
   720 × 420, and scrolls rather than squeezing what it shows. **Interface size** (Settings: Auto,
   80% to 125%) draws it all smaller or larger; Auto picks 90% or 80% on a small screen
 - On the Groups tab, the frequencies of the groups chosen ("In the scan"), each with a tick to take
-  it in or out of the scan. A change of tick is taken up by a running scan at once. Click a frequency
+  it in or out of the selected radio's scan. A change of tick is taken up by a running scan at once. Click a frequency
   to end the scan and tune to it, or step through the ticked ones with the ▲ ▼ arrows
 - Light and Dark: the window follows the macOS appearance, or keeps to one (Settings); the
   display stays dark like a scanner's LCD, or follows the Light look
@@ -176,13 +176,13 @@ a fresh helper, with its scan or trunk mode; switched off meanwhile, it stays of
   selected; selecting another leaves the others' scan or trunk mode running. There is no Scan card
   with several radios: each strip has those buttons, which leaves the window room for two strips
   in Multi Monitor and the tabs. In a strip narrower than 1000 the buttons sit on its level line.
-- Each radio has its own ticked groups. The groups shown on the Groups tab are those of the radio
+- Each radio has its own ticked groups and its own "In the scan" ticks. The groups shown on the Groups tab are those of the radio
   selected, and the tab says whose they are.
 - A strip's Scan starts and stops that radio and leaves the others as they are: one can sit on a
-  fixed station while another scans or follows a trunked system. Each radio scans every ticked channel of its own groups,
+  fixed station while another scans or follows a trunked system. Each radio scans the channels ticked for it in its own groups,
   whatever the others scan: radios given the same groups both scan them.
-- A channel's own Scan tick (on Channels, and in the frequency list on Groups) is the same for
-  every radio.
+- A Scan tick changed on Groups or Channels is for the selected radio only; one changed in the
+  channel editor is for every radio.
 - Each radio keeps its own settings (antenna, gain, squelch, volume and the rest) under its serial
   number, and has a Pan slider on the Radio tab to put its sound to the left or the right.
 - The small window shows every radio's strip, each with its own buttons; a name or description

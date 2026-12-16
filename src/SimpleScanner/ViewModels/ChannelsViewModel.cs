@@ -71,7 +71,15 @@ public sealed class ChannelRow(MemoryChannel channel, Action touched) : Observab
         : Channel.ToneSquelch ? "Not a PL tone, DCS code or NAC the scanner can check: heard whatever it carries" : "";
     public string Callsign { get => Channel.Callsign ?? ""; set => Set(() => Channel.Callsign = Opt(value)); }
     public string StationClass { get => Channel.StationClass ?? ""; set => Set(() => Channel.StationClass = Opt(value)); }
-    public bool Scan { get => Channel.Scan; set => Set(() => Channel.Scan = value); }
+    /// <summary>The tick for every radio; null (a dash in the box) when a radio has one of its own that differs. A change here is for them all.</summary>
+    public bool? Scan
+    {
+        get => Channel.RadioScan is null ? Channel.Scan : null;
+        set
+        {
+            if (value is bool on) Set(() => Channel.SetScanForAll(on));
+        }
+    }
 
     /// <summary>The frequency in MHz. Something that is not a frequency the receiver covers is not taken.</summary>
     public string Frequency
@@ -725,7 +733,7 @@ public sealed partial class ChannelsViewModel : ObservableObject
     {
         foreach (var row in _selection)
         {
-            row.Channel.Scan = on;
+            row.Channel.SetScanForAll(on);
             row.ScanChanged();
         }
         if (_selection.Count > 0) Touch();

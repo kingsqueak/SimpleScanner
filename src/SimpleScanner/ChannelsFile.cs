@@ -10,7 +10,7 @@ namespace SimpleScanner;
 /// <summary>
 /// The stored channels, the groups made by name and the stored trunked systems (their sites, frequencies,
 /// talkgroups and ticks), as one JSON file: a backup, or a way to take them to another computer.
-/// The settings and what was fetched from RadioReference are not in it.
+/// The settings, the scan ticks that are one radio's own and what was fetched from RadioReference are not in it.
 /// </summary>
 public sealed class ChannelsFile
 {
@@ -212,6 +212,10 @@ public sealed class ChannelsFile
         {
             if (replace)
             {
+                // The ticks that are one radio's own are not in a file: a channel that was stored keeps its.
+                var own = channels.Channels.Where(c => c.RadioScan is not null).GroupBy(RadioReference.RrImport.Row).ToDictionary(g => g.Key, g => g.First().RadioScan);
+                foreach (var c in take)
+                    if (own.TryGetValue(RadioReference.RrImport.Row(c), out var ticks)) c.RadioScan = new(ticks!);
                 channels.Channels.Clear();
                 channels.KeptGroups.Clear();
                 groupsBefore = 0;

@@ -378,7 +378,7 @@
               <DockPanel>
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="2" Margin="6,0,6,4">
                   <TextBlock Classes="head" Text="{Binding ActiveCount, StringFormat='IN THE SCAN · {0}'}" Margin="0,0,6,0"
-                             ToolTip.Tip="The frequencies of this radio's groups. Click one to end the scan and tune to it. Untick one to leave it out of the scan: it is the channel's Scan tick, the same one as on Channels, so it is left out for every radio. A change takes effect at once." />
+                             ToolTip.Tip="The frequencies of this radio's groups. Click one to end the scan and tune to it. Untick one to leave it out of the scan: the ticks are this radio's own, and the other radios keep theirs. A change takes effect at once." />
                   <Button Classes="seg small" Content="▲" Click="OnActiveUp"
                           ToolTip.Tip="End the scan and tune to the ticked frequency above in this list (going round at the top)" />
                   <Button Classes="seg small" Content="▼" Click="OnActiveDown"
@@ -418,7 +418,7 @@
                       <DataTemplate x:DataType="vm:ActiveFrequency">
                         <DockPanel Height="22" Margin="6,0,10,0">
                           <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Scan}" MinWidth="0" Padding="0" Margin="0,0,2,0"
-                                    ToolTip.Tip="Scan this frequency" />
+                                    ToolTip.Tip="Scan this frequency with this radio" />
                           <Button Classes="line" Classes.tuned="{Binding IsTuned}" Height="22" Click="OnActiveClicked">
                             <Grid ColumnDefinitions="62,*" ColumnSpacing="8">
                               <TextBlock Text="{Binding Frequency}" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" />
@@ -467,7 +467,7 @@
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="vm:MemoryRow">
                     <Grid ColumnDefinitions="30,74,1.4*,52,*,*" ColumnSpacing="8">
-                      <CheckBox IsChecked="{Binding Scan}" ToolTip.Tip="Include this channel when scanning" />
+                      <CheckBox IsChecked="{Binding Scan}" ToolTip.Tip="Scan this channel with the radio selected" />
                       <TextBlock Grid.Column="1" Text="{Binding FrequencyText}" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="2" Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                       <TextBlock Grid.Column="3" Text="{Binding ModeText}" Classes="label" />

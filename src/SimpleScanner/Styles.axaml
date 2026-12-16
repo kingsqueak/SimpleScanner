@@ -260,8 +260,12 @@
         <Grid ColumnDefinitions="Auto,*" Background="{TemplateBinding Background}">
           <Border Name="box" Width="14" Height="14" CornerRadius="3" BorderThickness="1" VerticalAlignment="Center"
                   BorderBrush="{DynamicResource ControlStrong}" Background="{DynamicResource FieldBg}">
-            <Path Name="tick" Data="M 2,6 L 4.8,8.8 L 10,3.2" Stroke="White" StrokeThickness="1.8"
-                  StrokeLineCap="Round" StrokeJoin="Round" IsVisible="False" />
+            <Panel>
+              <Path Name="tick" Data="M 2,6 L 4.8,8.8 L 10,3.2" Stroke="White" StrokeThickness="1.8"
+                    StrokeLineCap="Round" StrokeJoin="Round" IsVisible="False" />
+              <!-- Neither on nor off: what it stands for differs -->
+              <Border Name="dash" Width="8" Height="2" CornerRadius="1" Background="White" IsVisible="False" />
+            </Panel>
           </Border>
           <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Content="{TemplateBinding Content}"
                             ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}"
@@ -281,6 +285,13 @@
     <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
   </Style>
   <Style Selector="CheckBox:checked /template/ Path#tick">
+    <Setter Property="IsVisible" Value="True" />
+  </Style>
+  <Style Selector="CheckBox:indeterminate /template/ Border#box">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="CheckBox:indeterminate /template/ Border#dash">
     <Setter Property="IsVisible" Value="True" />
   </Style>
   <Style Selector="CheckBox:pointerover /template/ ContentPresenter#PART_ContentPresenter">

@@ -119,11 +119,17 @@ public class IndependentScanTests
                 Assert.Equal(5, rxA.ScanWindows);
                 Assert.Equal("Active Frequencies (3)", main.ActiveTitle);
 
-                // A channel unticked is left out by every radio that scans it; the stored tick is common to all.
+                // A channel unticked is left out by the radio selected only: the other's scan is not even started again.
                 main.ToggleScanCommand.Execute(null);
                 main.ActiveFrequencies[0].Scan = false;       // Air 1, on B's list
-                Assert.Equal(4, rxA.ScanWindows);
+                Assert.Equal(5, rxA.ScanWindows);
                 Assert.Equal(2, rxB.ScanWindows);
+                Assert.Equal("Active Frequencies (2)", main.ActiveTitle);
+                main.Select(a);
+                Assert.Equal("Active Frequencies (5)", main.ActiveTitle);
+                Assert.All(main.Memories, m => Assert.True(m.Scan));
+                main.Select(b);
+                Assert.Equal(["Air 1"], main.Memories.Where(m => !m.Scan).Select(m => m.Name));
 
                 // Unticking all of one radio's channels stops that radio only.
                 main.ActiveFrequencies[1].Scan = false;
@@ -131,15 +137,152 @@ public class IndependentScanTests
                 Assert.False(rxB.Scanning);
                 Assert.Contains("No channels are ticked", b.Status);
                 Assert.True(rxA.Scanning);
-                Assert.Equal(2, rxA.ScanWindows);
+                Assert.Equal(5, rxA.ScanWindows);
                 main.Shutdown();
             }
+
+            // The next run has each radio's ticks as they were left.
+            using var rxA2 = Rx("A");
+            using var rxB2 = Rx("B");
+            var next = new MainViewModel(Settings.Load(path), [rxA2, rxB2], MemoryStore.Load(db));
+            Assert.Equal(5, next.ActiveCount);
+            next.Select(next.RadioList[1]);
+            Assert.Equal(3, next.ActiveFrequencies.Count);
+            Assert.Equal(0, next.ActiveCount);
+            next.Shutdown();
         }
         finally
         {
             File.Delete(path);
             File.Delete(db);
         }
+    }
+
+    [Fact]
+    public void TheChannelEditorsTickIsForEveryRadioAndADashWhereTheyDiffer()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"ss-ind-settings-{Guid.NewGuid():N}.json");
+        string db = Path.Combine(Path.GetTempPath(), $"ss-ind-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new MemoryStore(db);
+            store.Channels.AddRange([Ch("Air 1", 120, "Air"), Ch("Air 2", 130, "Air")]);
+            store.Channels[1].Scan = false;
+            store.Save();
+            var settings = Settings.Load(path);
+            settings.Entry("A").Groups = ["Air"];
+            settings.Entry("B").Groups = ["Air"];
+            using var rxA = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
+            using var rxB = new Receiver(new FakeSource { Serial = "B" }, playAudio: false, sampleRate: 2.4e6);
+            var main = new MainViewModel(settings, [rxA, rxB], MemoryStore.Load(db));
+            var (a, b) = (main.RadioList[0], main.RadioList[1]);
+            bool[] Ticks(RadioViewModel r)
+            {
+                main.Select(r);
+                return main.ActiveFrequencies.Select(f => f.Scan).ToArray();
+            }
+
+            // Both start with the channels' own ticks. One radio can take in what is off for the rest, and leave out what is on.
+            Assert.Equal([true, false], Ticks(a));
+            Assert.Equal([true, false], Ticks(b));
+            main.ActiveFrequencies[0].Scan = false;
+            main.ActiveFrequencies[1].Scan = true;
+            Assert.Equal([true, false], Ticks(a));
+            Assert.Equal([false, true], Ticks(b));
+
+            var editor = new ChannelsViewModel(main.Store);
+            editor.Edited += main.MemoriesEdited;
+            Assert.All(editor.Rows, r => Assert.Null(r.Scan));
+            editor.Rows.First(r => r.Name == "Air 1").Scan = false;
+            editor.Flush();
+            Assert.False(editor.Rows.First(r => r.Name == "Air 1").Scan);
+            Assert.Equal([false, false], Ticks(a));
+            Assert.Equal([false, true], Ticks(b));
+
+            // Ticked back to what the rest have, the radio has no tick of its own left.
+            main.ActiveFrequencies[1].Scan = false;
+            Assert.All(MemoryStore.Load(db).Channels, c => Assert.Null(c.RadioScan));
+            main.Shutdown();
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(db);
+        }
+    }
+
+    [Fact]
+    public void ChangingOverToAnotherRadioTakesUpItsOwnGroupsAndTicks()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"ss-ind-settings-{Guid.NewGuid():N}.json");
+        string db = Path.Combine(Path.GetTempPath(), $"ss-ind-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new MemoryStore(db);
+            store.Channels.AddRange([Ch("Air 1", 120, "Air"), Ch("Fire 1", 150, "Fire"), Ch("Fire 2", 160, "Fire")]);
+            store.Channels[1].SetScan("B", false);
+            store.Save();
+            var settings = Settings.Load(path);
+            settings.Entry("A").Groups = ["Air"];
+            settings.Entry("B").Groups = ["Fire"];
+            using var rx = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
+            var main = new MainViewModel(settings, [rx], MemoryStore.Load(db));
+            Assert.Equal("Air", main.GroupsSummary);
+            main.ActiveFrequencies[0].Scan = false;
+
+            main.ShownReceiver = new Radio.RadioInfo("Radio", "B");
+            main.ChangeOverCommand.Execute(null);
+            Assert.Equal("B", main.Radio.Serial);
+            Assert.Equal("Fire", main.GroupsSummary);
+            Assert.Equal([false, true], main.ActiveFrequencies.Select(f => f.Scan));
+            main.Shutdown();
+
+            var kept = Settings.Load(path);
+            Assert.Equal(["Air"], kept.Entry("A").Groups!);
+            Assert.Equal(["Fire"], kept.Entry("B").Groups!);
+            var air = MemoryStore.Load(db).Channels[0];
+            Assert.False(air.ScannedBy("A"));
+            Assert.True(air.ScannedBy("B"));
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(db);
+        }
+    }
+
+    [Fact]
+    public void ADatabaseFromBeforeKeepsItsTicksAndAnExportLeavesTheRadiosOut()
+    {
+        string db = Path.Combine(Path.GetTempPath(), $"ss-ind-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new MemoryStore(db);
+            store.Channels.AddRange([Ch("Air 1", 120, "Air"), Ch("Air 2", 130, "Air")]);
+            store.Channels[1].Scan = false;
+            store.Save();
+            using (var old = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db};Pooling=False"))
+            {
+                old.Open();
+                using var drop = old.CreateCommand();
+                drop.CommandText = "ALTER TABLE channels DROP COLUMN radio_scan";
+                drop.ExecuteNonQuery();
+            }
+            var back = MemoryStore.Load(db);
+            Assert.Equal([true, false], back.Channels.Select(c => c.ScannedBy("A")));
+
+            back.Channels[0].SetScan("SERIAL-A", false);
+            Assert.True(back.Save());
+            Assert.False(MemoryStore.Load(db).Channels[0].ScannedBy("SERIAL-A"));
+
+            // Serial numbers do not go in a file meant to be passed on; putting the file back leaves the radios' ticks.
+            string text = ChannelsFile.Export(back, null);
+            Assert.DoesNotContain("SERIAL-A", text);
+            ChannelsFile.Parse(text).Import(back, null, replace: true);
+            Assert.False(back.Channels[0].ScannedBy("SERIAL-A"));
+            Assert.True(back.Channels[0].ScannedBy("B"));
+        }
+        finally { File.Delete(db); }
     }
 
     [Fact]

@@ -129,6 +129,8 @@ public class RtlTcpSource : RtlSourceBase
             stream.ReadTimeout = Timeout.Infinite;
             _client = client;
             _stream = stream;
+            _libRate = _libWidth = FilterHz = TunedBelowHz = ConverterAtHz = 0;
+            _libDirect = 0;
             // A Blog V4 is an R828D, and the server's librtlsdr upconverts its HF.
             return new Opened(new RadioInfo($"RTL-SDR ({TunerName(tuner)}) over rtl_tcp", address, RadioFamily.Rtl), tuner, GainsFor(tuner), tuner == RtlTuner.R828D);
         }
@@ -157,6 +159,31 @@ public class RtlTcpSource : RtlSourceBase
         return f;
     }
 
+    // ---- what librtlsdr's calls do to the tuner's filter and to the offset (rtl_tcp has no filter command, and the fake
+    // server does not act on these): librtlsdr.c 2.0.3, rtlsdr_set_direct_sampling, _sample_rate, _tuner_bandwidth and
+    // _offset_tuning. FilterHz 0 is the tuner as its init leaves it: wide open.
+
+    /// <summary>The tuner filter's width now; 0 as the tuner's init leaves it, whatever was set before.</summary>
+    public double FilterHz { get; private set; }
+    /// <summary>How far below the frequency the tuner is tuned, and where the converter then looks: the same, or the dongle is off frequency.</summary>
+    public double TunedBelowHz { get; private set; }
+    public double ConverterAtHz { get; private set; }
+    private double _libRate, _libWidth;
+    private int _libDirect;
+
+    protected override void DeviceSetBandwidth(uint hz)
+    {
+        _libWidth = hz;
+        FilterHz = hz > 0 ? hz : _libRate;
+    }
+
+    private void LibOffset(bool on)
+    {
+        if (_libDirect != 0) throw new InvalidOperationException("librtlsdr refused offset tuning (error -3).");
+        TunedBelowHz = ConverterAtHz = on ? _libRate / 2 * 1.7 : 0;
+        FilterHz = on ? 2 * TunedBelowHz : _libWidth > 0 ? _libWidth : _libRate;
+    }
+
     private void Send(Cmd cmd, uint arg)
     {
         var stream = _stream ?? throw new InvalidOperationException("rtl_tcp is not connected.");
@@ -174,6 +201,9 @@ public class RtlTcpSource : RtlSourceBase
     protected override void DeviceSetSampleRate(int hz)
     {
         Send(Cmd.SampleRate, (uint)hz);
+        _libRate = hz;
+        FilterHz = _libWidth > 0 ? _libWidth : hz;
+        if (TunedBelowHz > 0) LibOffset(true);
         Volatile.Write(ref _discardUntil, Stopwatch.GetTimestamp() + (long)(RateSettle.TotalSeconds * Stopwatch.Frequency));
     }
 
@@ -184,12 +214,23 @@ public class RtlTcpSource : RtlSourceBase
         Send(Cmd.Freq, hz);
     }
 
-    protected override void DeviceSetDirectSampling(int mode) => Send(Cmd.DirectSampling, (uint)mode);
+    protected override void DeviceSetDirectSampling(int mode)
+    {
+        Send(Cmd.DirectSampling, (uint)mode);
+        _libDirect = mode;
+        // Off: the tuner's init and the default IF again; the offset it tunes by is left as it was.
+        if (mode == 0) FilterHz = ConverterAtHz = 0;
+    }
+
     protected override void DeviceSetTunerGainMode(bool manual) => Send(Cmd.GainMode, manual ? 1u : 0u);
     protected override void DeviceSetTunerGain(int tenthsDb) => Send(Cmd.Gain, unchecked((uint)tenthsDb));
     protected override void DeviceSetRtlAgc(bool on) => Send(Cmd.RtlAgc, on ? 1u : 0u);
     protected override void DeviceSetPpm(int ppm) => Send(Cmd.Ppm, unchecked((uint)ppm));
-    protected override void DeviceSetOffsetTuning(bool on) => Send(Cmd.OffsetTuning, on ? 1u : 0u);
+    protected override void DeviceSetOffsetTuning(bool on)
+    {
+        LibOffset(on);
+        Send(Cmd.OffsetTuning, on ? 1u : 0u);
+    }
 
     protected override void DeviceStartStream()
     {

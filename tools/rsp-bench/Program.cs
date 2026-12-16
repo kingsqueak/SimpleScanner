@@ -151,7 +151,7 @@ Receiver NewReceiver(SimpleScanner.Radio.IIqSource s, bool playAudio = true) => 
 static List<ScanChannel> StoredFor(string serial)
 {
     var groups = Settings.Load().Radios.TryGetValue(serial, out var mine) ? mine.Groups ?? [] : [];
-    var members = MemoryStore.Load().Channels.Where(c => c.Scan && groups.Any(g => MemoryStore.InGroup(c, g))).ToList();
+    var members = MemoryStore.Load().Channels.Where(c => c.ScannedBy(serial) && groups.Any(g => MemoryStore.InGroup(c, g))).ToList();
     return [.. members.GroupBy(c => Math.Round(c.FrequencyHz / 100)).OrderBy(g => g.First().FrequencyHz).Select(g =>
     {
         var c = g.First();
@@ -580,7 +580,7 @@ if (args.Length >= 1 && args[0] == "tsql")
     string serial = src.Radio?.Serial ?? src.Serial ?? "";
     var groups = settings.Radios.TryGetValue(serial, out var mine) ? mine.Groups ?? [] : [];
     var store = MemoryStore.Load();
-    var members = store.Channels.Where(c => c.Scan && groups.Any(g => MemoryStore.InGroup(c, g))).ToList();
+    var members = store.Channels.Where(c => c.ScannedBy(serial) && groups.Any(g => MemoryStore.InGroup(c, g))).ToList();
     if (filter)
         foreach (var c in members) c.ToneSquelch = ToneCode.Parse(c.Tone, c.Format) is not null;
     var list = members.GroupBy(c => Math.Round(c.FrequencyHz / 100)).OrderBy(g => g.First().FrequencyHz).Select(g =>
@@ -1037,8 +1037,9 @@ if (args.Length >= 1 && args[0] == "stored")
     var rest = args.Skip(1).Where(a => a != "plan" && a != "gains" && !a.StartsWith("add=") && !a.StartsWith("db=") && !a.StartsWith("group=")).ToArray();
     int seconds = rest.Length > 0 ? int.Parse(rest[0]) : 30;
     double squelch = rest.Length > 1 ? double.Parse(rest[1], inv) : -100;
+    var src = NewSdrPlay();                  // not opened yet; its serial, when radio= names one, says whose ticks count
     var list = MemoryStore.Load(dbFile).Channels
-        .Where(c => c.Scan && (groups.Count == 0 || groups.Any(g => MemoryStore.InGroup(c, g))))
+        .Where(c => c.ScannedBy(src.Serial) && (groups.Count == 0 || groups.Any(g => MemoryStore.InGroup(c, g))))
         .GroupBy(c => Math.Round(c.FrequencyHz / 100)).OrderBy(g => g.First().FrequencyHz)
         .Select(g =>
         {
@@ -1065,7 +1066,6 @@ if (args.Length >= 1 && args[0] == "stored")
         Console.WriteLine($"  centre {w.CenterHz / 1e6,9:F4} MHz  {w.Channels.Length,3} channels  {list[w.Channels[0]].FrequencyHz / 1e6:F4} - {list[w.Channels[^1]].FrequencyHz / 1e6:F4}  {list[w.Channels[0]].Mode}");
     if (planOnly) return;
 
-    var src = NewSdrPlay();
     var gate = new object();
     var trace = new List<(double At, double Hz, double CallMs, double Ms, string How)>();
     var clock = Stopwatch.StartNew();
@@ -1125,7 +1125,7 @@ if (args.Length >= 1 && args[0] == "scan")
     using var rx = NewReceiver(NewSource(), playAudio: false);
     rx.SquelchDb = args.Length > 2 ? double.Parse(args[2]) : -95;
     rx.AutoSquelch = autoSquelch;
-    var list = MemoryStore.Load().Channels.Where(c => c.Scan && c.FrequencyHz >= scanLo && c.FrequencyHz <= scanHi).Select(c =>
+    var list = MemoryStore.Load().Channels.Where(c => c.ScannedBy(rx.Source.Serial) && c.FrequencyHz >= scanLo && c.FrequencyHz <= scanHi).Select(c =>
     {
         var band = BandPlan.Find(c.FrequencyHz);
         return new ScanChannel(c.Name, c.FrequencyHz, c.Mode ?? band.Mode, c.BandwidthHz ?? band.BandwidthHz);

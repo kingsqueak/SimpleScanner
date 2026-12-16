@@ -17,7 +17,7 @@ It can also shape the sound with an EQ and a compressor, hunt the bands for sign
 - **Windows** (10 or 11, x64): run the setup program. It installs for your user only, with no administrator password. It is not code-signed, so SmartScreen warns the first time: More info > Run anyway.
 - **Linux** (x86-64 or arm64, a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS included): install the package for your system, for example `sudo apt install ./simplescanner_*.deb`, and start it from the menu or with `simplescanner`.
 - So far the app has been used with radios on macOS only; on Windows and Linux it is new. Reports are welcome at github.com/kingsqueak/SimpleScanner/issues.
-- Close any other SDR program first (SDRconnect, SDRuno, CubicSDR…). A radio can be used by one program at a time, and one that another program holds is not listed.
+- Close any other SDR program first (SDRconnect, SDRuno, CubicSDR…). A radio can be used by one program at a time. An RSP that another program holds is not listed; an RTL-SDR dongle is listed, but will not start.
 
 ## Hear something in five steps
 
@@ -65,7 +65,7 @@ What is used less, or takes more setting up, is in the tabs below them: **Groups
 
 ## Tune
 
-- Type a frequency in MHz and press Enter. The receiver covers 0.1 to 2000 MHz.
+- Type a frequency in MHz and press Enter. The receiver covers 0.1 to 2000 MHz (an RTL-SDR dongle, to 1766 MHz).
 - The arrow buttons move one step. **Step** sets the size; Auto uses the usual channel spacing of the band.
 - Or tune on the display's digits with the mouse wheel.
 - **Store** keeps the frequency on the display: it opens the **Channels** tab with the name box ready.
@@ -519,7 +519,7 @@ A Broadcastify feed must be applied for and approved by Broadcastify before it c
 
 The settings of one radio: the one chosen in the **Receiver** box, which is the one selected when it is running.
 
-- **Receiver**: the radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it. A radio another program is using is not listed. For one plugged in but not running, see **Change over to this radio now** under **Several radios**.
+- **Receiver**: the radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it. An RSP another program is using is not listed; a dongle is, but will not start. For one plugged in but not running, see **Change over to this radio now** under **Several radios**.
 - **Use at start**: run this radio whenever it is plugged in (see **Several radios**). Takes effect at the next start.
 - **Antenna**: the antenna socket, on models with more than one that the app can switch (see **Hardware**). The list appears once the radio has started.
 - An RTL-SDR dongle has controls of its own here: see **RTL-SDR dongles** under **Hardware**. Those below are an RSP's, except **Receiver**, **Use at start**, **Correction** and **Pan**, which every radio has.
@@ -581,7 +581,7 @@ A dongle plugged into this computer is listed in the **Receiver** box beside any
 
 - **Mac**: nothing to install.
 - **Windows**: the dongle needs the WinUSB driver in place of the television one Windows gives it. Run Zadig (zadig.akeo.ie), choose **Options > List All Devices**, pick the dongle (often "Bulk-In, Interface (Interface 0)"), and install **WinUSB**. Take care to pick the dongle: the driver of whatever is picked is replaced.
-- **Linux**: the package installs librtlsdr with it. If the dongle is not listed, unplug it and plug it in again, so that the permissions that came with librtlsdr apply. If it is listed but will not start, the kernel's television driver may have it: `sudo modprobe -r dvb_usb_rtl28xxu` frees it until the next start of the computer.
+- **Linux**: the package installs librtlsdr with it. If the dongle is listed as `rtl0`, or the app says that there is no USB permission, unplug it and plug it in again, so that the permissions that came with librtlsdr apply. If the app says that another program has it and none does, the kernel's television driver may have it: `sudo modprobe -r dvb_usb_rtl28xxu` frees it until the next start of the computer.
 - **RTL-SDR Blog V4**: needs librtlsdr 2.0.2 or later. The Mac and Windows packages have it; Debian 12 and the Raspberry Pi OS made from it have an older one, which works with other dongles.
 
 **Its controls on the Radio tab**
@@ -603,7 +603,7 @@ An RSPdx alone, an RSPdx with an RSP1, and an RSPdx with an RTL-SDR dongle (a No
 
 ## Limits that apply to every radio
 
-- Coverage in the app is 0.1 to 2000 MHz, less the blocked cellular bands.
+- Coverage in the app is 0.1 to 2000 MHz, less the blocked cellular bands. An RTL-SDR dongle reaches 1766 MHz; above that it gives silence.
 - A radio can be held by one program at a time. Close other SDR programs before starting, and wait a few seconds after closing one.
 - For an RSP, the computer needs the SDRplay API installed and its service running. If the app says the API is not installed or its service is not answering, install it from sdrplay.com/api, or restart the service or the computer.
 - Several radios at once need USB bandwidth for each (see **Several radios**).
@@ -615,7 +615,8 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 # Troubleshooting
 
 - **"No SDRplay radio found"**: check the cable, and that no other program (or another copy of SimpleScanner) has the radio.
-- **An RTL-SDR dongle is not listed**: check that no other program has it; on Windows, that it has the WinUSB driver; on Linux, unplug it and plug it in again (see **RTL-SDR dongles** under **Hardware**). Listed but not starting usually means that another program has it.
+- **An RTL-SDR dongle is not listed**: check the cable, and on Windows that it has the WinUSB driver (see **RTL-SDR dongles** under **Hardware**).
+- **An RTL-SDR dongle is listed but does not start**: usually another program has it. On Linux it may be the USB permission: unplug it and plug it in again.
 - **"No radio found"**: neither an RSP nor a dongle answered. Check the cable, and close other radio programs.
 - **"The SDRplay API is not installed"** (for an RSP; a dongle does not need it): install it from sdrplay.com/api and start again.
 - **Running but silent**: check Mute, Volume, the Output device on Settings, and that the squelch mark is below the signal. Check the Antenna socket chosen on the Radio tab.

@@ -38,6 +38,16 @@ public class RtlRuleTests
         Assert.Equal(v4, RtlSdrSource.IsBlogV4(manufacturer, product));
 
     [Fact]
+    public void AMissingUsbPermissionIsNotTakenForAnotherProgram()
+    {
+        Assert.Contains("no USB permission", RtlSdrSource.OpenFailure(-3, linux: true));
+        Assert.Contains("another program", RtlSdrSource.OpenFailure(-3, linux: false));
+        Assert.Contains("another program", RtlSdrSource.OpenFailure(-6, linux: true));
+        Assert.Contains("error -1", RtlSdrSource.OpenFailure(-1, linux: true));
+        Assert.All([-3, -6, -1], r => Assert.StartsWith("Could not start the receiver: ", RtlSdrSource.OpenFailure(r, true)));
+    }
+
+    [Fact]
     public void ADongleIsNamedByItsProductAndSerial()
     {
         Assert.Equal("00000001", RtlCatalog.SerialFor(" 00000001 ", 3));
@@ -646,6 +656,93 @@ public sealed class RtlTcpSourceTests : IDisposable
         Assert.Equal(900_000, src.UsableBandwidthHz);
         src.TunerBandwidthHz = 0;
         Assert.Equal(1_920_000, src.UsableBandwidthHz);
+    }
+
+    [Theory]
+    [InlineData(0, 2_400_000)]               // Automatic follows the sample rate
+    [InlineData(1_000_000, 1_000_000)]
+    public void TheTunerFilterIsAsSetAfterAStartAndAfterDirectSampling(double set, double want)
+    {
+        var server = Server();
+        var src = Source(server);
+        src.TunerBandwidthHz = set;
+        src.Start(Rate, 162_400_000);
+        Assert.Equal(want, src.FilterHz);
+        src.Tune(7_100_000);
+        Assert.True(WaitFor(() => src.DirectSampling == 2 && server.Frequency == 7_100_000));
+        src.Tune(162_400_000);
+        Assert.True(WaitFor(() => src.DirectSampling == 0 && server.Frequency == 162_400_000));
+        Assert.Equal(want, src.FilterHz);
+        // Started on HF, then up to the tuner.
+        src.Stop();
+        src.Start(Rate, 7_100_000);
+        src.Tune(162_400_000);
+        Assert.True(WaitFor(() => src.DirectSampling == 0 && server.Frequency == 162_400_000));
+        Assert.Equal(want, src.FilterHz);
+    }
+
+    [Fact]
+    public void WithOffsetTuningTheDongleIsOnFrequency()
+    {
+        const double offset = Rate / 2 * 1.7;
+        var server = Server(RtlTuner.E4000);
+        var src = Source(server);
+        src.OffsetTuning = true;
+        src.TunerBandwidthHz = 1_000_000;
+        void OnFrequency(double below, double filter)
+        {
+            Assert.Equal(below, src.TunedBelowHz);
+            Assert.Equal(below, src.ConverterAtHz);
+            Assert.Equal(filter, src.FilterHz);
+        }
+        src.Start(Rate, 162_400_000);
+        OnFrequency(offset, 2 * offset);         // the filter wide enough to reach the offset, whatever was set
+        src.Tune(7_100_000);
+        Assert.True(WaitFor(() => src.DirectSampling == 2 && server.Frequency == 7_100_000));
+        src.Tune(162_400_000);
+        Assert.True(WaitFor(() => src.DirectSampling == 0 && server.Frequency == 162_400_000));
+        OnFrequency(offset, 2 * offset);
+        src.TunerBandwidthHz = 500_000;
+        OnFrequency(offset, 2 * offset);
+        src.OffsetTuning = false;
+        OnFrequency(0, 500_000);
+        // Started on HF, where librtlsdr refuses offset tuning: it starts, and has it once on the tuner.
+        src.Stop();
+        src.OffsetTuning = true;
+        src.Start(Rate, 7_100_000);
+        src.Tune(162_400_000);
+        Assert.True(WaitFor(() => src.DirectSampling == 0 && server.Frequency == 162_400_000));
+        OnFrequency(offset, 2 * offset);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AboveTheTunersRangeTheDongleIsSilentNotPassedOffAsThere(bool fromTheStart)
+    {
+        var server = Server();
+        server.CodeByFrequency = true;
+        var src = Source(server);
+        var seen = new List<Seen>();
+        int tunes = fromTheStart ? 1 : 0;
+        Watch(src, seen, () => Volatile.Read(ref tunes));
+        src.Start(Rate, fromTheStart ? 1_800_000_000 : 1_700_000_000);
+        if (!fromTheStart)
+        {
+            Assert.True(WaitFor(() => { lock (seen) return seen.Count > 20; }));
+            src.Tune(1_800_000_000);
+            Volatile.Write(ref tunes, 1);
+            Assert.True(WaitFor(() => { lock (seen) return seen.Any(s => s.Tunes == 1 && s.Retuned); }, 1000));
+        }
+        Assert.Equal(1_800_000_000, src.CenterHz);
+        Assert.True(WaitFor(() => { lock (seen) return seen.Count(s => s.Tunes == 1) > 5; }));
+        lock (seen) Assert.All(seen.Where(s => s.Tunes == 1), s => Assert.True(s.Codes.SetEquals([Code(0f)])));
+        Assert.DoesNotContain(server.Commands, c => c.Code == 0x01 && c.Arg > RtlSourceBase.TunerMaxHz);
+        src.Tune(152_000_000);
+        Volatile.Write(ref tunes, 2);
+        Assert.True(WaitFor(() => { lock (seen) return seen.Any(s => s.Tunes == 2 && s.Retuned); }, 1000));
+        Thread.Sleep(50);
+        lock (seen) Assert.All(seen.Where(s => s.Tunes == 2), s => Assert.True(s.Codes.SetEquals([FakeRtlTcpServer.Code(152_000_000)])));
     }
 
     [Fact]

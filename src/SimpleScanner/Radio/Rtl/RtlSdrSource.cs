@@ -96,9 +96,7 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
         int r = RtlSdrNative.Open(&dev, index.Value);
         if (r == ErrorNoDevice) throw new NoDeviceException("librtlsdr found the dongle gone as it opened it (error -4).");
         if (r < 0 || dev == 0)
-            throw new InvalidOperationException(r is ErrorBusy or ErrorAccess
-                ? "Could not start the receiver: another program has this RTL-SDR open. Close it there, then try again."
-                : $"Could not start the receiver: librtlsdr could not open it (error {r}).");
+            throw new InvalidOperationException(OpenFailure(r, OperatingSystem.IsLinux()));
         _dev = dev;
         try { return Describe(dev, index.Value); }
         catch
@@ -109,6 +107,15 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
             throw;
         }
     }
+
+    /// <summary>What to say when librtlsdr could not open the dongle. "Access" (-3) on Linux is a missing USB
+    /// permission; on a Mac and Windows it is another program's hold, as "busy" (-6) is everywhere.</summary>
+    internal static string OpenFailure(int error, bool linux) => "Could not start the receiver: " + error switch
+    {
+        ErrorAccess when linux => "this user may not use the RTL-SDR (no USB permission). Unplug it and plug it in again, so that the permissions installed with librtlsdr apply.",
+        ErrorBusy or ErrorAccess => "another program has this RTL-SDR open. Close it there, then try again.",
+        _ => $"librtlsdr could not open it (error {error}).",
+    };
 
     // What was opened: its USB strings, tuner and gains.
     private static Opened Describe(nint dev, uint index)

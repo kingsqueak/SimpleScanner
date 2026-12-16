@@ -36,7 +36,8 @@ public abstract class RtlSourceBase : IIqSource
     /// <summary>Back to the tuner from direct sampling only this far above its floor, so a scan that crosses it
     /// does not switch on every step.</summary>
     public const double HfHysteresisHz = 500_000;
-    /// <summary>The R82xx tuners' ceiling.</summary>
+    /// <summary>The R82xx tuners' ceiling. Asked to tune above it, the dongle stays where it is and gives silence
+    /// (see <see cref="Retune"/>).</summary>
     public const double TunerMaxHz = 1_766_000_000;
 
     /// <summary>The automatic gain's set point: the samples' mean power, dBFS. 8 bits leave about 48 dB. Checked with
@@ -358,7 +359,7 @@ public abstract class RtlSourceBase : IIqSource
                 // A request made while the dongle was away is carried out by this open: say so with the first block.
                 _announce = _doneSeq != _tuneSeq;
                 _doneSeq = _tuneSeq;
-                _silent = false;                    // tuned below, or the open fails
+                _silent = hz > TunerMaxHz;          // out of its reach: silence; else tuned below, or the open fails
                 Volatile.Write(ref _pairsBefore, _pairsBefore + _pairs);
                 _pairs = 0;
                 _cleanFrom = long.MaxValue;
@@ -369,19 +370,20 @@ public abstract class RtlSourceBase : IIqSource
             _overloaded = false;
             _activeStep = _autoGain ? StartStep(hz) : _gainStep;
 
+            // First of all, 0 too: switching it off sets the tuner up afresh, its filter at the widest and its IF at the
+            // default, so what is set before it is lost (measured on an R820T, 2026-12-16).
+            _direct = DirectFor(hz, _hfMode, _upconverts, 0);
+            DeviceSetDirectSampling(_direct);
             DeviceSetSampleRate(rate);
             // Always, 0 too: the device may keep the last program's correction.
             DeviceSetPpm((int)Math.Round(_ppm));
-            if (HasOffsetTuning) DeviceSetOffsetTuning(_offsetTuning);
-            _direct = DirectFor(hz, _hfMode, _upconverts, 0);
-            DeviceSetDirectSampling(_direct);
             _manualGainSent = null;
             ApplyGainLocked();
-            // After the rate: setting the rate sets the filter too when it is left to librtlsdr.
-            if (_direct == 0 && _bandwidthHz > 0 && TunerBandwidths.Count > 0) DeviceSetBandwidth((uint)_bandwidthHz);
+            ApplyFilterLocked();
             DeviceSetRtlAgc(_digitalAgc);
-            DeviceSetCenter((uint)hz);
-            _appliedHz = hz;
+            double reach = Math.Min(hz, TunerMaxHz);
+            DeviceSetCenter((uint)reach);
+            _appliedHz = reach;
             _streamEnded = null;
             Volatile.Write(ref _lastBytesTicks, Stopwatch.GetTimestamp());
             // What the converter gives first is from before the setup: dropped like a retune's.
@@ -459,7 +461,7 @@ public abstract class RtlSourceBase : IIqSource
     /// <summary>Called by Start once the dongle is open and sending, just before it is marked running. For tests.</summary>
     internal Action? BeforeRunning { get; set; }
 
-    private static double Clamp(double hz) => Math.Clamp(Math.Round(hz), 1, TunerMaxHz);
+    private static double Clamp(double hz) => Math.Clamp(Math.Round(hz), 1, uint.MaxValue);
 
     private long SettlePairs => (long)(SampleRate * SettleSeconds);
 
@@ -597,7 +599,7 @@ public abstract class RtlSourceBase : IIqSource
             {
                 if (hz == _bandwidthHz) return;
                 Volatile.Write(ref _bandwidthHz, hz);
-                if (_open && _direct == 0 && TunerBandwidths.Count > 0) Try(() => DeviceSetBandwidth((uint)hz), "the tuner filter");
+                if (_open && TunerBandwidths.Count > 0) Try(ApplyFilterLocked, "the tuner filter");
             }
         }
     }
@@ -632,7 +634,7 @@ public abstract class RtlSourceBase : IIqSource
             {
                 if (_offsetTuning == value) return;
                 _offsetTuning = value;
-                if (_open && HasOffsetTuning) Try(() => DeviceSetOffsetTuning(value), "offset tuning");
+                if (_open && HasOffsetTuning) Try(ApplyFilterLocked, "offset tuning");
             }
         }
     }
@@ -658,6 +660,16 @@ public abstract class RtlSourceBase : IIqSource
             _manualGainSent = manual;
         }
         if (manual) DeviceSetTunerGain(_gains[Math.Clamp(_gains.Length - 1 - _activeStep, 0, _gains.Length - 1)]);
+    }
+
+    // Under _ctl, on the tuner (librtlsdr refuses offset tuning while direct sampling; it is sent on the way back).
+    // The filter, then offset tuning: on, that widens the filter to reach the offset, so it has the last word; off, it
+    // puts the filter back to the width set.
+    private void ApplyFilterLocked()
+    {
+        if (_direct != 0) return;
+        if (TunerBandwidths.Count > 0) DeviceSetBandwidth((uint)_bandwidthHz);       // 0: as wide as the sample rate
+        if (HasOffsetTuning) DeviceSetOffsetTuning(_offsetTuning);
     }
 
     private static void Try(Action a, string what)
@@ -821,7 +833,14 @@ public abstract class RtlSourceBase : IIqSource
         {
             if (!_running || !_open) return;
             began = Volatile.Read(ref _pairs);
-            ok = RetuneLocked(hz);
+            // Above the tuner's range it stays where it is, and is silent as after a failed tuning. Said in the log once.
+            ok = hz <= TunerMaxHz;
+            if (ok) ok = RetuneLocked(hz);
+            else if (!_saidTooHigh)
+            {
+                _saidTooHigh = true;
+                RadioLog.Write($"rtl: {hz / 1e6:0.####} MHz is above the {TunerMaxHz / 1e6:0} MHz the dongle reaches: silence there");
+            }
         }
         long now;
         lock (_tuneGate)
@@ -842,6 +861,7 @@ public abstract class RtlSourceBase : IIqSource
     }
 
     private int _tuneFailures;
+    private bool _saidTooHigh;
 
     // Under _ctl. Learns the gain for where it was, picks the one for where it goes, and tunes.
     private bool RetuneLocked(double hz)
@@ -861,9 +881,9 @@ public abstract class RtlSourceBase : IIqSource
                 // Direct sampling first, then the frequency: librtlsdr takes the frequency for the DDC then.
                 DeviceSetDirectSampling(direct);
                 _direct = direct;
-                // A tuner brought back from direct sampling is set up again by librtlsdr: its gain and filter with it.
+                // A tuner brought back from direct sampling is set up again by librtlsdr: its gain, filter and offset with it.
                 _manualGainSent = null;
-                if (direct == 0 && _bandwidthHz > 0 && TunerBandwidths.Count > 0) DeviceSetBandwidth((uint)_bandwidthHz);
+                ApplyFilterLocked();
             }
             // A tuning not seen before starts at the safe start gain, not the last one's: after a loud window the
             // next would be deaf until learned, after a quiet one it could clip.

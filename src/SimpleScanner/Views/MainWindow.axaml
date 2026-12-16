@@ -768,7 +768,7 @@
               <StackPanel Spacing="10">
                 <DockPanel>
                   <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding ReceiverChoices}" SelectedItem="{Binding ShownReceiver}" Width="210" PlaceholderText="No RSP or RTL-SDR found"
-                            ToolTip.Tip="The radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it, as clicking its display does. A radio that another program is using is not listed.">
+                            ToolTip.Tip="The radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it, as clicking its display does. An RSP that another program is using is not listed; an RTL-SDR dongle is, but will not start.">
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="r:RadioInfo">
                         <TextBlock Text="{Binding Label}" />

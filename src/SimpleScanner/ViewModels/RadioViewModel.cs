@@ -399,7 +399,11 @@ public sealed partial class RadioViewModel : ObservableObject
         IsScanning = false;
         EndTrunk();
         ApplyFrequency();
+        if (Family == RadioFamily.Rtl && value > Radio.Rtl.RtlSourceBase.TunerMaxHz) Status = AboveDongle;
+        else if (Status == AboveDongle) Status = "";
     }
+
+    internal const string AboveDongle = "An RTL-SDR dongle reaches only to 1766 MHz: nothing is received here";
 
     /// <summary>Tune the receiver and, in automatic mode, take the mode and width from the band plan.</summary>
     private void ApplyFrequency(double? keepWidth = null)
@@ -1110,7 +1114,7 @@ public sealed partial class RadioViewModel : ObservableObject
 
     /// <summary>The radio is an RTL-SDR dongle. Its page has controls an RSP's has not, and not the RSP's LNA step, bias T and notch.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowLnaGain), nameof(ShowBiasRow), nameof(ShowNotchRow), nameof(ShowAntennaRow))]
+    [NotifyPropertyChangedFor(nameof(ShowLnaGain), nameof(ShowBiasRow), nameof(ShowNotchRow), nameof(ShowAntennaRow), nameof(GainUnknown))]
     private bool _isRtl;
     /// <summary>The gain of each step in dB, step 0 (the most gain) first; empty for a radio whose steps are not in dB (an RSP's).</summary>
     [ObservableProperty]
@@ -1139,7 +1143,8 @@ public sealed partial class RadioViewModel : ObservableObject
     public bool ShowBiasRow => !IsRtl || HasBiasT;
     public bool ShowNotchRow => !IsRtl || HasFmNotch;
     /// <summary>The gain is not known: the tuner or the RTL's own loop sets it. Levels, the squelch and scan thresholds are then unreliable.</summary>
-    public bool GainUnknown => TunerAgc || DigitalAgc;
+    // A dongle's only: the settings stay when the radio is changed over to an RSP, which has neither loop.
+    public bool GainUnknown => IsRtl && (TunerAgc || DigitalAgc);
     public string PpmFormat => PpmStep >= 1 ? "0" : "0.0";
     public string PpmDownTip => $"{PpmStep.ToString("0.#", CultureInfo.InvariantCulture)} ppm less";
     public string PpmUpTip => $"{PpmStep.ToString("0.#", CultureInfo.InvariantCulture)} ppm more";
@@ -1387,8 +1392,16 @@ public sealed partial class RadioViewModel : ObservableObject
         if (_loading) return;
         if (_rx is Remote.RemoteReceiver remote) remote.SampleRateWanted = value > 0 ? value : null;
         Dirty = true;
-        if (IsOn && !IsBusy && _rx is Remote.RemoteReceiver) _ = ChangeRadio("Changing the sample rate…");
+        if (_rx is Remote.RemoteReceiver)
+        {
+            if (IsOn && !IsBusy) _ = ChangeRadio("Changing the sample rate…");
+        }
+        // In the window's own process (no helper could be started) the receiver keeps the rate it was made with.
+        else if (_rx is Receiver here && RadioFamilies.RateFor(Family, value > 0 ? value : null) != here.SampleRate) Status = RateAtRestart;
+        else if (Status == RateAtRestart) Status = "";
     }
+
+    internal const string RateAtRestart = "The new sample rate is used once SimpleScanner is started again";
 
     partial void OnIsOnChanged(bool value) => OnPropertyChanged(nameof(PowerText));
 

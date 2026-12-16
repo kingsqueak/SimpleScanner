@@ -69,6 +69,48 @@ public class RadioPageTests
     }
 
     [Fact]
+    public void TheUnknownGainWarningIsADonglesOnly()
+    {
+        var source = DongleSource();
+        var vm = Make(source);
+        vm.DigitalAgc = true;
+        Assert.True(vm.GainUnknown);
+        // Changed over to an RSP, which has no switch to turn it off with.
+        var told = new List<string?>();
+        vm.PropertyChanged += (_, e) => told.Add(e.PropertyName);
+        source.Family = RadioFamily.SdrPlay;
+        source.Radio = new("RSPdx", "1", RadioFamily.SdrPlay);
+        source.Serial = "1";
+        vm.RefreshCapabilities();
+        Assert.False(vm.IsRtl);
+        Assert.False(vm.GainUnknown);
+        Assert.Contains(nameof(vm.GainUnknown), told);
+    }
+
+    [Fact]
+    public void WithoutAHelperANewSampleRateIsSaidToWaitForARestart()
+    {
+        var vm = Make(DongleSource());           // its receiver made at 2.4 MS/s
+        vm.SampleRate = 1_920_000;
+        Assert.Equal(RadioViewModel.RateAtRestart, vm.Status);
+        vm.SampleRate = 2_400_000;
+        Assert.Equal("", vm.Status);
+    }
+
+    [Fact]
+    public void AboveADonglesRangeItIsSaid()
+    {
+        var vm = Make(DongleSource());
+        vm.FrequencyHz = 1_800_000_000;
+        Assert.Equal(RadioViewModel.AboveDongle, vm.Status);
+        vm.FrequencyHz = 162_400_000;
+        Assert.Equal("", vm.Status);
+        var rsp = Make(new FakeSource());
+        rsp.FrequencyHz = 1_800_000_000;
+        Assert.Equal("", rsp.Status);
+    }
+
+    [Fact]
     public void ADongleWhoseTunerTakesOffsetTuningShowsTheSwitch()
     {
         var source = DongleSource();

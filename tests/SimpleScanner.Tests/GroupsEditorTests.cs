@@ -74,4 +74,45 @@ public class GroupsEditorTests
             File.Delete(db);
         }
     }
+
+    /// <summary>The Groups editor's ListBox stops following the clicks if its items are replaced while it takes one,
+    /// so picking a group must leave the lists of groups as they are and only change the channels shown.</summary>
+    [Fact]
+    public void PickingAGroupLeavesTheListsOfGroupsAlone()
+    {
+        var vm = ThreeGroups();
+        var editor = vm.EditorGroups;
+        var choices = vm.GroupChoices;
+        foreach (string name in new[] { "Air", "Fire", "Rail", "Air" })
+        {
+            vm.EditorGroup = vm.EditorGroups.Single(g => g.Name == name);
+            Assert.Equal(name, vm.GroupFilter);
+            Assert.Equal([name], vm.Rows.Select(r => r.Name));
+            Assert.Same(editor, vm.EditorGroups);
+            Assert.Same(choices, vm.GroupChoices);
+        }
+    }
+
+    [Fact]
+    public void DeletingTheGroupShownShowsEveryChannelAgain()
+    {
+        var vm = ThreeGroups();
+        vm.EditorGroup = vm.EditorGroups.Single(g => g.Name == "Fire");
+        Assert.Single(vm.Rows);
+        vm.DeleteGroupCommand.Execute(null);
+        Assert.Equal(ChannelsViewModel.AllGroups, vm.GroupFilter);
+        Assert.Equal(3, vm.Rows.Count);
+        File.Delete(_db);
+    }
+
+    private readonly string _db = Path.Combine(Path.GetTempPath(), $"ss-groups-{Guid.NewGuid():N}.db");
+
+    // One channel in each of three groups, each named as its group.
+    private ChannelsViewModel ThreeGroups()
+    {
+        var store = new MemoryStore(_db);
+        string[] names = ["Air", "Fire", "Rail"];
+        store.Channels.AddRange(names.Select((n, i) => new MemoryChannel { Name = n, FrequencyHz = 150e6 + i * 1e6, Groups = [n] }));
+        return new ChannelsViewModel(store);
+    }
 }

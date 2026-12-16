@@ -401,7 +401,13 @@ public sealed partial class ChannelsViewModel : ObservableObject
         GroupFilter = GroupChoices.Contains(keep) ? keep : AllGroups;
         RefreshEditorGroups();
         _loading = false;
+        ShowRows();
+    }
 
+    // The channels the filters let through. The lists of groups are left alone: a group is picked in one of them, and
+    // a ListBox given new items while it is still taking a click loses its selection and stops following the clicks.
+    private void ShowRows()
+    {
         string[] words = Filter.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Rows.Clear();
         var shown = new List<MemoryChannel>();
@@ -434,7 +440,7 @@ public sealed partial class ChannelsViewModel : ObservableObject
         SetSelection([]);
     }
 
-    partial void OnFilterChanged(string value) => Reload();
+    partial void OnFilterChanged(string value) => ShowRows();
 
     partial void OnGroupFilterChanged(string value)
     {
@@ -443,7 +449,7 @@ public sealed partial class ChannelsViewModel : ObservableObject
         IsGroupChosen = value != AllGroups && value != NoGroup && !MemoryStore.IsAutoGroup(value);
         GroupNewName = IsGroupChosen ? value : "";
         if (EditorGroup?.Name != value) EditorGroup = EditorGroups.FirstOrDefault(g => g.Name == value);
-        if (!_loading) Reload();
+        if (!_loading) ShowRows();
     }
 
     // A group picked in the Groups editor is shown in the list, ready to be renamed or deleted.
@@ -459,7 +465,8 @@ public sealed partial class ChannelsViewModel : ObservableObject
         foreach (var c in _store.Channels)
             foreach (string g in c.Groups)
                 counts[g] = counts.GetValueOrDefault(g) + 1;
-        EditorGroups = _store.GroupNames().Where(n => !MemoryStore.IsAutoGroup(n)).Select(n => new GroupEntry(n, counts.GetValueOrDefault(n))).ToList();
+        var groups = _store.GroupNames().Where(n => !MemoryStore.IsAutoGroup(n)).Select(n => new GroupEntry(n, counts.GetValueOrDefault(n))).ToList();
+        if (!groups.SequenceEqual(EditorGroups)) EditorGroups = groups;
         EditorGroup = EditorGroups.FirstOrDefault(g => g.Name == GroupFilter);
     }
 
@@ -687,7 +694,8 @@ public sealed partial class ChannelsViewModel : ObservableObject
         _dirty = true;
         Flush();
         Status = $"Group \"{old}\" deleted; its {n} channel{(n == 1 ? " is" : "s are")} still stored";
-        GroupFilter = AllGroups;       // which shows the channels again
+        GroupFilter = AllGroups;
+        ShowRows();                    // the filter may be at "All groups" already, from Flush
     }
 
     /// <summary>Tick the tone filter of the selected channels: with TSQL on, each is heard only with its tone, code or NAC.</summary>

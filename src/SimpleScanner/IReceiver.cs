@@ -123,4 +123,7 @@ public interface IReceiver : IDisposable
 
     /// <summary>Blocks of samples thrown away because the processing had fallen behind (since the start).</summary>
     long DroppedBlocks { get; }
+
+    /// <summary>Samples the radio has delivered since the start (one for an I and Q pair).</summary>
+    long SamplesReceived => 0;
 }

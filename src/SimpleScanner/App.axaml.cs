@@ -5,7 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
-using SimpleScanner.Radio.SdrPlay;
+using SimpleScanner.Radio;
 using SimpleScanner.ViewModels;
 using SimpleScanner.Views;
 
@@ -31,21 +31,33 @@ public partial class App : Application
             // program of its own: the SDRplay software lets one program open one radio only, and a radio whose
             // USB link jams is restarted in a fresh helper (see Remote.RemoteReceiver). The first is the
             // window's own, whose radio can be changed; with none marked it is as it was with one radio.
-            var inUse = RadiosInUse(settings);
+            // Radios of every family (SDRplay's and RTL-SDR dongles) are listed together; each runs in a helper of its own kind.
+            var present = Present();
+            var inUse = RadiosInUse(settings, present);
             string? firstSerial = inUse.Count > 0 ? inUse[0].Serial : settings.RadioSerial;
+            var firstFamily = inUse.Count > 0 ? inUse[0].Family : FirstFamily(settings, present);
             IReceiver first;
-            try { first = Remote.RemoteReceiver.Launch(firstSerial, SdrPlaySource.ListRadios, changeable: true); }
+            try
+            {
+                first = Remote.RemoteReceiver.Launch(firstSerial, RadioCatalog.ListRadios, changeable: true, family: firstFamily,
+                    sampleRate: RateFor(settings, firstSerial, firstFamily));
+            }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
             {
                 // Without its helper the radio is run in this program, as it once always was.
-                Radio.RadioLog.Write($"{firstSerial ?? "radio"}: no helper ({e.Message}); run in the app");
-                first = new Receiver(new SdrPlaySource { Serial = firstSerial });
+                RadioLog.Write($"{firstSerial ?? "radio"}: no helper ({e.Message}); run in the app");
+                var (source, _) = RadioCatalog.Create(firstFamily, firstSerial);
+                first = new Receiver(source, sampleRate: RadioFamilies.RateFor(firstFamily, RateFor(settings, firstSerial, firstFamily)));
             }
             var receivers = new List<IReceiver> { first };
             string trouble = "";
             foreach (var radio in inUse.Skip(1))
             {
-                try { receivers.Add(Remote.RemoteReceiver.Launch(radio.Serial, SdrPlaySource.ListRadios)); }
+                try
+                {
+                    receivers.Add(Remote.RemoteReceiver.Launch(radio.Serial, RadioCatalog.ListRadios, family: radio.Family,
+                        sampleRate: RateFor(settings, radio.Serial, radio.Family)));
+                }
                 catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
                 {
                     trouble = $"{radio.Label}: {e.Message}";
@@ -66,7 +78,7 @@ public partial class App : Application
             {
                 // Is there a newer release? Asked of GitHub once, at start; a note beside the tabs if so.
                 _ = vm.CheckForUpdatesAtStartAsync();
-                if (inUse.Count == 0) await ChooseRadio(window, first.Source, settings);
+                if (inUse.Count == 0) await ChooseRadio(window, first, settings);
                 vm.RefreshRadios();
                 // --start: switch the receivers on at launch.
                 if (start) await vm.StartAll();
@@ -82,32 +94,56 @@ public partial class App : Application
             window.OpenAbout();
     }
 
+    /// <summary>The radios plugged in, of every family; none when no family's software answers (said when the receiver is switched on).</summary>
+    private static IReadOnlyList<RadioInfo> Present()
+    {
+        try { return RadioCatalog.ListRadios(); }
+        catch (InvalidOperationException) { return []; }
+    }
+
     /// <summary>The radios marked for use in the settings that are plugged in and free, the one used last first.</summary>
-    private static List<Radio.RadioInfo> RadiosInUse(Settings settings)
+    private static List<RadioInfo> RadiosInUse(Settings settings, IReadOnlyList<RadioInfo> present)
     {
         if (!settings.Radios.Values.Any(r => r.Use)) return [];
-        IReadOnlyList<Radio.RadioInfo> present;
-        try { present = SdrPlaySource.ListRadios(); }
-        catch (InvalidOperationException) { return []; }    // the radio's software is missing: said when the receiver is switched on
         return present.Where(r => settings.Radios.TryGetValue(r.Serial, out var kept) && kept.Use)
             .OrderBy(r => r.Serial == settings.RadioSerial ? 0 : 1).ToList();
     }
+
+    /// <summary>
+    /// The family of the window's own radio when none is marked for use: the one used last, if it is plugged in, or
+    /// else the family it was of, if a radio of that family is plugged in; otherwise the family of the first radio
+    /// found, so that a dongle alone is used without being chosen. With nothing plugged in, the family it was of.
+    /// </summary>
+    internal static RadioFamily FirstFamily(Settings settings, IReadOnlyList<RadioInfo> present)
+    {
+        if (RadioCatalog.FamilyOf(settings.RadioSerial, present) is { } found) return found;
+        RadioFamily? was = settings.RadioSerial is { } serial && settings.Radios.TryGetValue(serial, out var kept) ? kept.Family : null;
+        if (was is { } family && present.Any(r => r.Family == family)) return family;
+        return present.Count > 0 ? present[0].Family : was ?? RadioFamily.SdrPlay;
+    }
+
+    /// <summary>The rate chosen for that radio, if its family offers a choice and one was made; null: the family's own.</summary>
+    internal static double? RateFor(Settings settings, string? serial, RadioFamily family) =>
+        serial is not null && settings.Radios.TryGetValue(serial, out var kept) && kept.SampleRate > 0
+            && RadioFamilies.SampleRates(family).Contains(kept.SampleRate) ? kept.SampleRate : null;
 
     /// <summary>
     /// With more than one radio plugged in and the one used last time not among them (or none used
     /// yet), ask which to use. Otherwise nothing is shown: the last one is opened, or the source
     /// finds its own. The Receiver box in Settings changes it afterwards.
     /// </summary>
-    private static async Task ChooseRadio(Window owner, Radio.IIqSource source, Settings settings)
+    private static async Task ChooseRadio(Window owner, IReceiver receiver, Settings settings)
     {
-        IReadOnlyList<Radio.RadioInfo> radios;
-        try { radios = SdrPlaySource.ListRadios(); }
+        IReadOnlyList<RadioInfo> radios;
+        try { radios = RadioCatalog.ListRadios(); }
         catch (InvalidOperationException) { return; }      // said when the receiver is switched on
         if (radios.Count < 2 || radios.Any(r => r.Serial == settings.RadioSerial)) return;
         var chooser = new RadioChooserWindow(radios, settings.RadioSerial);
         await chooser.ShowDialog(owner);
         if (chooser.Chosen is not { } radio) return;
-        source.Serial = radio.Serial;
+        // A radio of the other family is given a helper of its kind when it is switched on.
+        if (receiver is Remote.RemoteReceiver remote) remote.Choose(radio);
+        else receiver.Source.Serial = radio.Serial;
         if (settings.RadioSerial == radio.Serial) return;
         settings.RadioSerial = radio.Serial;
         settings.Save();

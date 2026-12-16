@@ -54,7 +54,22 @@ internal sealed class FakeSource : IIqSource
 
     public string Description => "fake";
     public IReadOnlyList<RadioInfo> Radios() => [];
-    public RadioInfo? Radio => null;
+    public RadioInfo? Radio { get; set; }
+    // The family and the controls only some radios have (see IIqSource): by default an RSP's, which has none of them.
+    public RadioFamily Family { get; set; }
+    public IReadOnlyList<double> GainStepsDb { get; set; } = [];
+    public bool HasTunerAgc { get; set; }
+    public bool TunerAgc { get; set; }
+    public bool HasDigitalAgc { get; set; }
+    public bool DigitalAgc { get; set; }
+    public IReadOnlyList<double> SampleRates { get; set; } = [];
+    public IReadOnlyList<double> TunerBandwidths { get; set; } = [];
+    public double TunerBandwidthHz { get; set; }
+    public IReadOnlyList<string> HfModes { get; set; } = [];
+    public string HfMode { get; set; } = "";
+    public bool HasOffsetTuning { get; set; }
+    public bool OffsetTuning { get; set; }
+    public double PpmStep { get; set; } = 0.1;
     public string? Serial { get; set; }
     public double SampleRate { get; private set; }
     public double CenterHz => Volatile.Read(ref _center);

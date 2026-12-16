@@ -1653,6 +1653,9 @@ public sealed partial class Receiver : IReceiver
     // Blocks of samples thrown away because the DSP thread had fallen QueueSeconds behind (since the start).
     public long DroppedBlocks => Interlocked.Read(ref _dropped);
     private long _dropped;
+    /// <summary>Samples the radio has delivered since the start (one count for an I and Q pair).</summary>
+    public long SamplesReceived => Interlocked.Read(ref _received);
+    private long _received;
 
     // On the radio's thread: copy the block and hand it to the DSP thread.
     private void OnSamples(ReadOnlySpan<float> i, ReadOnlySpan<float> q, bool retuned)
@@ -1660,6 +1663,7 @@ public sealed partial class Receiver : IReceiver
         var queue = _queue;
         if (queue is null || queue.Blocks.IsAddingCompleted) return;
         int n = i.Length;
+        Interlocked.Add(ref _received, n);
         float[] data = ArrayPool<float>.Shared.Rent(2 * n);
         i.CopyTo(data);
         q.CopyTo(data.AsSpan(n));

@@ -767,7 +767,7 @@
             <Border Classes="card" VerticalAlignment="Top">
               <StackPanel Spacing="10">
                 <DockPanel>
-                  <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding ReceiverChoices}" SelectedItem="{Binding ShownReceiver}" Width="210" PlaceholderText="None found"
+                  <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding ReceiverChoices}" SelectedItem="{Binding ShownReceiver}" Width="210" PlaceholderText="No RSP or RTL-SDR found"
                             ToolTip.Tip="The radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it, as clicking its display does. A radio that another program is using is not listed.">
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="r:RadioInfo">
@@ -777,63 +777,174 @@
                   </ComboBox>
                   <TextBlock Classes="head" Text="RECEIVER" />
                 </DockPanel>
-                <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
-                  <TextBlock Text="Use at start" Classes="label" />
-                  <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding ShownUse}" IsEnabled="{Binding CanSetUse}"
-                            Content="Runs whenever it is plugged in" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                            ToolTip.Tip="Run this radio whenever it is plugged in. With several on, all run at once, each with a display of its own, scanning its own groups. A change takes effect when the app is next started. With none on, the radio used last is used." />
-                  <TextBlock Grid.Row="1" Text="Antenna" Classes="label" IsVisible="{Binding ShownIsHere}" />
-                  <!-- A list for each radio, the selected one's shown, as with the gain. One list moved from
-                       radio to radio lost its selection when the sockets changed (an RSPdx's A/B/C, an RSP1A's
-                       one) and wrote null back: the RSPdx's choice was saved as null and came back as A. -->
-                  <ItemsControl Grid.Row="1" Grid.Column="1" ItemsSource="{Binding RadioList}" IsVisible="{Binding ShownIsHere}">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <Panel />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:RadioViewModel">
-                        <ListBox Classes="segs" ItemsSource="{Binding Antennas}" SelectedItem="{Binding SelectedAntenna}"
-                                 IsVisible="{Binding IsSelected}" ToolTip.Tip="The antenna socket the radio listens on" />
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                  <TextBlock Grid.Row="2" Text="Gain (LNA step)" Classes="label" IsVisible="{Binding ShownIsHere}" />
-                  <!-- A slider for each radio, the selected one's shown. One slider moved from radio to radio
-                       pulled its value down to the next radio's lower maximum (an RSP1's 3) and wrote that
-                       into the radio it was leaving (an RSP1A's 6 became 3; reported 2026-11-27). -->
-                  <ItemsControl Grid.Row="2" Grid.Column="1" ItemsSource="{Binding RadioList}" IsVisible="{Binding ShownIsHere}">
-                    <ItemsControl.ItemsPanel>
-                      <ItemsPanelTemplate>
-                        <Panel />
-                      </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:RadioViewModel">
-                        <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsSelected}">
-                          <Slider Minimum="0" Maximum="{Binding MaxGainStep}" Value="{Binding GainStep}" Width="160"
-                                  TickFrequency="1" IsSnapToTickEnabled="True"
-                                  ToolTip.Tip="Front-end attenuation: 0 is the most gain. With Auto gain on, this is the most gain the scanner may use. A band with fewer steps uses its highest one; the step set here comes back on bands that have it." />
-                          <TextBlock Text="{Binding GainStep, StringFormat={}{0:0}}" FontSize="12" MinWidth="16" VerticalAlignment="Center" />
-                        </StackPanel>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                  <TextBlock Grid.Row="3" Text="Auto gain" Classes="label" IsVisible="{Binding ShownIsHere}" />
-                  <CheckBox Grid.Row="3" Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.AutoGain}" IsVisible="{Binding ShownIsHere}"
-                            Content="Less gain on overload, back when it clears" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                            ToolTip.Tip="Let the scanner step the radio's front-end attenuation: up on overload, back down when it clears" />
-                  <TextBlock Grid.Row="4" Text="Correction" Classes="label" IsVisible="{Binding ShownIsHere}" />
-                  <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="4" IsVisible="{Binding ShownIsHere}">
-                    <Button Classes="seg" Content="−" MinWidth="28" Margin="0" Click="OnPpmDown" ToolTip.Tip="0.1 ppm less" />
-                    <NumericUpDown Value="{Binding Radio.Ppm}" Minimum="-100" Maximum="100" Increment="0.1" FormatString="0.0" Width="64"
-                                   ShowButtonSpinner="False" TextAlignment="Center"
-                                   ToolTip.Tip="Frequency correction for the radio's reference oscillator, in parts per million. 0 unless signals on known frequencies all read off by the same proportion." />
-                    <Button Classes="seg" Content="+" MinWidth="28" Margin="0" Click="OnPpmUp" ToolTip.Tip="0.1 ppm more" />
-                    <TextBlock Text="ppm" Classes="label" Margin="4,0,0,0" />
+                <!-- One row is a Grid of its own in a StackPanel, not a row of one Grid: a row that a radio does not have is
+                     hidden whole and leaves no gap, so an RSP's page is spaced as it always was and a dongle's has no empty rows. -->
+                <StackPanel Spacing="12">
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Use at start" Classes="label" />
+                    <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding ShownUse}" IsEnabled="{Binding CanSetUse}"
+                              Content="Runs whenever it is plugged in" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                              ToolTip.Tip="Run this radio whenever it is plugged in. With several on, all run at once, each with a display of its own, scanning its own groups. A change takes effect when the app is next started. With none on, the radio used last is used." />
+                  </Grid>
+                  <StackPanel Spacing="12" IsVisible="{Binding ShownIsHere}">
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.ShowAntennaRow}">
+                      <TextBlock Text="Antenna" Classes="label" />
+                      <!-- A list for each radio, the selected one's shown, as with the gain. One list moved from
+                           radio to radio lost its selection when the sockets changed (an RSPdx's A/B/C, an RSP1A's
+                           one) and wrote null back: the RSPdx's choice was saved as null and came back as A. -->
+                      <ItemsControl Grid.Column="1" ItemsSource="{Binding RadioList}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <Panel />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:RadioViewModel">
+                            <ListBox Classes="segs" ItemsSource="{Binding Antennas}" SelectedItem="{Binding SelectedAntenna}"
+                                     IsVisible="{Binding IsSelected}" ToolTip.Tip="The antenna socket the radio listens on" />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Grid>
+                    <!-- A dongle: how its gain is set -->
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.HasTunerAgc}">
+                      <TextBlock Text="Gain mode" Classes="label" />
+                      <ListBox Grid.Column="1" Classes="segs" ItemsSource="{x:Static vm:RadioViewModel.GainModes}" SelectedItem="{Binding Radio.GainMode}"
+                               HorizontalAlignment="Left"
+                               ToolTip.Tip="Scanner auto: the scanner steps the tuner's gain down on overload and back up when it clears, never above the Gain setting. Manual: the gain stays where the Gain setting puts it. Tuner AGC: the tuner sets its own gain, so the level readings and the squelch cannot be trusted." />
+                    </Grid>
+                    <!-- An RSP -->
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.ShowLnaGain}">
+                      <TextBlock Text="Gain (LNA step)" Classes="label" />
+                      <!-- A slider for each radio, the selected one's shown. One slider moved from radio to radio
+                           pulled its value down to the next radio's lower maximum (an RSP1's 3) and wrote that
+                           into the radio it was leaving (an RSP1A's 6 became 3; reported 2026-11-27). -->
+                      <ItemsControl Grid.Column="1" ItemsSource="{Binding RadioList}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <Panel />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:RadioViewModel">
+                            <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsSelected}">
+                              <Slider Minimum="0" Maximum="{Binding MaxGainStep}" Value="{Binding GainStep}" Width="160"
+                                      TickFrequency="1" IsSnapToTickEnabled="True"
+                                      ToolTip.Tip="Front-end attenuation: 0 is the most gain. With Auto gain on, this is the most gain the scanner may use. A band with fewer steps uses its highest one; the step set here comes back on bands that have it." />
+                              <TextBlock Text="{Binding GainStep, StringFormat={}{0:0}}" FontSize="12" MinWidth="16" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Grid>
+                    <!-- A dongle: a slider over the tuner's own steps, in dB. A slider for each radio as above: the
+                         number of steps differs from radio to radio. More gain is to the right. -->
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.HasGainDb}">
+                      <TextBlock Text="Gain" Classes="label" />
+                      <ItemsControl Grid.Column="1" ItemsSource="{Binding RadioList}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <Panel />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:RadioViewModel">
+                            <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsSelected}">
+                              <Slider Minimum="0" Maximum="{Binding GainDbMax}" Value="{Binding GainSlider}" Width="160"
+                                      TickFrequency="1" IsSnapToTickEnabled="True" IsEnabled="{Binding !TunerAgc}"
+                                      ToolTip.Tip="The tuner's gain, in dB: more to the right. With the gain mode on Manual this is the gain. With Scanner auto it is the most gain the scanner may use. It has no effect under Tuner AGC." />
+                              <TextBlock Text="{Binding GainDbText}" FontSize="12" MinWidth="56" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Grid>
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.ShowLnaGain}">
+                      <TextBlock Text="Auto gain" Classes="label" />
+                      <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.AutoGain}"
+                                Content="Less gain on overload, back when it clears" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                                ToolTip.Tip="Let the scanner step the radio's front-end attenuation: up on overload, back down when it clears" />
+                    </Grid>
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.HasDigitalAgc}">
+                      <TextBlock Text="RTL AGC" Classes="label" />
+                      <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.DigitalAgc}"
+                                Content="The converter's own gain loop" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                                ToolTip.Tip="Switch on the digital gain loop in the dongle's converter chip, after the tuner. It sets a gain of its own, so levels and the squelch cannot be trusted while it is on. Leave it off for scanning." />
+                    </Grid>
+                    <!-- With either gain loop on, the gain is not known -->
+                    <TextBlock Classes="label" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource WarnText}" IsVisible="{Binding Radio.GainUnknown}"
+                               Text="With the tuner AGC or the RTL AGC on, the gain is not known. Signal levels, the squelch setting and the scan thresholds cannot be trusted. Turn them off to scan." />
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.HasSampleRates}">
+                      <TextBlock Text="Sample rate" Classes="label" />
+                      <!-- A list for each radio, as with the antenna: the rates are the family's, and a list swapped under one box loses its selection -->
+                      <ItemsControl Grid.Column="1" ItemsSource="{Binding RadioList}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <Panel />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:RadioViewModel">
+                            <ComboBox ItemsSource="{Binding SampleRateChoices}" SelectedItem="{Binding SelectedSampleRate}" Width="210" HorizontalAlignment="Left"
+                                      IsVisible="{Binding IsSelected}"
+                                      ToolTip.Tip="How many samples a second the dongle sends: the width of spectrum it can watch at once, and the load on USB. A change starts the dongle again, which takes about a second. 2.4 MS/s is the usual; the top rate may lose samples on a slower computer or a shared USB port." />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Grid>
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.HasBandwidths}">
+                      <TextBlock Text="Tuner filter" Classes="label" />
+                      <ItemsControl Grid.Column="1" ItemsSource="{Binding RadioList}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <Panel />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:RadioViewModel">
+                            <ComboBox ItemsSource="{Binding BandwidthChoices}" SelectedItem="{Binding SelectedBandwidth}" Width="210" HorizontalAlignment="Left"
+                                      IsVisible="{Binding IsSelected}"
+                                      ToolTip.Tip="The width of the tuner's own filter, ahead of the converter. Automatic follows the sample rate, which is right for nearly everything. A narrower filter keeps strong stations just outside the band from overloading it. Not used in direct sampling." />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Grid>
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.HasHfModes}">
+                      <TextBlock Text="HF reception" Classes="label" />
+                      <ItemsControl Grid.Column="1" ItemsSource="{Binding RadioList}">
+                        <ItemsControl.ItemsPanel>
+                          <ItemsPanelTemplate>
+                            <Panel />
+                          </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:RadioViewModel">
+                            <ComboBox ItemsSource="{Binding HfModes}" SelectedItem="{Binding ShownHfMode}" Width="210" HorizontalAlignment="Left"
+                                      IsVisible="{Binding IsSelected}"
+                                      ToolTip.Tip="How the dongle listens below 24 MHz, where its tuner stops. Automatic uses direct sampling there (the Q input, where a dongle modified for HF has its antenna), unless the dongle has an upconverter of its own. Tuner never uses direct sampling. Direct I and Direct Q choose the input yourself. The tuner's gain has no effect in direct sampling." />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </Grid>
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.HasOffsetTuning}">
+                      <TextBlock Text="Offset tuning" Classes="label" />
+                      <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.OffsetTuning}"
+                                Content="Keeps the centre spike out of the band" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                                ToolTip.Tip="Tune a little off the wanted frequency so the dongle's own spike at the centre of the band is not on it. Only some tuners (the E4000 and the Fitipower ones) take it." />
+                    </Grid>
+                    <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                      <TextBlock Text="Correction" Classes="label" />
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                        <Button Classes="seg" Content="−" MinWidth="28" Margin="0" Click="OnPpmDown" ToolTip.Tip="{Binding Radio.PpmDownTip}" />
+                        <NumericUpDown Value="{Binding Radio.Ppm}" Minimum="-100" Maximum="100" Increment="{Binding Radio.PpmStep}" FormatString="{Binding Radio.PpmFormat}" Width="64"
+                                       ShowButtonSpinner="False" TextAlignment="Center"
+                                       ToolTip.Tip="Frequency correction for the radio's reference oscillator, in parts per million. 0 unless signals on known frequencies all read off by the same proportion. A dongle takes whole ppm; an RSP tenths." />
+                        <Button Classes="seg" Content="+" MinWidth="28" Margin="0" Click="OnPpmUp" ToolTip.Tip="{Binding Radio.PpmUpTip}" />
+                        <TextBlock Text="ppm" Classes="label" Margin="4,0,0,0" />
+                      </StackPanel>
+                    </Grid>
                   </StackPanel>
-                </Grid>
+                </StackPanel>
                 <!-- A radio that is plugged in but not run by the program now -->
                 <StackPanel Spacing="8" IsVisible="{Binding ShownIsElsewhere}">
                   <TextBlock Classes="label" TextWrapping="Wrap"
@@ -847,23 +958,30 @@
             <Border Classes="card" IsVisible="{Binding ShownIsHere}">
               <StackPanel Spacing="10">
                 <TextBlock Classes="head" Text="FRONT END AND SOUND" />
-                <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
-                  <TextBlock Text="MW/FM notch" Classes="label" />
-                  <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.FmNotch}" IsEnabled="{Binding Radio.HasBiasT}"
-                            Content="Off for AM or FM broadcast" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                            ToolTip.Tip="Switch in the radio's notch filters for the AM (medium wave) and FM (88 to 108 MHz) broadcast bands, so strong stations there cannot overload it while it listens elsewhere. One switch covers both. Turn it off to listen to AM or FM broadcast." />
-                  <TextBlock Grid.Row="1" Text="Bias-T" Classes="label" />
-                  <CheckBox Grid.Row="1" Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.BiasT}" IsEnabled="{Binding Radio.HasBiasT}"
-                            Content="Powers a preamp on the antenna" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                            ToolTip.Tip="Put DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only, on an RSPduo on Tuner 2 only. Leave it off unless something on that socket needs the power." />
-                  <TextBlock Grid.Row="2" Text="Pan" Classes="label" />
-                  <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="L" Classes="label" />
-                    <Slider Minimum="-1" Maximum="1" Value="{Binding Radio.Pan}" Width="160" SmallChange="0.1" LargeChange="0.5"
-                            ToolTip.Tip="Where this radio's sound sits between the left and the right speaker. With several radios, put each to a side to tell them apart by ear. The middle holds: a touch either side of it is the middle." />
-                    <TextBlock Text="R" Classes="label" />
-                  </StackPanel>
-                </Grid>
+                <!-- A dongle has no bias T and no notch: its page has no switch for them. An RSP's always has, dimmed on a model without. -->
+                <StackPanel Spacing="12">
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.ShowNotchRow}">
+                    <TextBlock Text="MW/FM notch" Classes="label" />
+                    <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.FmNotch}" IsEnabled="{Binding Radio.HasFmNotch}"
+                              Content="Off for AM or FM broadcast" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                              ToolTip.Tip="Switch in the radio's notch filters for the AM (medium wave) and FM (88 to 108 MHz) broadcast bands, so strong stations there cannot overload it while it listens elsewhere. One switch covers both. Turn it off to listen to AM or FM broadcast." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.ShowBiasRow}">
+                    <TextBlock Text="Bias-T" Classes="label" />
+                    <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.BiasT}" IsEnabled="{Binding Radio.HasBiasT}"
+                              Content="Powers a preamp on the antenna" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                              ToolTip.Tip="Put DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only, on an RSPduo on Tuner 2 only. Leave it off unless something on that socket needs the power." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Pan" Classes="label" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="L" Classes="label" />
+                      <Slider Minimum="-1" Maximum="1" Value="{Binding Radio.Pan}" Width="160" SmallChange="0.1" LargeChange="0.5"
+                              ToolTip.Tip="Where this radio's sound sits between the left and the right speaker. With several radios, put each to a side to tell them apart by ear. The middle holds: a touch either side of it is the middle." />
+                      <TextBlock Text="R" Classes="label" />
+                    </StackPanel>
+                  </Grid>
+                </StackPanel>
               </StackPanel>
             </Border>
           </c:CardColumns>

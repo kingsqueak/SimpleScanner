@@ -34,8 +34,13 @@ public sealed class RemoteReceiver : IReceiver
     // A new helper when the old one asks for it ("restart": its radio jammed, see SdrPlaySource.HandOverStalls),
     // when one that may change its radio is to open another, and when it has gone and is switched on again.
     // Everything sent is remembered, so that the new one is given it again.
-    private readonly Func<string?, (Stream To, Stream From, Action? Closed)>? _launch;
-    private string? _serial, _helperSerial;  // the radio chosen, and the one the helper now running was started for
+    private readonly Func<HelperSpec, (Stream To, Stream From, Action? Closed)>? _launch;
+    // The radio chosen (its serial number, family and the rate wanted for it), and what the helper now running was started for.
+    private string? _serial;
+    private RadioFamily _family;
+    private double? _rate;
+    private HelperSpec _helper;
+    private IReadOnlyList<RadioInfo> _lastRadios = [];
     private readonly Action<string?> _replug;
     private readonly Dictionary<string, (object? Value, Type Type)> _sets = [];
     private ModeArg? _mode;
@@ -60,11 +65,13 @@ public sealed class RemoteReceiver : IReceiver
     /// With <paramref name="changeable"/> the helper takes another radio when that one is not there (none given: the
     /// first it finds), and a new helper is started when another is chosen. Throws when the helper does not come up.
     /// </summary>
+    /// <param name="family">The family of that radio: the helper is of its kind.</param>
+    /// <param name="sampleRate">The rate to run at; null: the family's (see <see cref="SampleRateWanted"/>).</param>
     public static RemoteReceiver Launch(string? serial, Func<IReadOnlyList<RadioInfo>> freeRadios, double? sampleRate = null,
-        string? program = null, bool changeable = false)
+        string? program = null, bool changeable = false, RadioFamily family = RadioFamily.SdrPlay)
     {
         string path = program ?? Environment.ProcessPath ?? throw new InvalidOperationException("This program's own file is not known.");
-        (Stream, Stream, Action?) Connect(string? radio)
+        (Stream, Stream, Action?) Connect(HelperSpec spec)
         {
             var start = new ProcessStartInfo(path)
             {
@@ -73,9 +80,11 @@ public sealed class RemoteReceiver : IReceiver
                 UseShellExecute = false,
             };
             start.ArgumentList.Add("--radio-host");
-            start.ArgumentList.Add(radio ?? "");
+            start.ArgumentList.Add(spec.Serial ?? "");
+            start.ArgumentList.Add("--family");
+            start.ArgumentList.Add(RadioFamilies.ArgName(spec.Family));
             if (changeable) start.ArgumentList.Add("--any");
-            if (sampleRate is { } rate)
+            if (spec.SampleRate is { } rate)
             {
                 start.ArgumentList.Add("--rate");
                 start.ArgumentList.Add(rate.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -92,7 +101,7 @@ public sealed class RemoteReceiver : IReceiver
                 process.Dispose();
             });
         }
-        var rx = new RemoteReceiver(Connect, freeRadios, serial, changeable);
+        var rx = new RemoteReceiver(Connect, freeRadios, new HelperSpec(serial, family, sampleRate), changeable);
         if (!rx._first.Wait(10000))
         {
             rx.Dispose();
@@ -118,18 +127,26 @@ public sealed class RemoteReceiver : IReceiver
     /// <param name="replug">Between two helpers: replug the radio with that serial number (by default in software, on USB).</param>
     internal RemoteReceiver(Func<(Stream To, Stream From, Action? Closed)> launch, Func<IReadOnlyList<RadioInfo>>? freeRadios = null,
         Action<string?>? replug = null)
-        : this(_ => launch(), freeRadios, null, false, replug) { }
+        : this((HelperSpec _) => launch(), freeRadios, new HelperSpec(null, RadioFamily.SdrPlay, null), false, replug) { }
 
     /// <param name="launch">Starts a helper for the radio with that serial number (null: any) and gives its streams.</param>
     internal RemoteReceiver(Func<string?, (Stream To, Stream From, Action? Closed)> launch, Func<IReadOnlyList<RadioInfo>>? freeRadios,
         string? serial, bool changeable, Action<string?>? replug = null)
+        : this(spec => launch(spec.Serial), freeRadios, new HelperSpec(serial, RadioFamily.SdrPlay, null), changeable, replug) { }
+
+    /// <param name="launch">Starts a helper for that radio (its serial number, null for any of the family; its family; the rate,
+    /// null for the family's) and gives its streams.</param>
+    /// <param name="first">The radio the first helper is for.</param>
+    internal RemoteReceiver(Func<HelperSpec, (Stream To, Stream From, Action? Closed)> launch, Func<IReadOnlyList<RadioInfo>>? freeRadios,
+        HelperSpec first, bool changeable, Action<string?>? replug = null)
     {
         _launch = launch;
         _replug = replug ?? UsbReplugStep;
-        _serial = _helperSerial = serial;
+        (_serial, _family, _rate) = first;
+        _helper = first;
         CanChangeRadio = changeable;
         _source = new RemoteSource(this, freeRadios ?? (() => []));
-        var (to, from, closed) = launch(serial);
+        var (to, from, closed) = launch(first);
         _to = to;
         _closed = closed;
         StartReading(from, _first);
@@ -305,13 +322,15 @@ public sealed class RemoteReceiver : IReceiver
 
     public void Start()
     {
-        // A helper that has gone (it failed, or its radio would not restart), or one started for another radio
-        // than the one chosen now, is replaced first.
-        string? want;
-        lock (_gate) want = _serial;
-        if (_launch is not null && !_disposed && (_gone || CanChangeRadio && want != _helperSerial && !IsRunning))
+        // A helper that has gone (it failed, or its radio would not restart), or one started for another radio than
+        // the one chosen now, or of another family or at another rate, is replaced first.
+        HelperSpec want, was;
+        lock (_gate) (want, was) = (Wanted, _helper);
+        bool other = CanChangeRadio && want.Serial != was.Serial || want.Family != was.Family || want.SampleRate != was.SampleRate;
+        if (_launch is not null && !_disposed && (_gone || other && !IsRunning))
         {
-            RadioLog.Write($"{want ?? "radio"}: a new helper{(_gone ? "" : $" for another radio (was {_helperSerial ?? "any"})")}");
+            RadioLog.Write($"{want.Serial ?? "radio"}: a new {RadioFamilies.Name(want.Family)} helper{(_gone ? "" : want.Serial != was.Serial
+                ? $" for another radio (was {was.Serial ?? "any"})" : $" at {RateText(want)} (was {RateText(was)})")}");
             Replace(want);
         }
         try { Ask("start", StartTimeoutMs); }
@@ -532,6 +551,10 @@ public sealed class RemoteReceiver : IReceiver
     public int ScanWindows => Status.ScanWindows;
     public ScanChannel? ScanChannel => Status.ScanChannel;
     public long DroppedBlocks => Status.DroppedBlocks;
+    /// <summary>The helper's count of samples delivered (see <see cref="Receiver.SamplesReceived"/>).</summary>
+    public long SamplesReceived => Status.SamplesReceived;
+    /// <summary>The helper's radio's count of samples sent, dropped ones included; -1 when it does not count them.</summary>
+    public long SamplesFromRadio => Status.SamplesFromRadio;
 
     public void StartScan(IReadOnlyList<ScanChannel> channels)
     {
@@ -683,10 +706,13 @@ public sealed class RemoteReceiver : IReceiver
                 }
                 return;
             }
-            _replug(serial);
+            HelperSpec helper;
+            lock (_gate) helper = _helper;
+            // Only an RSP is replugged in software (see UsbReplug).
+            if (helper.Family == RadioFamily.SdrPlay) _replug(serial);
             // Until the new helper is scanning (or trunking) again what is shown stays as the old one left it.
             _holdReports = true;
-            if (!Connect(serial ?? _helperSerial)) return;
+            if (!Connect(helper with { Serial = serial ?? helper.Serial })) return;
             connected = true;
             IReadOnlyList<ScanChannel>? scan = null;
             TrunkArg? trunk = null;
@@ -720,9 +746,9 @@ public sealed class RemoteReceiver : IReceiver
         finally { _holdReports = false; }
     }
 
-    // Start a helper for that radio (null: any) and give it everything the one before had been given, in
-    // the order it was last given. False when this receiver was closed meanwhile. Throws when it does not answer.
-    private bool Connect(string? serial)
+    // Start a helper for that radio (its serial number null: any of its family) and give it everything the one before had
+    // been given, in the order it was last given. False when this receiver was closed meanwhile. Throws when it does not answer.
+    private bool Connect(HelperSpec spec)
     {
         // A scan moves the receiver without anything being sent from here, so the frequency and mode last sent
         // may be hours old, and are not what the display shows. Where the helper before was, by its last report
@@ -738,13 +764,13 @@ public sealed class RemoteReceiver : IReceiver
             }
         }
         var first = new ManualResetEventSlim();
-        var (to, from, closed) = _launch!(serial);
+        var (to, from, closed) = _launch!(spec);
         lock (_gate)
         {
             _to = to;
             _closed = closed;
             _first = first;
-            _helperSerial = serial;
+            _helper = spec;
         }
         StartReading(from, first);
         if (_disposed)
@@ -767,7 +793,7 @@ public sealed class RemoteReceiver : IReceiver
     }
 
     // End the helper running now (its radio is stopped and let go) and start one for that radio in its place.
-    private void Replace(string? serial)
+    private void Replace(HelperSpec spec)
     {
         Action? closed;
         lock (_gate)
@@ -779,7 +805,13 @@ public sealed class RemoteReceiver : IReceiver
         try { _to.Dispose(); }
         catch (IOException) { }
         closed?.Invoke();                    // waits for it to go, so that the radio is free
-        if (!Connect(serial)) throw new InvalidOperationException("The receiver was closed.");
+        if (!Connect(spec)) throw new InvalidOperationException("The receiver was closed.");
+    }
+
+    /// <summary>The family of the helper running now (or last running).</summary>
+    internal RadioFamily HelperFamily
+    {
+        get { lock (_gate) return _helper.Family; }
     }
 
     /// <summary>The radio chosen: the one the next start opens. (<see cref="CanChangeRadio"/>: it may be changed.)</summary>
@@ -796,9 +828,64 @@ public sealed class RemoteReceiver : IReceiver
                 if (value != Status.RadioSerial) throw new NotSupportedException("A helper's radio cannot be changed; start another helper.");
                 return;
             }
-            lock (_gate) _serial = value;
+            // Its family, from the radios last listed, or else from a fresh list. A radio not found keeps the family it had.
+            RadioFamily? family = RadioCatalog.FamilyOf(value, Volatile.Read(ref _lastRadios));
+            if (family is null && value is not null)
+            {
+                try { family = RadioCatalog.FamilyOf(value, _source.FreeRadios()); }
+                catch (InvalidOperationException) { }
+            }
+            lock (_gate)
+            {
+                _serial = value;
+                if (family is { } f && f != _family)
+                {
+                    _family = f;
+                    _rate = null;                // a rate chosen for the other family means nothing to this one
+                }
+            }
         }
     }
+
+    /// <summary>Choose a radio, family and all (<see cref="CanChangeRadio"/>): the one the next start opens.</summary>
+    internal void Choose(RadioInfo radio)
+    {
+        if (!CanChangeRadio)
+        {
+            ChosenSerial = radio.Serial;
+            return;
+        }
+        lock (_gate)
+        {
+            _serial = radio.Serial;
+            if (radio.Family != _family) (_family, _rate) = (radio.Family, null);
+        }
+    }
+
+    /// <summary>The family of the radio chosen: the kind of helper the next start runs.</summary>
+    public RadioFamily ChosenFamily
+    {
+        get { lock (_gate) return _family; }
+    }
+
+    /// <summary>
+    /// The sample rate wanted for this radio: one of its family's (<see cref="RadioFamilies.SampleRates"/>), or null for
+    /// the family's default. A rate the family does not offer counts as null. Takes effect at the next start, in a new helper.
+    /// </summary>
+    public double? SampleRateWanted
+    {
+        get { lock (_gate) return _rate; }
+        set
+        {
+            lock (_gate) _rate = value is { } r && RadioFamilies.SampleRates(_family).Contains(r) ? r : null;
+        }
+    }
+
+    // What the next start is to run: the radio chosen, as a helper that cannot change its radio keeps it.
+    private HelperSpec Wanted => new(CanChangeRadio ? _serial : _helper.Serial, _family, _rate);
+
+    private static string RateText(HelperSpec spec) =>
+        $"{(spec.SampleRate ?? RadioFamilies.DefaultSampleRate(spec.Family)) / 1e6:0.###} MS/s";
 
     public void Dispose()
     {
@@ -824,13 +911,22 @@ public sealed class RemoteReceiver : IReceiver
     {
         private ReceiverStatus S => rx.Status;
 
+        public RadioFamily Family => rx.HelperFamily;
         public string Description => S.Description;
-        public RadioInfo? Radio => S is { RadioModel: { } model, RadioSerial: { } serial } ? new RadioInfo(model, serial) : null;
+        public RadioInfo? Radio => S is { RadioModel: { } model, RadioSerial: { } serial } ? new RadioInfo(model, serial, S.Family) : null;
 
         public IReadOnlyList<RadioInfo> Radios()
         {
-            var list = freeRadios().ToList();
+            var list = FreeRadios().ToList();
             if (Radio is { } mine && !list.Any(r => r.Serial == mine.Serial)) list.Insert(0, mine);
+            return list;
+        }
+
+        // The radios free now, of every family; kept for telling the family of a radio chosen by its serial number.
+        internal IReadOnlyList<RadioInfo> FreeRadios()
+        {
+            var list = freeRadios();
+            Volatile.Write(ref rx._lastRadios, list);
             return list;
         }
 
@@ -901,6 +997,54 @@ public sealed class RemoteReceiver : IReceiver
         public double GainDb => S.GainDb;
         public bool Overloaded => S.Overloaded;
         public double LastRetuneMs => S.LastRetuneMs;
+
+        public IReadOnlyList<double> GainStepsDb => S.GainStepsDb;
+        public bool HasTunerAgc => S.HasTunerAgc;
+
+        public bool TunerAgc
+        {
+            get => S.TunerAgc;
+            set => rx.Set("Source." + nameof(TunerAgc), value, s => s with { TunerAgc = value });
+        }
+
+        public bool HasDigitalAgc => S.HasDigitalAgc;
+
+        public bool DigitalAgc
+        {
+            get => S.DigitalAgc;
+            set => rx.Set("Source." + nameof(DigitalAgc), value, s => s with { DigitalAgc = value });
+        }
+
+        public IReadOnlyList<double> SampleRates => S.SampleRates;
+        public IReadOnlyList<double> TunerBandwidths => S.TunerBandwidths;
+
+        public double TunerBandwidthHz
+        {
+            get => S.TunerBandwidthHz;
+            set => rx.Set("Source." + nameof(TunerBandwidthHz), value, s => s with { TunerBandwidthHz = value });
+        }
+
+        public IReadOnlyList<string> HfModes => S.HfModes;
+
+        public string HfMode
+        {
+            get => S.HfMode;
+            set => rx.Set("Source." + nameof(HfMode), value, s => s with { HfMode = value });
+        }
+
+        public bool HasOffsetTuning => S.HasOffsetTuning;
+
+        public bool OffsetTuning
+        {
+            get => S.OffsetTuning;
+            set => rx.Set("Source." + nameof(OffsetTuning), value, s => s with { OffsetTuning = value });
+        }
+
+        public double PpmStep => S.PpmStep;
         public void Dispose() { }
     }
 }
+
+/// <summary>What a helper is started for: the radio's serial number (null: the first of its family found), its family,
+/// and the rate to run it at (null: the family's own).</summary>
+internal readonly record struct HelperSpec(string? Serial, RadioFamily Family, double? SampleRate);

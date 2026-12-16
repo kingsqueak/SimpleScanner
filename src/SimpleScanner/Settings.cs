@@ -50,6 +50,22 @@ public sealed class RadioSettings
     public int? TrunkSite { get; set; }
     /// <summary>The radio was in trunk mode when last saved.</summary>
     public bool Trunking { get; set; }
+
+    // Kept since RTL-SDR support (0.8). A file from before has none of them, and loads as an SDRplay radio with the defaults.
+    /// <summary>The kind of radio this is, so that it is given the right helper before it is seen again.</summary>
+    public Radio.RadioFamily Family { get; set; }
+    /// <summary>The sample rate chosen, for a family that offers a choice (see <see cref="Radio.RadioFamilies.SampleRates"/>); 0 is the family's own.</summary>
+    public double SampleRate { get; set; }
+    /// <summary>The tuner sets its own gain (an RTL-SDR's tuner AGC).</summary>
+    public bool TunerAgc { get; set; }
+    /// <summary>The digital gain loop is on (an RTL-SDR's RTL AGC).</summary>
+    public bool DigitalAgc { get; set; }
+    /// <summary>The tuner filter's width in Hz; 0 lets the radio choose.</summary>
+    public double TunerBandwidthHz { get; set; }
+    /// <summary>How a radio that has a choice receives below its tuner's range (an RTL-SDR's direct sampling); null is its default.</summary>
+    public string? HfMode { get; set; }
+    /// <summary>The tuner tunes off the centre, keeping its DC spike out (a tuner that can).</summary>
+    public bool OffsetTuning { get; set; }
 }
 
 /// <summary>What is kept between runs, in Application Support (macOS), ~/.local/share (Linux)

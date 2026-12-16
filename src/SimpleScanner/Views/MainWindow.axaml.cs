@@ -267,13 +267,13 @@ public partial class MainWindow : Window
 
     private void OnOpenHelp(object? sender, RoutedEventArgs e) => Avalonia.Threading.Dispatcher.UIThread.Post(() => OpenHelp());
 
-    // The correction's − and + buttons: a tenth of a ppm at a time.
-    private void OnPpmDown(object? sender, RoutedEventArgs e) => StepPpm(-0.1m);
-    private void OnPpmUp(object? sender, RoutedEventArgs e) => StepPpm(0.1m);
+    // The correction's − and + buttons: a step of the radio's own, a tenth of a ppm for an RSP, a whole ppm for a dongle.
+    private void OnPpmDown(object? sender, RoutedEventArgs e) => StepPpm(-1);
+    private void OnPpmUp(object? sender, RoutedEventArgs e) => StepPpm(1);
 
-    private void StepPpm(decimal by)
+    private void StepPpm(int direction)
     {
-        if (DataContext is MainViewModel main) main.Radio.Ppm = Math.Clamp(Math.Round((main.Radio.Ppm ?? 0) + by, 1), -100, 100);
+        if (DataContext is MainViewModel main) main.Radio.NudgePpm(direction);
     }
 
     // A line of the In the scan list: end the scan and tune to it.

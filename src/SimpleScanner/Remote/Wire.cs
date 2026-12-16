@@ -4,6 +4,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SimpleScanner.Dsp;
+using SimpleScanner.Radio;
 using SimpleScanner.Trunk;
 
 namespace SimpleScanner.Remote;
@@ -98,8 +99,11 @@ internal sealed record ReceiverStatus
     /// <summary>Trunk mode's state and recent calls; null outside it.</summary>
     public TrunkStatus? Trunk { get; init; }
     public long DroppedBlocks { get; init; }
+    public long SamplesReceived { get; init; }
+    public long SamplesFromRadio { get; init; } = -1;
 
     // The radio
+    public RadioFamily Family { get; init; }
     public string Description { get; init; } = "";
     public string? RadioModel { get; init; }
     public string? RadioSerial { get; init; }
@@ -121,6 +125,20 @@ internal sealed record ReceiverStatus
     public double GainDb { get; init; }
     public bool Overloaded { get; init; }
     public double LastRetuneMs { get; init; }
+    // Controls only some radios have (see IIqSource); a radio without them sends the defaults.
+    public double[] GainStepsDb { get; init; } = [];
+    public bool HasTunerAgc { get; init; }
+    public bool TunerAgc { get; init; }
+    public bool HasDigitalAgc { get; init; }
+    public bool DigitalAgc { get; init; }
+    public double[] SampleRates { get; init; } = [];
+    public double[] TunerBandwidths { get; init; } = [];
+    public double TunerBandwidthHz { get; init; }
+    public string[] HfModes { get; init; } = [];
+    public string HfMode { get; init; } = "";
+    public bool HasOffsetTuning { get; init; }
+    public bool OffsetTuning { get; init; }
+    public double PpmStep { get; init; } = 0.1;
 
     public static readonly SlotStatus[] EmptySlots = [.. Enumerable.Range(0, SlotMixer.Seats).Select(SlotStatus.Empty)];
 }

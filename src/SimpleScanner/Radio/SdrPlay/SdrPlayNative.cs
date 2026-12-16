@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
-using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace SimpleScanner.Radio.SdrPlay;
@@ -133,29 +132,23 @@ internal static unsafe partial class Native
     public const int DuoAmPortHiZ = 1, DuoAmPort50Ohm = 0;
     public const int HwRsp1 = 1, HwRsp2 = 2, HwRspDuo = 3, HwRspDx = 4, HwRsp1b = 6, HwRspDxR2 = 7, HwRsp1a = 255;
 
-    static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Resolve);
+    static Native() => NativeResolver.Add(Lib, Candidates);
 
     // The API is installed by SDRplay's own installer, outside the places .NET looks.
-    private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? path)
+    private static IEnumerable<string> Candidates()
     {
-        if (name != Lib) return 0;
-        string[] candidates;
         if (OperatingSystem.IsWindows())
         {
             string arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
-            candidates =
+            return
             [
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SDRplay", "API", arch, "sdrplay_api.dll"),
                 "sdrplay_api.dll",
             ];
         }
-        else if (OperatingSystem.IsMacOS())
-            candidates = ["/usr/local/lib/libsdrplay_api.dylib", "/usr/local/lib/libsdrplay_api.so", "libsdrplay_api.dylib"];
-        else
-            candidates = ["libsdrplay_api.so.3", "/usr/local/lib/libsdrplay_api.so.3", "/usr/local/lib/libsdrplay_api.so", "libsdrplay_api.so"];
-        foreach (string c in candidates)
-            if (NativeLibrary.TryLoad(c, out nint handle)) return handle;
-        return 0;
+        if (OperatingSystem.IsMacOS())
+            return ["/usr/local/lib/libsdrplay_api.dylib", "/usr/local/lib/libsdrplay_api.so", "libsdrplay_api.dylib"];
+        return ["libsdrplay_api.so.3", "/usr/local/lib/libsdrplay_api.so.3", "/usr/local/lib/libsdrplay_api.so", "libsdrplay_api.so"];
     }
 
     [LibraryImport(Lib, EntryPoint = "sdrplay_api_Open")] public static partial Err Open();

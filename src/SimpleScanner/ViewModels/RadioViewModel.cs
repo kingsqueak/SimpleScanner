@@ -89,8 +89,13 @@ public sealed partial class RadioViewModel : ObservableObject
     [ObservableProperty] private bool _autoSquelch;
     /// <summary>TSQL: channels whose tone filter is ticked are heard only with their tone, code or NAC.</summary>
     [ObservableProperty] private bool _toneSquelch;
-    [ObservableProperty] private bool _autoGain;
-    [ObservableProperty] private double _gainStep;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GainMode))]
+    private bool _autoGain;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GainSlider))]
+    [NotifyPropertyChangedFor(nameof(GainDbText))]
+    private double _gainStep;
     [ObservableProperty] private double _maxGainStep = 27;
     [ObservableProperty] private bool _autoMode;
     [ObservableProperty] private Mode _mode;
@@ -117,14 +122,44 @@ public sealed partial class RadioViewModel : ObservableObject
     /// <summary>The radios that can be chosen for this receiver: the free ones and the one in use.</summary>
     [ObservableProperty] private IReadOnlyList<RadioInfo> _radios = [];
     [ObservableProperty] private RadioInfo? _selectedRadio;
-    [ObservableProperty] private IReadOnlyList<string> _antennas;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAntennaRow))]
+    private IReadOnlyList<string> _antennas;
     [ObservableProperty] private string _selectedAntenna;
     [ObservableProperty] private bool _biasT;
     [ObservableProperty] private bool _fmNotch;
     /// <summary>Frequency correction in parts per million; null while the box is empty.</summary>
     [ObservableProperty] private decimal? _ppm = 0;
     /// <summary>The radio in use has a bias T (not known until it has been started once).</summary>
-    [ObservableProperty] private bool _hasBiasT = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowBiasRow))]
+    private bool _hasBiasT = true;
+    /// <summary>The radio in use has a notch filter for the AM and FM broadcast bands (not known until it has been started once).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowNotchRow))]
+    private bool _hasFmNotch = true;
+    // Controls only some radios have (an RTL-SDR's; see IIqSource). Kept for each radio; the Radio tab shows them
+    // where the radio says it has them (see RefreshCapabilities).
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GainMode))]
+    [NotifyPropertyChangedFor(nameof(GainUnknown))]
+    private bool _tunerAgc;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GainUnknown))]
+    private bool _digitalAgc;
+    /// <summary>The tuner filter's width in Hz; 0 lets the radio choose.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedBandwidth))]
+    private double _tunerBandwidthHz;
+    /// <summary>How the radio receives below its tuner's range; empty is its default.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShownHfMode))]
+    private string _hfMode = "";
+    [ObservableProperty] private bool _offsetTuning;
+    /// <summary>The sample rate chosen, one of the family's; 0 is the family's own. Takes effect when the radio is next switched on.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedSampleRate))]
+    private double _sampleRate;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowSlots))]
     [NotifyPropertyChangedFor(nameof(CanAvoidChannel))]
@@ -193,8 +228,16 @@ public sealed partial class RadioViewModel : ObservableObject
     /// <summary>The radio's model, if it has been seen (it is listed, or has been opened).</summary>
     public string? Model => _rx.Source.Radio?.Model ?? Radios.FirstOrDefault(r => r.Serial == Serial)?.Model;
 
-    /// <summary>The width the radio can watch from one tuning, for sharing a scan out; the usual one until it has been started.</summary>
-    public double UsableHz => _rx.Source.UsableBandwidthHz is > 0 and var hz ? hz : Receiver.DefaultSampleRate * 0.8;
+    /// <summary>The kind of radio this is, or will open. Through a helper, the family chosen: until the helper for a radio
+    /// just chosen reports, the radio it shows is the one before, of perhaps another family. Otherwise from the radio
+    /// itself once seen, or else from the list.</summary>
+    public RadioFamily Family =>
+        (_rx as Remote.RemoteReceiver)?.ChosenFamily
+        ?? _rx.Source.Radio?.Family ?? Radios.FirstOrDefault(r => r.Serial == Serial)?.Family ?? _rx.Source.Family;
+
+    /// <summary>The width the radio can watch from one tuning, for sharing a scan out; its family's usual one until it has been started.</summary>
+    public double UsableHz => _rx.Source.UsableBandwidthHz is > 0 and var hz ? hz
+        : RadioFamilies.RateFor(Family, SampleRate > 0 ? SampleRate : null) * 0.8;
 
     /// <summary>The serial number chosen for this receiver (null: it finds a radio itself).</summary>
     public string? ChosenSerial => _rx.Source.Serial;
@@ -259,6 +302,12 @@ public sealed partial class RadioViewModel : ObservableObject
         FmNotch = settings.FmNotch;
         Ppm = (decimal)Math.Clamp(double.IsFinite(settings.Ppm) ? settings.Ppm : 0, -MaxPpm, MaxPpm);
         GainStep = settings.GainStep;
+        TunerAgc = settings.TunerAgc;
+        DigitalAgc = settings.DigitalAgc;
+        TunerBandwidthHz = double.IsFinite(settings.TunerBandwidthHz) && settings.TunerBandwidthHz > 0 ? settings.TunerBandwidthHz : 0;
+        HfMode = settings.HfMode ?? "";
+        OffsetTuning = settings.OffsetTuning;
+        SampleRate = settings.SampleRate is > 0 and var rate && double.IsFinite(rate) ? rate : 0;
         AutoMode = settings.AutoMode;
         Mode = settings.Mode;
         FrequencyHz = Math.Clamp(settings.FrequencyHz, MinHz, MaxHz);
@@ -270,6 +319,13 @@ public sealed partial class RadioViewModel : ObservableObject
         _rx.Source.Ppm = (double)(Ppm ?? 0);
         _rx.Source.AutoGain = AutoGain;
         _rx.Source.GainStep = (int)GainStep;
+        // A radio without these takes them and does nothing; they are kept for when it is one that has them.
+        _rx.Source.TunerAgc = TunerAgc;
+        _rx.Source.DigitalAgc = DigitalAgc;
+        _rx.Source.TunerBandwidthHz = TunerBandwidthHz;
+        _rx.Source.HfMode = HfMode;
+        _rx.Source.OffsetTuning = OffsetTuning;
+        if (_rx is Remote.RemoteReceiver remote) remote.SampleRateWanted = SampleRate > 0 ? SampleRate : null;
         _rx.Volume = Volume / 100;
         _rx.Pan = Pan;
         _rx.ShapingOn = ShapingOn;
@@ -288,6 +344,7 @@ public sealed partial class RadioViewModel : ObservableObject
             DeviceText = "Off";
             Status = why;
         });
+        RefreshCapabilities();
     }
 
     /// <summary>Put what is kept between runs into this radio's settings.</summary>
@@ -314,6 +371,13 @@ public sealed partial class RadioViewModel : ObservableObject
         s.BiasT = BiasT;
         s.FmNotch = FmNotch;
         s.Ppm = (double)(Ppm ?? 0);
+        s.TunerAgc = TunerAgc;
+        s.DigitalAgc = DigitalAgc;
+        s.TunerBandwidthHz = TunerBandwidthHz;
+        s.HfMode = HfMode.Length > 0 ? HfMode : null;
+        s.OffsetTuning = OffsetTuning;
+        s.SampleRate = SampleRate;
+        s.Family = Family;
         s.LevelOffsetDb = _levelOffsetDb;
         s.MultiMonitor = MultiMonitor;
         Trunk.WriteTo(s);
@@ -959,6 +1023,7 @@ public sealed partial class RadioViewModel : ObservableObject
         SelectedRadio = found.FirstOrDefault(r => r.Serial == serial);
         _loading = false;
         Name = Model ?? "Radio";
+        RefreshCapabilities();
     }
 
     /// <summary>Change the window's own receiver over to another radio, as choosing it in the Receiver box once did.</summary>
@@ -973,17 +1038,29 @@ public sealed partial class RadioViewModel : ObservableObject
     partial void OnSelectedRadioChanged(RadioInfo? value)
     {
         if (_loading || IsHelper || value is null || value.Serial == _rx.Source.Serial && !IsOn) return;
-        _rx.Source.Serial = value.Serial;
+        if (_rx is Remote.RemoteReceiver remote)
+        {
+            // A radio of another family is run by a helper of its kind, at that family's rate.
+            var was = remote.ChosenFamily;
+            remote.Choose(value);
+            if (remote.ChosenFamily != was)
+            {
+                _loading = true;
+                SampleRate = 0;
+                _loading = false;
+            }
+        }
+        else _rx.Source.Serial = value.Serial;
         Dirty = true;
         if (IsOn && !IsBusy && _rx.Source.Radio?.Serial != value.Serial) _ = ChangeRadio();
     }
 
-    private async Task ChangeRadio()
+    private async Task ChangeRadio(string doing = "Changing receiver…")
     {
         IsBusy = true;
         try
         {
-            Status = "Changing receiver…";
+            Status = doing;
             await Task.Run(_rx.Stop);
             IsScanning = false;
             await StartRadio();
@@ -992,7 +1069,7 @@ public sealed partial class RadioViewModel : ObservableObject
         {
             IsOn = false;
             DeviceText = "Off";
-            Status = e.Message;
+            Status = StartFailure(e.Message);
         }
         finally { IsBusy = false; }
         RefreshRadios();
@@ -1006,7 +1083,9 @@ public sealed partial class RadioViewModel : ObservableObject
         IsOn = true;
         Status = "";
         DeviceText = _rx.Source.Description;
-        HasBiasT = _rx.Source.HasBiasT;   // the MW/FM notch is on the same models
+        RefreshCapabilities();
+        HasBiasT = _rx.Source.HasBiasT;
+        HasFmNotch = _rx.Source.HasFmNotch;
         var antennas = _rx.Source.Antennas;
         if (!antennas.SequenceEqual(Antennas))
         {
@@ -1027,6 +1106,225 @@ public sealed partial class RadioViewModel : ObservableObject
 
     public const double MaxPpm = 100;
 
+    // ---- what this radio has: the controls the Radio tab shows ------------------------------------------------
+
+    /// <summary>The radio is an RTL-SDR dongle. Its page has controls an RSP's has not, and not the RSP's LNA step, bias T and notch.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowLnaGain), nameof(ShowBiasRow), nameof(ShowNotchRow), nameof(ShowAntennaRow))]
+    private bool _isRtl;
+    /// <summary>The gain of each step in dB, step 0 (the most gain) first; empty for a radio whose steps are not in dB (an RSP's).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasGainDb), nameof(ShowLnaGain), nameof(GainDbMax), nameof(GainSlider), nameof(GainDbText))]
+    private IReadOnlyList<double> _gainStepsDb = [];
+    [ObservableProperty] private bool _hasTunerAgc;
+    [ObservableProperty] private bool _hasDigitalAgc;
+    [ObservableProperty] private bool _hasOffsetTuning;
+    /// <summary>The smallest change of the correction the radio takes: 0.1 ppm for an RSP, 1 for a dongle.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PpmFormat), nameof(PpmDownTip), nameof(PpmUpTip))]
+    private decimal _ppmStep = 0.1m;
+    [ObservableProperty] private IReadOnlyList<Choice> _sampleRateChoices = [];
+    [ObservableProperty] private IReadOnlyList<Choice> _bandwidthChoices = [];
+    [ObservableProperty] private IReadOnlyList<string> _hfModes = [];
+
+    public bool HasGainDb => GainStepsDb.Count > 0;
+    /// <summary>The RSP's LNA-step slider and Auto gain switch: for every radio whose gain steps are not in dB, a dongle not yet known included.</summary>
+    public bool ShowLnaGain => !HasGainDb && !IsRtl;
+    public bool HasSampleRates => SampleRateChoices.Count > 0;
+    public bool HasBandwidths => BandwidthChoices.Count > 0;
+    public bool HasHfModes => HfModes.Count > 1;
+    /// <summary>A dongle has neither bias T nor notch, and its page has no switch for them; an RSP's page always has, one that has not is dimmed.</summary>
+    /// <summary>A dongle's one socket is no choice, so it is not shown; an RSP's page keeps its row as it was.</summary>
+    public bool ShowAntennaRow => !IsRtl || Antennas.Count > 1;
+    public bool ShowBiasRow => !IsRtl || HasBiasT;
+    public bool ShowNotchRow => !IsRtl || HasFmNotch;
+    /// <summary>The gain is not known: the tuner or the RTL's own loop sets it. Levels, the squelch and scan thresholds are then unreliable.</summary>
+    public bool GainUnknown => TunerAgc || DigitalAgc;
+    public string PpmFormat => PpmStep >= 1 ? "0" : "0.0";
+    public string PpmDownTip => $"{PpmStep.ToString("0.#", CultureInfo.InvariantCulture)} ppm less";
+    public string PpmUpTip => $"{PpmStep.ToString("0.#", CultureInfo.InvariantCulture)} ppm more";
+
+    public const string GainScannerAuto = "Scanner auto", GainManual = "Manual", GainTunerAgc = "Tuner AGC";
+    public static IReadOnlyList<string> GainModes { get; } = [GainScannerAuto, GainManual, GainTunerAgc];
+
+    /// <summary>
+    /// How the dongle's gain is set. Scanner auto: the scanner steps the tuner's gain down on overload and back up when it
+    /// clears, never above the Gain setting (<see cref="AutoGain"/>). Manual: the gain stays where the Gain setting puts it.
+    /// Tuner AGC: the tuner decides (<see cref="TunerAgc"/>). Anything else written is ignored.
+    /// </summary>
+    public string GainMode
+    {
+        get => TunerAgc ? GainTunerAgc : AutoGain ? GainScannerAuto : GainManual;
+        set
+        {
+            switch (value)
+            {
+                case GainScannerAuto: TunerAgc = false; AutoGain = true; break;
+                case GainManual: TunerAgc = false; AutoGain = false; break;
+                case GainTunerAgc: TunerAgc = true; break;
+                default: Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(GainMode))); break;
+            }
+        }
+    }
+
+    /// <summary>The highest step of a radio whose gain is in dB.</summary>
+    public int GainDbMax => Math.Max(0, GainStepsDb.Count - 1);
+
+    /// <summary>The dongle's gain slider: more gain to the right, so the left end is the radio's last step (the least gain).</summary>
+    public double GainSlider
+    {
+        get => SliderOf(GainStep, GainDbMax);
+        set
+        {
+            if (!HasGainDb || !double.IsFinite(value)) return;
+            GainStep = StepOf(value, GainDbMax);
+        }
+    }
+
+    /// <summary>The slider position of a gain step, 0 at the least gain; the step is 0 at the most.</summary>
+    public static double SliderOf(double step, int max) => max - Math.Clamp(Math.Round(step), 0, max);
+
+    /// <summary>The gain step of a slider position.</summary>
+    public static int StepOf(double slider, int max) => max - (int)Math.Clamp(Math.Round(slider), 0, max);
+
+    /// <summary>The tuner's gain at the step set, as "22.9 dB".</summary>
+    public string GainDbText => GainStepsDb.Count > 0 ? DbText(GainStepsDb, (int)Math.Round(GainStep)) : "";
+
+    public static string DbText(IReadOnlyList<double> stepsDb, int step) =>
+        stepsDb.Count == 0 ? "" : $"{stepsDb[Math.Clamp(step, 0, stepsDb.Count - 1)].ToString("0.0", CultureInfo.InvariantCulture)} dB";
+
+    /// <summary>The line under the display for a dongle: its tuner's gain in dB (not known under an AGC) and the retune time.</summary>
+    internal static string DongleGainText(IIqSource src) =>
+        (src.TunerAgc || src.DigitalAgc ? "gain unknown (AGC)" : $"gain {DbText(src.GainStepsDb, src.ActiveGainStep)}")
+        + $" · retune {src.LastRetuneMs:F0} ms";
+
+    /// <summary>The line under the display for an RSP: its LNA step and the total gain.</summary>
+    internal static string RspGainText(IIqSource src) =>
+        $"LNA {src.ActiveGainStep}/{src.MaxGainStep} · gain {src.GainDb:F0} dB · retune {src.LastRetuneMs:F0} ms";
+
+    /// <summary>The sample rate chosen, as the drop-down's entry (the default's when none is chosen).</summary>
+    public Choice? SelectedSampleRate
+    {
+        get
+        {
+            double rate = SampleRate > 0 ? SampleRate : RadioFamilies.DefaultSampleRate(Family);
+            return SampleRateChoices.FirstOrDefault(c => c.Value == rate);
+        }
+        set
+        {
+            // As with ShownWidth: a list swapped under the box writes "none" back; that is not a choice.
+            if (value is not null && SampleRateChoices.Contains(value)) SampleRate = value.Value == RadioFamilies.DefaultSampleRate(Family) ? 0 : value.Value;
+            else Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(SelectedSampleRate)));
+        }
+    }
+
+    /// <summary>The tuner filter's width as the drop-down's entry; Automatic for 0 (or a width the list has not).</summary>
+    public Choice? SelectedBandwidth
+    {
+        get => BandwidthChoices.FirstOrDefault(c => c.Value == TunerBandwidthHz) ?? BandwidthChoices.FirstOrDefault();
+        set
+        {
+            if (value is not null && BandwidthChoices.Contains(value)) TunerBandwidthHz = value.Value;
+            else Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(SelectedBandwidth)));
+        }
+    }
+
+    /// <summary>The way of receiving below the tuner's range, one of <see cref="HfModes"/>; the first (Automatic) when none is set.</summary>
+    public string? ShownHfMode
+    {
+        get => HfModes.Contains(HfMode) ? HfMode : HfModes.FirstOrDefault();
+        set
+        {
+            if (value is not null && HfModes.Contains(value)) HfMode = value;
+            else Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(ShownHfMode)));
+        }
+    }
+
+    /// <summary>The entries of the sample rate drop-down, the family's own marked, the fastest marked as possibly losing samples.</summary>
+    public static IReadOnlyList<Choice> RateChoices(IReadOnlyList<double> rates, double defaultRate) =>
+        [.. rates.Select(r => new Choice($"{r / 1e6:0.0##} MS/s" + (r == defaultRate ? " (default)" : r == rates.Max() && rates.Count > 1 ? " (may lose samples)" : ""), r))];
+
+    /// <summary>The entries of the tuner filter drop-down: Automatic, then each width.</summary>
+    public static IReadOnlyList<Choice> WidthChoices(IReadOnlyList<double> widths) =>
+        widths.Count == 0 ? [] : [new Choice("Automatic", 0), .. widths.Select(w => new Choice($"{w / 1e6:0.0##} MHz", w))];
+
+    /// <summary>
+    /// Take up what the radio says it has. Called as the radio is started and every second; a helper reports after its start,
+    /// so this follows it. An RSP says none of the dongle's controls and its page stays as it was.
+    /// </summary>
+    public void RefreshCapabilities()
+    {
+        var src = _rx.Source;
+        var family = Family;
+        IsRtl = family == RadioFamily.Rtl;
+        // An RSP's bias T and notch are known once it has been started; a dongle's never are there, started or not.
+        if (IsRtl || IsOn)
+        {
+            HasBiasT = src.HasBiasT;
+            HasFmNotch = src.HasFmNotch;
+        }
+        var db = src.GainStepsDb;
+        if (!db.SequenceEqual(GainStepsDb))
+        {
+            GainStepsDb = [.. db];
+            if (db.Count > 0) MaxGainStep = db.Count - 1;
+        }
+        HasTunerAgc = src.HasTunerAgc;
+        HasDigitalAgc = src.HasDigitalAgc;
+        HasOffsetTuning = src.HasOffsetTuning;
+        PpmStep = src.PpmStep > 0 ? (decimal)src.PpmStep : 0.1m;
+        // The family's rates are known before the radio is started; the source's, once it says them.
+        var rates = src.SampleRates.Count > 0 ? src.SampleRates : RadioFamilies.SampleRates(family);
+        var rateChoices = RateChoices(rates, RadioFamilies.DefaultSampleRate(family));
+        if (!rateChoices.SequenceEqual(SampleRateChoices))
+        {
+            SampleRateChoices = rateChoices;
+            OnPropertyChanged(nameof(HasSampleRates));
+            OnPropertyChanged(nameof(SelectedSampleRate));
+        }
+        var widths = WidthChoices(src.TunerBandwidths);
+        if (!widths.SequenceEqual(BandwidthChoices))
+        {
+            BandwidthChoices = widths;
+            OnPropertyChanged(nameof(HasBandwidths));
+            OnPropertyChanged(nameof(SelectedBandwidth));
+        }
+        if (!src.HfModes.SequenceEqual(HfModes))
+        {
+            HfModes = [.. src.HfModes];
+            OnPropertyChanged(nameof(HasHfModes));
+            OnPropertyChanged(nameof(ShownHfMode));
+        }
+    }
+
+    /// <summary>The words the sources use when they find no radio of their own kind.</summary>
+    private const string NoSdrplayRadio = "No SDRplay radio found.", NoRtlRadio = "no RTL-SDR is plugged in";
+
+    /// <summary>
+    /// What to say when the radio would not start. A start that found no radio at all (neither an RSP nor a dongle is
+    /// listed) says so for both kinds, not for the SDRplay source's alone; every other message is the source's own.
+    /// </summary>
+    internal static string NoRadioText(string message, bool anyRadioListed) =>
+        !anyRadioListed && (message.Contains(NoSdrplayRadio, StringComparison.Ordinal) || message.Contains(NoRtlRadio, StringComparison.Ordinal))
+            ? "No radio found: no SDRplay RSP and no RTL-SDR is plugged in. Check that it is plugged in and that no other program is using it."
+            : message;
+
+    private string StartFailure(string message)
+    {
+        bool any;
+        try { any = _rx.Source.Radios().Count > 0; }
+        catch (InvalidOperationException) { any = false; }
+        return NoRadioText(message, any);
+    }
+
+    /// <summary>Move the correction one step of <see cref="PpmStep"/> up (1) or down (-1), within the limits.</summary>
+    public void NudgePpm(int direction) =>
+        Ppm = NextPpm(Ppm ?? 0, PpmStep, direction);
+
+    /// <summary>The correction one step on: whole ppm for a dongle (step 1), tenths for an RSP.</summary>
+    public static decimal NextPpm(decimal now, decimal step, int direction) =>
+        Math.Clamp(Math.Round(now + direction * step, step >= 1 ? 0 : 1), -(decimal)MaxPpm, (decimal)MaxPpm);
+
     partial void OnFmNotchChanged(bool value)
     {
         if (_loading) return;
@@ -1046,6 +1344,50 @@ public sealed partial class RadioViewModel : ObservableObject
         if (_loading) return;
         _rx.Source.BiasT = value;
         Dirty = true;
+    }
+
+    partial void OnTunerAgcChanged(bool value)
+    {
+        if (_loading) return;
+        _rx.Source.TunerAgc = value;
+        Dirty = true;
+    }
+
+    partial void OnDigitalAgcChanged(bool value)
+    {
+        if (_loading) return;
+        _rx.Source.DigitalAgc = value;
+        Dirty = true;
+    }
+
+    partial void OnTunerBandwidthHzChanged(double value)
+    {
+        if (_loading) return;
+        _rx.Source.TunerBandwidthHz = value;
+        Dirty = true;
+    }
+
+    partial void OnHfModeChanged(string value)
+    {
+        if (_loading) return;
+        _rx.Source.HfMode = value ?? "";
+        Dirty = true;
+    }
+
+    partial void OnOffsetTuningChanged(bool value)
+    {
+        if (_loading) return;
+        _rx.Source.OffsetTuning = value;
+        Dirty = true;
+    }
+
+    // A new rate needs a new start: a radio that is on is started again at once (as changing the receiver does).
+    partial void OnSampleRateChanged(double value)
+    {
+        if (_loading) return;
+        if (_rx is Remote.RemoteReceiver remote) remote.SampleRateWanted = value > 0 ? value : null;
+        Dirty = true;
+        if (IsOn && !IsBusy && _rx is Remote.RemoteReceiver) _ = ChangeRadio("Changing the sample rate…");
     }
 
     partial void OnIsOnChanged(bool value) => OnPropertyChanged(nameof(PowerText));
@@ -1080,7 +1422,7 @@ public sealed partial class RadioViewModel : ObservableObject
         {
             IsOn = false;
             DeviceText = "Off";
-            Status = e.Message;
+            Status = StartFailure(e.Message);
         }
         finally { IsBusy = false; }
         RefreshRadios();
@@ -1090,6 +1432,7 @@ public sealed partial class RadioViewModel : ObservableObject
     public void Tick()
     {
         Trunk.Tick();
+        if (_ticks % 20 == 0) RefreshCapabilities();
         // Taken whether or not the radio is on: switching it off ends the stop under way, and that is a hit too.
         TakeHits();
         if (IsOn)
@@ -1153,7 +1496,7 @@ public sealed partial class RadioViewModel : ObservableObject
             // 0 is a helper that has not reported yet.
             if (src.MostGainSteps > 0) MaxGainStep = src.MostGainSteps;
             LevelText = Blocked ? "" : $"{Level:F0} dB";
-            GainText = $"LNA {src.ActiveGainStep}/{src.MaxGainStep} · gain {src.GainDb:F0} dB · retune {src.LastRetuneMs:F0} ms";
+            GainText = HasGainDb ? DongleGainText(src) : RspGainText(src);
         }
         else
         {

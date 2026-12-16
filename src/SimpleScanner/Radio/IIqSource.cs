@@ -9,8 +9,8 @@ namespace SimpleScanner.Radio;
 /// </summary>
 public delegate void IqHandler(ReadOnlySpan<float> i, ReadOnlySpan<float> q, bool retuned);
 
-/// <summary>A radio that is plugged in and free to open: its model and serial number.</summary>
-public sealed record RadioInfo(string Model, string Serial)
+/// <summary>A radio that is plugged in and free to open: its model, serial number and family.</summary>
+public sealed record RadioInfo(string Model, string Serial, RadioFamily Family = RadioFamily.SdrPlay)
 {
     public string Label => $"{Model}  {Serial}";
 }
@@ -21,6 +21,11 @@ public sealed record RadioInfo(string Model, string Serial)
 /// </summary>
 public interface IIqSource : IDisposable
 {
+    /// <summary>The kind of radio this source drives.</summary>
+    RadioFamily Family => RadioFamily.SdrPlay;
+    /// <summary>Sample pairs the radio has sent since the source was made, those it dropped itself (at a retune)
+    /// included; -1 when the source does not count them. With the rate, it shows samples lost on the way.</summary>
+    long SamplesFromRadio => -1;
     /// <summary>Model and serial number, once started.</summary>
     string Description { get; }
     /// <summary>The radios that can be chosen now: those that are free, and the one this source has open.
@@ -76,4 +81,33 @@ public interface IIqSource : IDisposable
     bool Overloaded { get; }
     /// <summary>How long the last retune took, in milliseconds (0 before the first).</summary>
     double LastRetuneMs { get; }
+
+    // ---- controls only some radios have (an RTL-SDR's). The defaults are a radio without them, as an RSP is. ----
+
+    /// <summary>The gain of each step in dB, step 0 (the most gain) first; empty when the steps are not
+    /// in dB, as an RSP's LNA states are not.</summary>
+    IReadOnlyList<double> GainStepsDb => [];
+    /// <summary>The tuner has its own gain loop (an RTL-SDR's tuner AGC).</summary>
+    bool HasTunerAgc => false;
+    /// <summary>The tuner sets its own gain. The gain is then not known, so levels and the squelch are not to be trusted.</summary>
+    bool TunerAgc { get => false; set { } }
+    /// <summary>The radio has a digital gain loop after its converter (an RTL-SDR's RTL AGC).</summary>
+    bool HasDigitalAgc => false;
+    /// <summary>The digital gain loop is on. Like <see cref="TunerAgc"/>, it leaves the gain unknown.</summary>
+    bool DigitalAgc { get => false; set { } }
+    /// <summary>The sample rates that may be chosen; empty: the radio runs at its family's rate. A change takes a new start.</summary>
+    IReadOnlyList<double> SampleRates => [];
+    /// <summary>The tuner filter widths that may be chosen, in Hz; empty: none.</summary>
+    IReadOnlyList<double> TunerBandwidths => [];
+    /// <summary>The tuner filter's width in Hz; 0 lets the radio choose from the sample rate.</summary>
+    double TunerBandwidthHz { get => 0; set { } }
+    /// <summary>The ways of receiving below the tuner's range that may be chosen (an RTL-SDR's direct sampling); empty: none.</summary>
+    IReadOnlyList<string> HfModes => [];
+    /// <summary>The one chosen, one of <see cref="HfModes"/>; empty: none to choose.</summary>
+    string HfMode { get => ""; set { } }
+    /// <summary>The tuner can tune off the centre to keep its own DC spike out of the samples.</summary>
+    bool HasOffsetTuning => false;
+    bool OffsetTuning { get => false; set { } }
+    /// <summary>The smallest change of <see cref="Ppm"/> the radio takes (an RTL-SDR's correction is in whole ppm).</summary>
+    double PpmStep => 0.1;
 }

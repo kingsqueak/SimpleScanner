@@ -426,7 +426,7 @@ public sealed partial class MainViewModel : ObservableObject
     // ---- several radios ----------------------------------------------------------------------
 
     private static RadioInfo? InfoOf(RadioViewModel r) =>
-        r.Serial is { Length: > 0 } serial ? new RadioInfo(r.Model ?? "Radio", serial) : null;
+        r.Serial is { Length: > 0 } serial ? new RadioInfo(r.Model ?? "Radio", serial, r.Family) : null;
 
     private bool IsHere(string serial) => RadioList.Any(r => r.Serial == serial);
 

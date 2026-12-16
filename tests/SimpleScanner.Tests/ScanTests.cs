@@ -425,6 +425,124 @@ public class ScanTests
                     $"{list[c].Name} does not fit a window centred on {w.CenterHz / 1e6}");
     }
 
+    // ScanPlan.Build as it was until 2026-12-15, testing every channel at every centre: the plan it gives is the
+    // reference for the quick one (it took 3 s for a search of 136-512 MHz).
+    private static List<ScanWindow> SlowPlan(IReadOnlyList<ScanChannel> c, double usableHz)
+    {
+        double Top(int from, int to)
+        {
+            double top = 0;
+            for (int k = from; k <= to; k++) top = Math.Max(top, c[k].FrequencyHz + c[k].BandwidthHz / 2);
+            return top;
+        }
+        double? FindCenter(int from, int to, double lo)
+        {
+            const double step = 12_500;
+            double mid = Math.Round((lo + Top(from, to)) / 2 / step) * step;
+            for (double shift = 0; shift <= usableHz / 2; shift += step)
+                foreach (double center in shift == 0 ? [mid] : new[] { mid + shift, mid - shift })
+                {
+                    if (center < ScanPlan.MinCenterHz || center > ScanPlan.MaxCenterHz) continue;
+                    bool ok = true;
+                    for (int k = from; k <= to && ok; k++) ok = ScanPlan.Fits(c[k].FrequencyHz - center, c[k].BandwidthHz, usableHz);
+                    if (ok) return center;
+                }
+            return null;
+        }
+        var windows = new List<ScanWindow>();
+        int i = 0, n = c.Count;
+        while (i < n)
+        {
+            double lo = c[i].FrequencyHz - c[i].BandwidthHz / 2;
+            int j = i;
+            while (j + 1 < n && Top(i, j + 1) - lo <= usableHz) j++;
+            double? center = null;
+            for (; j > i; j--)
+            {
+                center = FindCenter(i, j, lo);
+                if (center is not null) break;
+            }
+            center ??= c[i].FrequencyHz - ScanPlan.SingleOffsetFor(c[i].FrequencyHz);
+            windows.Add(new ScanWindow(center.Value, Enumerable.Range(i, j - i + 1).ToArray()));
+            i = j + 1;
+        }
+        return windows;
+    }
+
+    private static void SamePlan(IReadOnlyList<ScanChannel> list, double usableHz)
+    {
+        var quick = ScanPlan.Build(list, usableHz);
+        var slow = SlowPlan(list, usableHz);
+        Assert.Equal(slow.Count, quick.Count);
+        for (int k = 0; k < slow.Count; k++)
+        {
+            Assert.Equal(slow[k].CenterHz, quick[k].CenterHz);
+            Assert.Equal(slow[k].Channels, quick[k].Channels);
+        }
+    }
+
+    // A search's channel list, as the Search tab makes it: the band plan's raster, blocked bands left out.
+    private static List<ScanChannel> SearchList(double loHz, double hiHz)
+    {
+        var list = new List<ScanChannel>();
+        for (double f = loHz; f <= hiHz + 1;)
+        {
+            var band = BandPlan.Find(f);
+            double ch = Math.Ceiling(f / band.StepHz - 1e-6) * band.StepHz;
+            if (ch > hiHz + 1) break;
+            band = BandPlan.Find(ch);
+            if (!band.Blocked) list.Add(new ScanChannel("", Math.Round(ch / 10) * 10, band.Mode, band.BandwidthHz));
+            f = ch + band.StepHz;
+        }
+        return list;
+    }
+
+    [Theory]
+    [InlineData(150.0, 160.0, 6.44e6)]
+    [InlineData(108.0, 137.0, 6.44e6)]
+    [InlineData(406.0, 470.0, 1.41e6)]
+    [InlineData(0.15, 30.0, 6.44e6)]
+    public void TheQuickPlanIsTheSameAsTestingEveryChannel(double loMHz, double hiMHz, double usableHz)
+    {
+        var list = SearchList(loMHz * 1e6, hiMHz * 1e6);
+        Assert.NotEmpty(list);
+        SamePlan(list, usableHz);
+    }
+
+    [Fact]
+    public void TheQuickPlanIsTheSameForMixedWidthsAndUnevenSpacing()
+    {
+        var random = new Random(20261215);
+        double[] widths = [BandPlan.NfmNarrow, 12500, 25000, BandPlan.AmAir, 6000, 200000];
+        foreach (double usable in new[] { 1.41e6, 6.44e6 })
+            for (int run = 0; run < 40; run++)
+            {
+                var list = new List<ScanChannel>();
+                double f = 100e3 + random.Next(0, 4000) * 6250.0;
+                int count = random.Next(1, 400);
+                for (int k = 0; k < count; k++)
+                {
+                    // Mostly close together (a band's raster), now and then a jump to another part of the band.
+                    f += random.Next(10) == 0 ? random.Next(1, 400) * 12500.0 : random.Next(0, 5) * 6250.0;
+                    list.Add(new ScanChannel("", f, Mode.Nfm, widths[random.Next(widths.Length)]));
+                }
+                SamePlan(list, usable);
+            }
+    }
+
+    // How fast it is was measured on the bench (136-512 MHz: 3.2 s before, 137 ms after); a time limit here would fail
+    // now and then under the load of the whole suite running at once.
+    [Fact]
+    public void AWholeBandSearchIsPlannedWithEveryChannelInAWindowThatFitsIt()
+    {
+        var list = SearchList(136e6, 512e6);
+        var plan = ScanPlan.Build(list, 6.44e6);
+        Assert.Equal(Enumerable.Range(0, list.Count), plan.SelectMany(w => w.Channels));
+        foreach (var w in plan)
+            foreach (int c in w.Channels)
+                Assert.True(ScanPlan.Fits(list[c].FrequencyHz - w.CenterHz, list[c].BandwidthHz, 6.44e6));
+    }
+
     [Fact]
     public void AChannelInTheMiddleOfAGroupDoesNotLandOnTheCentreSpur()
     {

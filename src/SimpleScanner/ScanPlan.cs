@@ -39,16 +39,37 @@ public static class ScanPlan
     public static List<ScanWindow> Build(IReadOnlyList<ScanChannel> channels, double usableHz)
     {
         var windows = new List<ScanWindow>();
-        int i = 0, n = channels.Count;
+        int n = channels.Count;
+        if (n == 0) return windows;
+        // A search of a whole band is tens of thousands of channels: the plan must not take seconds (it once
+        // took 3 s for 136-512 MHz, while the receiver's lock was held). The tests that a centre is good are
+        // cut down to the few channels that can fail them (see Window); the answer is the same as testing all.
+        var hz = new double[n];
+        double widest = 0;
+        for (int k = 0; k < n; k++)
+        {
+            hz[k] = channels[k].FrequencyHz;
+            widest = Math.Max(widest, channels[k].BandwidthHz);
+        }
+        // Of the channels from i to k: the one reaching highest, and the one reaching lowest.
+        var topOf = new int[n];
+        var bottomOf = new int[n];
+        int i = 0;
         while (i < n)
         {
             double lo = channels[i].FrequencyHz - channels[i].BandwidthHz / 2;
             int j = i;
-            while (j + 1 < n && Top(channels, i, j + 1) - lo <= usableHz) j++;
+            topOf[i] = bottomOf[i] = i;
+            while (j + 1 < n && Math.Max(UpperEdge(channels, topOf[j]), UpperEdge(channels, j + 1)) - lo <= usableHz)
+            {
+                j++;
+                topOf[j] = UpperEdge(channels, j) > UpperEdge(channels, topOf[j - 1]) ? j : topOf[j - 1];
+                bottomOf[j] = LowerEdge(channels, j) < LowerEdge(channels, bottomOf[j - 1]) ? j : bottomOf[j - 1];
+            }
             double? center = null;
             for (; j > i; j--)
             {
-                center = FindCenter(channels, i, j, lo, usableHz);
+                center = FindCenter(new Window(channels, hz, i, j, topOf[j], bottomOf[j], widest / 2 + DcGuardHz), lo, usableHz);
                 if (center is not null) break;
             }
             center ??= channels[i].FrequencyHz - SingleOffsetFor(channels[i].FrequencyHz);
@@ -57,6 +78,9 @@ public static class ScanPlan
         }
         return windows;
     }
+
+    private static double UpperEdge(IReadOnlyList<ScanChannel> c, int k) => c[k].FrequencyHz + c[k].BandwidthHz / 2;
+    private static double LowerEdge(IReadOnlyList<ScanChannel> c, int k) => c[k].FrequencyHz - c[k].BandwidthHz / 2;
 
     /// <summary>
     /// The centre for one channel that must be received and as many more as can be with it (a trunked site: its control
@@ -109,30 +133,51 @@ public static class ScanPlan
         return mustHz + (bestStart + (bestLength - 1) / 2) * step;
     }
 
-    private static double Top(IReadOnlyList<ScanChannel> c, int from, int to)
+    /// <summary>
+    /// Channels <c>From</c> to <c>To</c> of a list in frequency order, with the one reaching highest (<c>Top</c>) and the
+    /// one reaching lowest (<c>Bottom</c>), and how far from a channel's frequency a centre can still be too close to it
+    /// (<c>Reach</c>: the widest channel's half width and the guard).
+    /// </summary>
+    private readonly record struct Window(IReadOnlyList<ScanChannel> Channels, double[] Hz, int From, int To, int Top, int Bottom, double Reach)
     {
-        double top = 0;
-        for (int k = from; k <= to; k++) top = Math.Max(top, c[k].FrequencyHz + c[k].BandwidthHz / 2);
-        return top;
+        /// <summary>
+        /// Whether every channel fits (<see cref="Fits"/>) around this centre. Only the channels within <c>Reach</c> of
+        /// it can be too close to the centre, and only the top and bottom ones can reach past the passband's edges (a
+        /// channel reaching less far out on a side is nearer the centre on it, or on the far side and nearer still): those
+        /// are tested, and the rest fit if they do. Found by bisection, as the list is in frequency order.
+        /// </summary>
+        public bool AllFit(double center, double usableHz)
+        {
+            if (!FitsAt(Top, center, usableHz) || !FitsAt(Bottom, center, usableHz)) return false;
+            int lo = From, hi = To + 1;
+            while (lo < hi)
+            {
+                int m = (lo + hi) >>> 1;
+                if (Hz[m] <= center - Reach) lo = m + 1;
+                else hi = m;
+            }
+            for (int k = lo; k <= To && Hz[k] < center + Reach; k++)
+                if (!FitsAt(k, center, usableHz)) return false;
+            return true;
+        }
+
+        private bool FitsAt(int k, double center, double usableHz) => Fits(Channels[k].FrequencyHz - center, Channels[k].BandwidthHz, usableHz);
     }
 
     // The middle of the group if no channel sits on it; otherwise the nearest place to the
     // middle that still has every channel in the passband.
-    private static double? FindCenter(IReadOnlyList<ScanChannel> c, int from, int to, double lo, double usableHz)
+    private static double? FindCenter(Window w, double lo, double usableHz)
     {
         const double step = 12_500;
-        double hi = Top(c, from, to), mid = Math.Round((lo + hi) / 2 / step) * step;
+        double hi = UpperEdge(w.Channels, w.Top), mid = Math.Round((lo + hi) / 2 / step) * step;
         for (double shift = 0; shift <= usableHz / 2; shift += step)
         {
-            foreach (double center in shift == 0 ? [mid] : new[] { mid + shift, mid - shift })
-            {
-                if (center < MinCenterHz || center > MaxCenterHz) continue;      // not a tuning the radio has
-                bool ok = true;
-                for (int k = from; k <= to && ok; k++)
-                    ok = Fits(c[k].FrequencyHz - center, c[k].BandwidthHz, usableHz);
-                if (ok) return center;
-            }
+            if (Good(mid + shift)) return mid + shift;
+            if (shift > 0 && Good(mid - shift)) return mid - shift;
         }
         return null;
+
+        // Not a tuning the radio has, or a channel does not fit.
+        bool Good(double center) => center >= MinCenterHz && center <= MaxCenterHz && w.AllFit(center, usableHz);
     }
 }

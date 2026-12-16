@@ -96,7 +96,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
     private int _recovering;                        // 1 while a stalled radio is being restarted
     private long _lastRecovery;                     // when the last restart after a stall was made
     // For the log when the stream stalls: retunes since the start, how they ended, the slowest, the last.
-    private long _started, _retunes, _timeouts, _refusals, _gainUpdates, _gainTrims, _lnaSteps;
+    private long _started, _retunes, _timeouts, _refusals, _gainUpdates, _gainTrims, _lnaSteps, _slowGainCalls;
     private double _slowestCallMs;
     private string _lastRetune = "none";
     private double _gainDb, _lastRetuneMs, _tuneCallMs;
@@ -320,7 +320,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                     throw new InvalidOperationException("Could not read the radio's settings: the API gave none for this tuner.");
                 _params = p;
                 SampleRate = sampleRate;
-                CenterHz = centerHz;
+                TuningStarting(centerHz);
                 _activeStep = Math.Min(_gainStep, MaxLnaState(centerHz));
                 _grCmd = _ifGr = Math.Clamp(_ifGr, MinIfGr, MaxIfGr);
                 TakePower();
@@ -364,9 +364,10 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 throw;
             }
             _running = true;
+            TuningStarted(centerHz);
             Volatile.Write(ref _lastStream, Stopwatch.GetTimestamp());
             _started = Stopwatch.GetTimestamp();
-            _retunes = _timeouts = _refusals = _gainUpdates = _gainTrims = _lnaSteps = 0;
+            _retunes = _timeouts = _refusals = _gainUpdates = _gainTrims = _lnaSteps = _slowGainCalls = 0;
             _slowestCallMs = 0;
             _lastRetune = "none";
             Log($"started at {sampleRate / 1e6:0.##} MS/s, {centerHz / 1e6:0.####} MHz"
@@ -416,7 +417,12 @@ public sealed unsafe class SdrPlaySource : IIqSource
         finally { Native.UnlockDeviceApi(); }
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Stop();
+        _disposed = true;
+        _tuneWake.Set();
+    }
 
     private static void EnsureApi()
     {
@@ -450,57 +456,168 @@ public sealed unsafe class SdrPlaySource : IIqSource
 
     // ---- controls -------------------------------------------------------------------------
 
+    // ---- retuning, on a thread of its own ------------------------------------------------------
+    //
+    // The receiver asks for a retune on its DSP thread. The API's update call usually returns in under a millisecond,
+    // but one that carries a gain change can wait about 100 ms for the radio to acknowledge it, and in streaks every
+    // such call does (measured on an RSPdx, 2026-12-15; see SlowGainCallMs). The DSP thread's
+    // queue holds about 90 ms of samples, so blocks were dropped. Tune only records the wish; the tuning thread sends it.
+    // From the wish on, samples are held back until the radio confirms the latest frequency wished for.
+
+    private readonly object _tuneLock = new();       // a leaf: _wantHz and _wantSeq together
+    private double _wantHz;                          // the latest centre wished for
+    private long _wantSeq, _sentSeq;                 // wishes made; the one last sent to the radio
+    private double _tunedHz;                         // the centre last sent to the radio (under _gate)
+    private long _sentAt;                            // when it was sent: the time-out for its confirmation counts from it
+    private readonly AutoResetEvent _tuneWake = new(false);
+    private long _tuneRestUntil;                     // Stopwatch ticks: no retune is sent before then (see SlowGainCallMs)
+
+    // Now and then the service starts holding each update that carries a gain change for up to 100 ms, and while
+    // such updates keep coming close together it goes on doing so, for seconds at a time (a scan then runs at a
+    // tenth of its speed). Nothing in its log says why. On an RSPdx (2026-12-15) the state never ended by itself
+    // with retunes 10 ms apart, nor after one retune without a gain change; three of those (about 75 ms with no
+    // gain change), or a pause of 150 ms, ended it every time. So after a slow one the tuning thread rests.
+    private const double SlowGainCallMs = 30;
+    /// <summary>The rest after a slow update with a gain change, in ms; 0 for none (for measuring).</summary>
+    internal double RestAfterSlowGainMs { get; set; } = 150;
+    private Thread? _tuneThread;
+    private volatile bool _disposed;
+
     public void Tune(double centerHz)
     {
-        lock (_gate)
+        lock (_tuneLock)
         {
-            if (!_running)
-            {
-                CenterHz = centerHz;
-                return;
-            }
-            bool farMove = Math.Abs(centerHz - CenterHz) >= 1e6;
-            var reason = Update.TunerFrf;
-            if (!IfAgc)
-            {
-                // Remember what this tuning wants, and send what the next one wanted last time along
-                // with the frequency: one update, not a gain change chasing the retune.
-                if (TakePower() is double dbfs && !FreezeIfGain)
-                {
-                    if (_grFor.Count > 4096) _grFor.Clear();
-                    _grFor[GrKey(CenterHz)] = NextIfGr(_grCmd, dbfs);
-                }
-                if (_grFor.TryGetValue(GrKey(centerHz), out int gr) && gr != _grCmd)
-                {
-                    Ch->TunerParams.Gain.GRdB = gr;
-                    _grCmd = _ifGr = gr;
-                    reason |= Update.TunerGr;
-                }
-            }
-            CenterHz = centerHz;
-            Ch->TunerParams.RfFreq.RfHz = centerHz;
+            CenterHz = _wantHz = centerHz;
             _retuneStart = Stopwatch.GetTimestamp();
+            Volatile.Write(ref _wantSeq, _wantSeq + 1);
+            if (!_running) return;                  // a start under way sends it when done (TuningStarted); a later one starts here
             _retunePending = true;
-            var err = Native.UpdateDevice(_device.Dev, _tuner, reason, UpdateExt1.None);
-            _tuneCallMs = Stopwatch.GetElapsedTime(_retuneStart).TotalMilliseconds;
-            _retunes++;
-            if ((reason & Update.TunerGr) != 0) _gainUpdates++;
-            _slowestCallMs = Math.Max(_slowestCallMs, _tuneCallMs);
-            _lastRetune = $"{centerHz / 1e6:0.###} MHz, call {_tuneCallMs:0} ms";
-            if (err != Err.Success)
+        }
+        _tuneWake.Set();
+    }
+
+    // At a start, before the radio is opened: the centre it is opened on is the latest wish.
+    private void TuningStarting(double centerHz)
+    {
+        lock (_tuneLock) CenterHz = _wantHz = centerHz;
+    }
+
+    // At a start, under _gate, once running: the radio is where it was opened. A wish made since is sent now.
+    private void TuningStarted(double centerHz)
+    {
+        bool outstanding;
+        lock (_tuneLock)
+        {
+            _tunedHz = centerHz;
+            outstanding = _wantHz != centerHz;
+            if (outstanding) _retunePending = true;
+            else Volatile.Write(ref _sentSeq, _wantSeq);
+        }
+        if (_tuneThread is null)
+        {
+            _tuneThread = new Thread(TuneLoop) { IsBackground = true, Name = "SDRplay tuning", Priority = ThreadPriority.AboveNormal };
+            _tuneThread.Start();
+        }
+        if (outstanding) _tuneWake.Set();
+    }
+
+    private void TuneLoop()
+    {
+        while (true)
+        {
+            _tuneWake.WaitOne();
+            if (_disposed) return;
+            try
             {
-                // Refused: say so anyway, or a listener waiting for the retune would wait for ever.
-                _retunePending = false;
-                _announceRetune = true;
-                _refusals++;
-                _lastRetune += $", refused {Native.ErrorText(err)}";
-                RetuneTrace?.Invoke(centerHz, _tuneCallMs, _tuneCallMs, $"refused {Native.ErrorText(err)}");
+                // Wishes made while one was being sent are taken together: only the latest is sent.
+                while (Volatile.Read(ref _wantSeq) != Volatile.Read(ref _sentSeq) && !_disposed)
+                {
+                    double rest = (Volatile.Read(ref _tuneRestUntil) - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency;
+                    if (rest > 0)
+                    {
+                        Thread.Sleep((int)Math.Ceiling(rest));
+                        continue;
+                    }
+                    lock (_gate)
+                    {
+                        if (!_running) break;
+                        double hz;
+                        long seq;
+                        lock (_tuneLock) (hz, seq) = (_wantHz, _wantSeq);
+                        SendTune(hz, seq);
+                    }
+                }
             }
-            if (farMove) _auto.Reset();
-            // Each band has its own number of LNA states; one that does not exist here is refused. With
-            // the gain set by hand, the step set comes back on a band that has it.
-            if (!_autoGain) SetLna(Math.Min(_gainStep, MaxLnaState(centerHz)));
-            else if (_activeStep > MaxLnaState(centerHz)) SetLna(MaxLnaState(centerHz));
+            catch (Exception e) { Log($"retune failed: {e.Message}"); }
+        }
+    }
+
+    // Under _gate: send one retune to the radio.
+    private void SendTune(double centerHz, long seq)
+    {
+        bool farMove = Math.Abs(centerHz - _tunedHz) >= 1e6;
+        var reason = Update.TunerFrf;
+        if (!IfAgc)
+        {
+            // Remember what this tuning wants, and send what the next one wanted last time along
+            // with the frequency: one update, not a gain change chasing the retune.
+            if (TakePower() is double dbfs && !FreezeIfGain)
+            {
+                if (_grFor.Count > 4096) _grFor.Clear();
+                _grFor[GrKey(_tunedHz)] = NextIfGr(_grCmd, dbfs);
+            }
+            if (_grFor.TryGetValue(GrKey(centerHz), out int gr) && gr != _grCmd)
+            {
+                Ch->TunerParams.Gain.GRdB = gr;
+                _grCmd = _ifGr = gr;
+                reason |= Update.TunerGr;
+            }
+        }
+        _tunedHz = centerHz;
+        Ch->TunerParams.RfFreq.RfHz = centerHz;
+        long callStart = Stopwatch.GetTimestamp();
+        _sentAt = callStart;
+        // Marked sent before the call: the radio may confirm it before the call returns.
+        Volatile.Write(ref _sentSeq, seq);
+        var err = Native.UpdateDevice(_device.Dev, _tuner, reason, UpdateExt1.None);
+        _tuneCallMs = Stopwatch.GetElapsedTime(callStart).TotalMilliseconds;
+        _retunes++;
+        if ((reason & Update.TunerGr) != 0)
+        {
+            _gainUpdates++;
+            if (_tuneCallMs > SlowGainCallMs)
+            {
+                _slowGainCalls++;
+                Volatile.Write(ref _tuneRestUntil, Stopwatch.GetTimestamp() + (long)(RestAfterSlowGainMs / 1000 * Stopwatch.Frequency));
+            }
+        }
+        _slowestCallMs = Math.Max(_slowestCallMs, _tuneCallMs);
+        _lastRetune = $"{centerHz / 1e6:0.###} MHz, call {_tuneCallMs:0} ms";
+        if (err != Err.Success)
+        {
+            // Refused: say so anyway, or a listener waiting for the retune would wait for ever.
+            _refusals++;
+            _lastRetune += $", refused {Native.ErrorText(err)}";
+            if (ConfirmIfLatest(seq))
+                RetuneTrace?.Invoke(centerHz, _tuneCallMs, _tuneCallMs, $"refused {Native.ErrorText(err)}");
+        }
+        if (farMove) _auto.Reset();
+        // Each band has its own number of LNA states; one that does not exist here is refused. With
+        // the gain set by hand, the step set comes back on a band that has it.
+        if (!_autoGain) SetLna(Math.Min(_gainStep, MaxLnaState(centerHz)));
+        else if (_activeStep > MaxLnaState(centerHz)) SetLna(MaxLnaState(centerHz));
+    }
+
+    // The retune that was sent as wish number seq is over (confirmed, refused or given up on): if no later one has
+    // been wished for, the samples flow again, the first of them saying so. True if it was the latest.
+    private bool ConfirmIfLatest(long seq)
+    {
+        lock (_tuneLock)
+        {
+            if (seq != _wantSeq) return false;
+            _retunePending = false;
+            _announceRetune = true;
+            return true;
         }
     }
 
@@ -831,11 +948,12 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 _overloadAckPending = false;
                 Send(Update.CtrlOverloadMsgAck, UpdateExt1.None, "overload acknowledgement");
             }
-            if (_retunePending && Stopwatch.GetElapsedTime(_retuneStart).TotalMilliseconds > RetuneTimeoutMs)
+            // Counted from when the latest wish was sent: one still waiting for the tuning thread is not late.
+            long sent = Volatile.Read(ref _sentSeq);
+            if (_retunePending && sent == Volatile.Read(ref _wantSeq)
+                && Stopwatch.GetElapsedTime(_sentAt).TotalMilliseconds > RetuneTimeoutMs && ConfirmIfLatest(sent))
             {
                 _lastRetuneMs = RetuneTimeoutMs;
-                _announceRetune = true;
-                _retunePending = false;
                 _timeouts++;
                 _lastRetune += ", never confirmed";
                 RetuneTrace?.Invoke(CenterHz, _tuneCallMs, RetuneTimeoutMs, "TIMEOUT");
@@ -896,7 +1014,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 _ => "reported failed by the API",
             };
             Log($"{what}{(again ? " again" : "")} after {Stopwatch.GetElapsedTime(_started).TotalMinutes:0.#} min: "
-                + $"{_retunes} retunes ({_timeouts} never confirmed, {_refusals} refused, {_gainUpdates} with a gain change), "
+                + $"{_retunes} retunes ({_timeouts} never confirmed, {_refusals} refused, {_gainUpdates} with a gain change, {_slowGainCalls} of them slow), "
                 + $"{_gainTrims} IF gain trims, {_lnaSteps} LNA steps, slowest call {_slowestCallMs:0} ms; last retune {_lastRetune}");
             StallTrace?.Invoke(again ? $"gave up: {what} again" : $"{what}: restarting");
             double rate = SampleRate;
@@ -1057,9 +1175,10 @@ public sealed unsafe class SdrPlaySource : IIqSource
         if (_retunePending)
         {
             if (p->RfChanged == 0) return;          // still the old frequency
+            // A frequency the radio has reached; but if a later one has been wished for since, these samples are
+            // not from it either.
+            if (!ConfirmIfLatest(Volatile.Read(ref _sentSeq))) return;
             _lastRetuneMs = Stopwatch.GetElapsedTime(_retuneStart).TotalMilliseconds;
-            _retunePending = false;
-            _announceRetune = true;
             RetuneTrace?.Invoke(CenterHz, _tuneCallMs, _lastRetuneMs, "ok");
         }
         if (_i.Length < n)

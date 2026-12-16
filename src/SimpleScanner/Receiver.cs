@@ -106,6 +106,29 @@ public sealed partial class Receiver : IReceiver
     private enum ScanState { Off, Survey, Stay }
     private readonly record struct Block(float[] Data, int Count, bool Retuned);
 
+    /// <summary>How much the radio's thread may get ahead of the DSP thread before blocks are dropped, in seconds of
+    /// samples. It was 512 blocks: 90 ms of an RSP at 7.68 MS/s, less than one slow update call to the radio.</summary>
+    private const double QueueSeconds = 0.5;
+
+    // The blocks the radio's thread hands the DSP thread, up to QueueSeconds of samples in all, whatever the size of the
+    // radio's blocks. One thread adds; the DSP thread takes.
+    private sealed class SampleQueue(long mostSamples)
+    {
+        public readonly BlockingCollection<Block> Blocks = new();
+        private long _samples;
+
+        /// <summary>False when it is full, or ended (it may throw then too, as BlockingCollection does).</summary>
+        public bool TryAdd(Block block)
+        {
+            if (Interlocked.Read(ref _samples) + block.Count > mostSamples) return false;
+            if (!Blocks.TryAdd(block)) return false;
+            Interlocked.Add(ref _samples, block.Count);
+            return true;
+        }
+
+        public void Taken(Block block) => Interlocked.Add(ref _samples, -block.Count);
+    }
+
     private readonly IIqSource _source;
     private readonly bool _playAudio;
     private readonly double _rate;
@@ -116,7 +139,7 @@ public sealed partial class Receiver : IReceiver
     private SlotSound[] _mixSounds = [];        // the slots' sounds for the mixer, as they stood in this block: the DSP thread's
     private readonly SlotMixer _mixer = new();
     private volatile bool _multi, _disposed;
-    private BlockingCollection<Block>? _queue;
+    private SampleQueue? _queue;
     private Thread? _thread;
     private AudioOut? _audio;
     private string? _audioDevice;
@@ -838,14 +861,18 @@ public sealed partial class Receiver : IReceiver
     /// </summary>
     public void StartScan(IReadOnlyList<ScanChannel> channels)
     {
+        // The plan is made before the lock: the DSP thread waits for the lock, and for a search of thousands of
+        // channels the plan took long enough (150 ms for 10 MHz, 3 s for 136-512 MHz) for blocks to be dropped.
+        var list = channels.Where(c => !BandPlan.IsBlocked(c.FrequencyHz, c.BandwidthHz)).OrderBy(c => c.FrequencyHz).ToList();
+        var plan = list.Count > 0 ? ScanPlan.Build(list, _source.UsableBandwidthHz) : [];
         lock (_cfg)
         {
             EndScanLocked();
             EndTrunkLocked();
             if (!IsRunning) return;
-            _scanList = channels.Where(c => !BandPlan.IsBlocked(c.FrequencyHz, c.BandwidthHz)).OrderBy(c => c.FrequencyHz).ToList();
+            _scanList = list;
             if (_scanList.Count == 0) return;
-            _plan = ScanPlan.Build(_scanList, _source.UsableBandwidthHz);
+            _plan = plan;
             _skipUntil = new double[_scanList.Count];
             _avoidUntil = new long[_scanList.Count];
             for (int i = 0; i < _scanList.Count; i++)
@@ -1520,7 +1547,7 @@ public sealed partial class Receiver : IReceiver
         lock (_audioLock) _audio = _playAudio ? new AudioOut(ChannelReceiver.AudioRate, 2, _audioDevice) : null;
         try
         {
-            _queue = new BlockingCollection<Block>(512);
+            _queue = new SampleQueue((long)(_rate * QueueSeconds));
             var slot = _slots[0];
             slot.OffsetHz = ScanPlan.SingleOffsetFor(slot.FrequencyHz);
             slot.Channel.SetOffset(slot.OffsetHz);
@@ -1551,7 +1578,7 @@ public sealed partial class Receiver : IReceiver
         _mixer.Shaper.Restart();
         _scan = ScanState.Off;
         _source.Stop();
-        _queue?.CompleteAdding();
+        _queue?.Blocks.CompleteAdding();
         if (Thread.CurrentThread != _thread) _thread?.Join(1000);
         _thread = null;
         lock (_audioLock)
@@ -1623,7 +1650,7 @@ public sealed partial class Receiver : IReceiver
         }
     }
 
-    // Blocks of samples thrown away because the DSP thread had fallen 512 blocks behind (since the start).
+    // Blocks of samples thrown away because the DSP thread had fallen QueueSeconds behind (since the start).
     public long DroppedBlocks => Interlocked.Read(ref _dropped);
     private long _dropped;
 
@@ -1631,7 +1658,7 @@ public sealed partial class Receiver : IReceiver
     private void OnSamples(ReadOnlySpan<float> i, ReadOnlySpan<float> q, bool retuned)
     {
         var queue = _queue;
-        if (queue is null || queue.IsAddingCompleted) return;
+        if (queue is null || queue.Blocks.IsAddingCompleted) return;
         int n = i.Length;
         float[] data = ArrayPool<float>.Shared.Rent(2 * n);
         i.CopyTo(data);
@@ -1651,10 +1678,11 @@ public sealed partial class Receiver : IReceiver
         }
     }
 
-    private void Run(BlockingCollection<Block> queue)
+    private void Run(SampleQueue queue)
     {
-        foreach (var block in queue.GetConsumingEnumerable())
+        foreach (var block in queue.Blocks.GetConsumingEnumerable())
         {
+            queue.Taken(block);
             long start = Stopwatch.GetTimestamp();
             try { Process(block); }
             finally { ArrayPool<float>.Shared.Return(block.Data); }
@@ -1669,7 +1697,7 @@ public sealed partial class Receiver : IReceiver
 
     /// <summary>
     /// Since the last call: the share of the time the DSP thread spent working on blocks (1 is all of it: it is falling behind)
-    /// and the longest it took over one block, in milliseconds. A block taking longer than the queue holds (512 blocks) drops
+    /// and the longest it took over one block, in milliseconds. A block taking longer than the queue holds (QueueSeconds) drops
     /// blocks; so does a share near 1. For the bench.
     /// </summary>
     public (double Busy, double SlowestMs) TakeDspTiming()

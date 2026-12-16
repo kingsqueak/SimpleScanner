@@ -951,7 +951,7 @@
                              Text="This radio is plugged in but not running here. With Use at start on it runs beside the others from the next start of the app; its own settings are shown once it is running." />
                   <Button Classes="seg" Content="Change over to this radio now" Command="{Binding ChangeOverCommand}" IsVisible="{Binding CanChangeOver}"
                           HorizontalAlignment="Left"
-                          ToolTip.Tip="Stop using the radio in use and use this one in its place, at once. The settings on screen go with it." />
+                          ToolTip.Tip="Stop using the radio in use and use this one in its place, at once. The settings on screen go with it; its groups and scan ticks are its own, if it has been used before." />
                 </StackPanel>
               </StackPanel>
             </Border>

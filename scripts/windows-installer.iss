@@ -9,7 +9,7 @@
 ; desktop icon and an uninstaller. Settings and stored channels live in
 ; %LOCALAPPDATA%\SimpleScanner, outside the program folder, so upgrades keep them
 ; and uninstalling leaves them. Not code-signed: SmartScreen warns the first time.
-; The SDRplay API is not included: it comes from SDRplay's installer (sdrplay.com/api).
+; librtlsdr (rtlsdr.dll, for RTL-SDR dongles) is in the folder. The SDRplay API is not included: it comes from SDRplay's installer (sdrplay.com/api).
 
 #ifndef AppVersion
   #error AppVersion must be defined (/DAppVersion=...)

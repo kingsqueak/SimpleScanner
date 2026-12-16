@@ -10,4 +10,5 @@ native/audio/out/
 native/digital/out/
 native/ambe/out/
 native/encode/out/
+native/rtlsdr/out/
 radioreference.key

@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <Product>SimpleScanner</Product>
     <Authors>KC2RGW Chris</Authors>
     <Copyright>Copyright (C) 2026 KC2RGW Chris. GPL-3.0-or-later.</Copyright>
@@ -87,6 +87,19 @@
   </Target>
   <ItemGroup>
     <None Include="$(EncodeLibPath)" Link="$(EncodeLibName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(EncodeLibPath)') Or !$([MSBuild]::IsOSPlatform('Windows'))" />
+  </ItemGroup>
+  <!-- librtlsdr for RTL-SDR dongles (osmocom rtl-sdr with libusb in it, native/rtlsdr), the same way. Not on Linux, where
+       the packages depend on the system's. -->
+  <PropertyGroup Condition="!$([MSBuild]::IsOSPlatform('Linux'))">
+    <RtlSdrLibName Condition="$([MSBuild]::IsOSPlatform('OSX'))">librtlsdr.dylib</RtlSdrLibName>
+    <RtlSdrLibName Condition="$([MSBuild]::IsOSPlatform('Windows'))">rtlsdr.dll</RtlSdrLibName>
+    <RtlSdrLibPath>$(MSBuildThisFileDirectory)../../native/rtlsdr/out/$(RtlSdrLibName)</RtlSdrLibPath>
+  </PropertyGroup>
+  <Target Name="BuildRtlSdrLib" BeforeTargets="BeforeBuild" Condition="$([MSBuild]::IsOSPlatform('OSX')) And !Exists('$(RtlSdrLibPath)')">
+    <Exec Command="sh &quot;$(MSBuildThisFileDirectory)../../native/rtlsdr/build.sh&quot;" />
+  </Target>
+  <ItemGroup Condition="'$(RtlSdrLibPath)' != ''">
+    <None Include="$(RtlSdrLibPath)" Link="$(RtlSdrLibName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(RtlSdrLibPath)') Or $([MSBuild]::IsOSPlatform('OSX'))" />
   </ItemGroup>
   <!-- The AMBE speech decoders for DMR, NXDN and D-STAR (mbelib, native/ambe). Optional: AMBE+2 is patented until
        2028, so a build can leave it out with -p:IncludeAmbe=false; those calls are then shown, not heard. -->

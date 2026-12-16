@@ -23,7 +23,7 @@ mkdir -p "$app"
 
 echo "== native libraries"
 gcc --version | head -1
-for lib in audio digital encode $([ "$ambe" = true ] && echo ambe); do
+for lib in audio digital encode rtlsdr $([ "$ambe" = true ] && echo ambe); do
   sh "native/$lib/build.sh"
 done
 
@@ -38,13 +38,13 @@ rm -rf "src/SimpleScanner/obj/Release/net10.0/$rid" "src/SimpleScanner/bin/Relea
 dotnet publish src/SimpleScanner/SimpleScanner.csproj -c Release -r "$rid" --self-contained true \
   -p:DebugType=none -p:DebugSymbols=false -p:UseAppHost=true -p:IncludeAmbe="$ambe" -o "$app"
 find "$app" -name '*.pdb' -delete
-for f in SimpleScanner.exe ss_audio.dll ss_digital.dll ss_encode.dll $([ "$ambe" = true ] && echo ss_ambe.dll) LICENSE THIRD-PARTY-NOTICES.txt; do
+for f in SimpleScanner.exe ss_audio.dll ss_digital.dll ss_encode.dll rtlsdr.dll $([ "$ambe" = true ] && echo ss_ambe.dll) LICENSE THIRD-PARTY-NOTICES.txt; do
   [ -f "$app/$f" ] || { echo "$f is missing from the program folder" >&2; exit 1; }
 done
 
 # What each C library needs from Windows: only system DLLs, nothing from MinGW.
 if command -v objdump > /dev/null; then
-  for dll in "$app"/ss_*.dll; do
+  for dll in "$app"/ss_*.dll "$app"/rtlsdr.dll; do
     deps=$(objdump -p "$dll" | sed -n 's/^\s*DLL Name: //p' | tr '\n' ' ')
     echo "$(basename "$dll"): $deps"
     if echo "$deps" | grep -qiE 'libgcc|libwinpthread|libstdc'; then echo "$dll needs a MinGW DLL" >&2; exit 1; fi

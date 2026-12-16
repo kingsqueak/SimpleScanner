@@ -1,6 +1,6 @@
 # SimpleScanner
 
-A desktop communications scanner for the SDRplay RSP series of receivers, for Windows, macOS and Linux
+A desktop communications scanner for SDRplay RSP receivers and RTL-SDR dongles, for Windows, macOS and Linux
 (.NET 10, Avalonia). Early days: an analogue receiver with a fast scan, the first five
 digital voice modes, tone squelch, several radios at once, and P25 trunked systems (Phase 1 and Phase 2).
 
@@ -61,6 +61,7 @@ talkgroups and the recent calls with what became of each.
   for players such as VLC
 - Feeds to a server: send any radio to an Icecast server or to your Broadcastify feed (Broadcastify's
   16 kbps format fixed for you), with titles, reconnecting by itself
+- RTL-SDR dongles, alone or beside an RSP, from 0.8.0 (see "RTL-SDR dongles" below)
 - Several radios at once, each with its own display, groups and scan (see "Several radios" below)
 - Multi Monitor: a scan that finds several active channels within one tuning of the radio plays
   up to four at once, each from its own place between the speakers (see "Multi Monitor" below)
@@ -164,7 +165,7 @@ to a ticked talkgroup, and comes back after it.
 
 ### Several radios
 
-With more than one RSP plugged in, the scanner can run them together. On the Radio tab, choose a
+With more than one radio plugged in (RSPs, RTL-SDR dongles or both), the scanner can run them together. On the Radio tab, choose a
 radio in the Receiver box and switch on "Use at start" for each one wanted; they are started at the next launch.
 Each radio, the first included, runs in a helper process of its own, started and ended by the
 program (the SDRplay API gives a process one radio, and a radio whose USB link jams is restarted in
@@ -191,6 +192,19 @@ a fresh helper, with its scan or trunk mode; switched off meanwhile, it stays of
 With one radio the window is as it was, with the one large display. Another radio plugged in but not
 in use can be taken in its place at once: choose it in the Receiver box on the Radio tab and press
 "Change over to this radio now".
+
+### RTL-SDR dongles
+
+From 0.8.0 an RTL-SDR dongle works as an RSP does: it scans, searches, hunts, decodes and follows
+trunked systems, alone (the SDRplay API is then not needed) or beside an RSP. Its gain modes, AGCs,
+sample rate, tuner filter, HF reception and correction are on the Radio tab.
+
+- It watches about 2 MHz from one tuning against an RSP's 6.4, and retunes more slowly: over wide
+  ranges it scans at about a tenth of an RSPdx's speed. It does best on channels that lie close together.
+- **macOS**: nothing to install. **Windows**: give the dongle the WinUSB driver once, with
+  [Zadig](https://zadig.akeo.ie). **Linux**: the packages install librtlsdr with them.
+- Tried with a Nooelec NESDR SMArt v5 (R820T tuner) beside an RSPdx, on macOS. Reports on other
+  dongles, and on Windows and Linux, are welcome. A dongle's bias T is never switched on.
 
 ### The RSPduo
 
@@ -266,16 +280,17 @@ lives in the same library, so a build without the library has no D-STAR speech e
 
 ## What you need
 
-- An SDRplay RSPdx or RSPdx-R2 (other single-tuner RSPs stream too). Several can be used at once;
+- An SDRplay RSP or an RTL-SDR dongle. Among RSPs: an RSPdx or RSPdx-R2 (other single-tuner RSPs stream too). Several can be used at once;
   an RSPdx and an RSP1 together are what has been tried
 - The RSPduo works as one receiver (single-tuner mode) with its three inputs, from 0.6.0. Not yet
   tried on a real RSPduo: owners' reports are wanted (see [The RSPduo](#the-rspduo))
-- The SDRplay API 3.x, from <https://www.sdrplay.com/api/>. It is not included.
+- For an RSP, the SDRplay API 3.x, from <https://www.sdrplay.com/api/>. It is not included. For a dongle, see
+  [RTL-SDR dongles](#rtl-sdr-dongles).
 
 ## Installing
 
 The packages are on the [Releases](https://github.com/kingsqueak/SimpleScanner/releases) page.
-Install the SDRplay API first, on every system.
+For an RSP, install the SDRplay API first, on every system.
 
 - **macOS 14 or later**: `SimpleScanner-<version>-arm64.dmg` for Apple silicon, `-x64.dmg` for an
   Intel Mac. Drag SimpleScanner to Applications. It is not notarized by Apple: the first time,
@@ -306,7 +321,8 @@ The native libraries are built by the first `dotnet build` on macOS and Linux (o
 Apple silicon and Intel; on Windows `scripts/make-windows.sh` builds them with MinGW's gcc); they
 need a C compiler (gcc or clang): audio output (`native/audio`, miniaudio behind a small C shim),
 digital voice (`native/digital`, P25, DMR, NXDN and D-STAR), the MP3 encoder for the streams
-(`native/encode`, LAME) and the AMBE+2 decoder (`native/ambe`). After
+(`native/encode`, LAME), the AMBE+2 decoder (`native/ambe`) and, on macOS and Windows, librtlsdr with
+libusb (`native/rtlsdr`; on Linux install the system's, `librtlsdr2` or `librtlsdr0`). After
 changing C code, run that library's `build.sh` again. The packages are built by the Packages
 workflow (`.github/workflows/packages.yml`), run by hand.
 
@@ -326,8 +342,9 @@ License, version 3 or (at your option) any later version: GPL-3.0-or-later, see 
 It includes miniaudio (`native/audio/miniaudio.h`, public domain or MIT-0, its authors' choice);
 a part of RadioFoundry for the digital voice receivers (`native/digital/radiofoundry`, MIT, with an
 IMBE dequantizer from mbelib, ISC); a voice bit table from DSD in the D-STAR receiver (ISC); the
-mbelib AMBE decoders (`native/ambe/mbelib`, ISC); and the LAME MP3 encoder (`native/encode/lame`,
-LGPL-2). The app is built on Avalonia, SkiaSharp,
+mbelib AMBE decoders (`native/ambe/mbelib`, ISC); the LAME MP3 encoder (`native/encode/lame`,
+LGPL-2); and librtlsdr (`native/rtlsdr/rtl-sdr`, GPL-2.0-or-later) with libusb (`native/rtlsdr/libusb`,
+LGPL-2.1-or-later). The app is built on Avalonia, SkiaSharp,
 CommunityToolkit.Mvvm and Microsoft.Data.Sqlite with SQLite, and uses the Inter typeface. Their
 notices ship with the app in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 

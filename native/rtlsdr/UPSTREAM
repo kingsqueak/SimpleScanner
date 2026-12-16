@@ -1,0 +1,8 @@
+rtl-sdr/  osmocom rtl-sdr, tag v2.0.3, commit 797f8143266d983c56d8f35d2d442527529dd8a5
+          https://gitea.osmocom.org/sdr/rtl-sdr
+          The library only (librtlsdr.c, the five tuner drivers and their headers), unchanged.
+libusb/   libusb 1.0.30, from libusb-1.0.30.tar.bz2
+          https://github.com/libusb/libusb/releases/tag/v1.0.30
+          SHA-256 fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
+          The library only, for macOS and Windows, unchanged.
+config.h  SimpleScanner's, in place of the one libusb's configure would write.

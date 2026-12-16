@@ -4,6 +4,7 @@
 # Build the Linux packages of SimpleScanner for this machine's architecture (x86-64 or arm64, the
 # latter for a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS). Self-contained: no .NET install is
 # needed. The SDRplay API is not included: it comes from SDRplay's own installer (sdrplay.com/api).
+# librtlsdr, for RTL-SDR dongles, is the system's: every package depends on it, so it is installed with this one.
 # Run on Ubuntu or Debian; the .rpm and Arch packages need fpm (gem install fpm) and are skipped without it.
 #
 # NO_AMBE=1 leaves the AMBE speech decoders out (see the README).
@@ -77,13 +78,13 @@ cat > "$STAGE/usr/share/applications/simplescanner.desktop" << 'EOF'
 Type=Application
 Name=SimpleScanner
 GenericName=Communications scanner
-Comment=A communications scanner for SDRplay RSP receivers
+Comment=A communications scanner for SDRplay RSP receivers and RTL-SDR dongles
 Exec=simplescanner
 Icon=simplescanner
 Terminal=false
 Categories=HamRadio;Network;AudioVideo;
 StartupWMClass=SimpleScanner
-Keywords=scanner;sdr;sdrplay;rsp;p25;dmr;radio;
+Keywords=scanner;sdr;sdrplay;rsp;rtl-sdr;p25;dmr;radio;
 EOF
 
 cat > "$STAGE/usr/share/doc/simplescanner/copyright" << 'EOF'
@@ -132,14 +133,14 @@ Section: hamradio
 Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${SIZE}
-Depends: libc6, libstdc++6, libgcc-s1, zlib1g, libssl3t64 | libssl3, libasound2t64 | libasound2, libx11-6, libice6, libsm6, libfontconfig1
+Depends: libc6, libstdc++6, libgcc-s1, zlib1g, libssl3t64 | libssl3, libasound2t64 | libasound2, libx11-6, libice6, libsm6, libfontconfig1, librtlsdr2 | librtlsdr0
 Recommends: pulseaudio-utils | pipewire-bin | alsa-utils
 Maintainer: KC2RGW Chris <2788495+kingsqueak@users.noreply.github.com>
 Homepage: https://github.com/kingsqueak/SimpleScanner
-Description: Communications scanner for SDRplay RSP receivers
+Description: Communications scanner for SDRplay RSP and RTL-SDR receivers
  Scans stored channels in groups, searches ranges, decodes P25, DMR, NXDN,
- D-STAR and System Fusion voice, and runs several RSP radios at once.
- Needs the SDRplay API (sdrplay.com/api), installed separately.
+ D-STAR and System Fusion voice, and runs several radios at once.
+ An SDRplay RSP needs the SDRplay API (sdrplay.com/api), installed separately.
 EOF
 
 dpkg-deb --root-owner-group -Zxz --build "$STAGE" "dist/simplescanner_${VERSION}-1_${ARCH}.deb"
@@ -150,11 +151,12 @@ if command -v fpm > /dev/null; then
     fpm -s dir -C "$STAGE" -n simplescanner -v "$VERSION" --iteration 1 -a "$LINUX_ARCH" \
         --license GPL-3.0-or-later --url https://github.com/kingsqueak/SimpleScanner \
         --maintainer "KC2RGW Chris <2788495+kingsqueak@users.noreply.github.com>" \
-        --description "Communications scanner for SDRplay RSP receivers" "$@" usr
+        --description "Communications scanner for SDRplay RSP and RTL-SDR receivers" "$@" usr
   }
-  fpm_common -t rpm -p "dist/simplescanner-${VERSION}-1.${LINUX_ARCH}.rpm" \
+  # librtlsdr by the library's own name, which is the same whatever a distribution calls its package.
+  fpm_common -t rpm --rpm-tag 'Requires: (librtlsdr.so.2()(64bit) or librtlsdr.so.0()(64bit))' -p "dist/simplescanner-${VERSION}-1.${LINUX_ARCH}.rpm" \
       -d glibc -d libstdc++ -d libgcc -d zlib -d openssl-libs -d alsa-lib -d libX11 -d libICE -d libSM -d fontconfig
   fpm_common -t pacman -p "dist/simplescanner-${VERSION}-1-${LINUX_ARCH}.pkg.tar.zst" \
-      -d glibc -d gcc-libs -d zlib -d openssl -d alsa-lib -d libx11 -d libice -d libsm -d fontconfig
+      -d glibc -d gcc-libs -d zlib -d openssl -d alsa-lib -d libx11 -d libice -d libsm -d fontconfig -d rtl-sdr
 fi
 ls -la dist/

@@ -11,8 +11,8 @@ public enum RtlTuner { Unknown = 0, E4000 = 1, Fc0012 = 2, Fc0013 = 3, Fc2580 = 
 /// <summary>
 /// librtlsdr (osmocom rtl-sdr 2.0.2 or later, which knows the RTL-SDR Blog V4), as its header
 /// <c>rtl-sdr.h</c> declares it. Ported from SimpleHPSDR's station engine. The packages for the Mac
-/// and Windows are to carry a copy built by the engine's CI; Linux uses the system's package
-/// (librtlsdr0 or librtlsdr2); Homebrew's and MacPorts' copies are found too. Loaded only when a
+/// and Windows carry a copy built from <c>native/rtlsdr</c>; on Linux they depend on the system's
+/// (librtlsdr2, librtlsdr0 or rtl-sdr). Loaded only when a
 /// search for radios finds the file.
 /// </summary>
 internal static unsafe partial class RtlSdrNative

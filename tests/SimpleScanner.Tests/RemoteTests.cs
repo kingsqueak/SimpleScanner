@@ -8,6 +8,7 @@ using SimpleScanner.Remote;
 namespace SimpleScanner.Tests;
 
 /// <summary>A receiver worked through the helper's messages: here both ends are in the test, joined by two pipes.</summary>
+[Collection(LogFile.Tests)]
 public class RemoteTests
 {
     private static bool Wait(Func<bool> condition, double seconds)
@@ -272,7 +273,8 @@ public class RemoteTests
             Assert.Equal(2, second.Source.GainStep);
             Assert.Equal(Mode.Am, second.Real.Mode);
             Assert.True(Wait(() => rx.ScanPasses >= 2 && rx.IsRunning && rx.Scanning, 5), "the window does not see the new helper");
-            Assert.Contains("running again in a new helper, scanning", File.ReadAllText(log));
+            // Written just after the scan is seen to run.
+            Assert.True(Wait(() => File.ReadAllText(log).Contains("running again in a new helper, scanning"), 5), "the log does not say so");
 
             // A second call for a new one within a minute is not answered: the window is told instead.
             Assert.True(Wait(() => hosts[1].Ask is not null, 2));
@@ -468,7 +470,8 @@ public class RemoteTests
             Assert.True(Wait(() => rx.IsRunning && rx.Scanning && rx.ScanPasses >= 2, 5), "the window does not see the new helper scanning");
             Assert.Equal(0, hosts.Started[0].Source.Refused);    // the click's own retune was refused too ("1 refused" in the log)
             Assert.Equal(0, second.Source.Refused);
-            Assert.Contains("running again in a new helper, scanning", File.ReadAllText(log));
+            // Written just after the scan is seen to run.
+            Assert.True(Wait(() => File.ReadAllText(log).Contains("running again in a new helper, scanning"), 5), "the log does not say so");
         }
         finally
         {
@@ -896,7 +899,7 @@ public class RemoteTests
             var ops = hosts.Sent[1].Ops();
             Assert.True(ops.IndexOf("startTrunk") > ops.IndexOf("start"), string.Join(", ", ops));
             Assert.True(Wait(() => rx.Trunk is not null && rx.IsRunning, 5), "the window does not see the new helper in trunk mode");
-            Assert.Contains("running again in a new helper, trunking", File.ReadAllText(log));
+            Assert.True(Wait(() => File.ReadAllText(log).Contains("running again in a new helper, trunking"), 5), "the log does not say so");
         }
         finally
         {

@@ -852,8 +852,8 @@ public sealed class RtlTcpSourceTests : IDisposable
         server.Stall = true;
         var src = Source(server);
         var starting = Task.Run(() => src.Start(Rate, 162_400_000));
-        Assert.True(WaitFor(() => server.Connections >= 1));
-        Thread.Sleep(1300);                      // past the first open's wait for samples
+        // Only the second open gets samples, however long the first took to give up.
+        Assert.True(WaitFor(() => server.Connections >= 2, 8000));
         server.Stall = false;
         Assert.True(starting.Wait(8000));
         Assert.True(src.IsRunning);

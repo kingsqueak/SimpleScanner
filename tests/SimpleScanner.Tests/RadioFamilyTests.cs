@@ -11,6 +11,7 @@ namespace SimpleScanner.Tests;
 
 /// <summary>Two kinds of radio, SDRplay's and RTL-SDR dongles: one list of radios, a helper of the right kind for each,
 /// each at its family's rate, and settings kept for both.</summary>
+[Collection(LogFile.Tests)]
 public class RadioFamilyTests
 {
     private static bool Wait(Func<bool> condition, double seconds)

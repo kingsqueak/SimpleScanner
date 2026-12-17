@@ -361,7 +361,7 @@ if (args.Length >= 1 && args[0] == "handover")
 
 if (args.Length >= 1 && args[0] == "helpers")
 {
-    // rsp-bench helpers [seconds] [squelch dB] radio=<a>:<from MHz>-<to MHz> radio=<b>:<from>-<to> ...
+    // rsp-bench helpers [seconds] [squelch dB] radio=<a>:<from MHz>-<to MHz> radio=<b>:<from>-<to> ... [silent] [multi] [tsql] [autosq]
     // Each radio in a helper program of its own (the app started with --radio-host), as the app runs a
     // second radio: each scans its range and plays what it stops on. Reports what the helpers say.
     var inv = System.Globalization.CultureInfo.InvariantCulture;
@@ -401,6 +401,10 @@ if (args.Length >= 1 && args[0] == "helpers")
             rx.SquelchDb = squelch;
             rx.Volume = args.Contains("silent") ? 0 : 0.3;
             rx.ScanSkipSeconds = 5;
+            // As the app sets them, when asked: multi (Multi Monitor), tsql (tone squelch), autosq (noise squelch).
+            if (args.Contains("multi")) rx.MultiMonitor = true;
+            if (args.Contains("tsql")) rx.ToneSquelch = true;
+            if (args.Contains("autosq")) rx.AutoSquelch = true;
             rxs.Add((rx, list, match.Model));
         }
         foreach (var (rx, _, name) in rxs)

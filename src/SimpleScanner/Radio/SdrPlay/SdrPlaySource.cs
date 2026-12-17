@@ -102,8 +102,14 @@ public sealed unsafe class SdrPlaySource : IIqSource
     // For a line in the log every ten minutes: how the retunes and other updates went (see RetuneStats).
     private readonly RetuneStats _stats = new(SlowGainCallMs);
     private long _statsSince;                       // Stopwatch ticks: the start of the time the next line covers
-    /// <summary>How often the retune line is written to the log.</summary>
-    internal TimeSpan StatsEvery { get; set; } = TimeSpan.FromMinutes(10);
+    // Updates stuck slow: restart the radio (see SlowUpdateWatch).
+    private readonly SlowUpdateWatch _slowWatch = new();
+    private long _slowWindowSince;                  // Stopwatch ticks: the start of the window being counted
+    /// <summary>How often the retune line is written to the log: ten minutes, or SIMPLESCANNER_RETUNE_STATS_SECONDS
+    /// (for watching a slowdown begin; the radio helpers inherit it from the app).</summary>
+    internal TimeSpan StatsEvery { get; set; } = TimeSpan.FromSeconds(
+        double.TryParse(Environment.GetEnvironmentVariable("SIMPLESCANNER_RETUNE_STATS_SECONDS"),
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double s) && s >= 1 ? s : 600);
     private double _gainDb, _lastRetuneMs, _tuneCallMs;
 
     /// <summary>
@@ -376,7 +382,9 @@ public sealed unsafe class SdrPlaySource : IIqSource
             _slowestCallMs = 0;
             _lastRetune = "none";
             _stats.Report(0);
-            _statsSince = _started;
+            _stats.TakeWindow();
+            _statsSince = _slowWindowSince = _started;
+            _slowWatch.Reset();
             Log($"started at {sampleRate / 1e6:0.##} MS/s, {centerHz / 1e6:0.####} MHz"
                 + (IsDuo ? $", {_antenna} (tuner {(_tuner == Native.TunerB ? 2 : 1)}, single-tuner mode)" : ""));
             _housekeeping = new Timer(_ => Housekeeping(), null, 100, 100);
@@ -962,6 +970,17 @@ public sealed unsafe class SdrPlaySource : IIqSource
             return;
         }
         if (_running && Stopwatch.GetElapsedTime(Volatile.Read(ref _statsSince)) >= StatsEvery) ReportStats();
+        if (_running && Stopwatch.GetElapsedTime(_slowWindowSince).TotalSeconds >= SlowUpdateWatch.WindowSeconds)
+        {
+            _slowWindowSince = Stopwatch.GetTimestamp();
+            var (calls, meanMs) = _stats.TakeWindow();
+            if (_slowWatch.Look(Stopwatch.GetElapsedTime(0).TotalSeconds, calls, meanMs)
+                && Interlocked.CompareExchange(ref _recovering, 1, 0) == 0)
+            {
+                ThreadPool.QueueUserWorkItem(_ => RestartWhenSlow(calls, meanMs));
+                return;
+            }
+        }
         if (!Monitor.TryEnter(_gate)) return;
         try
         {
@@ -1121,6 +1140,38 @@ public sealed unsafe class SdrPlaySource : IIqSource
             {
                 Serial = serial;
                 OnlyThisRadio = only;
+            }
+        }
+        catch { }
+        finally { Volatile.Write(ref _recovering, 0); }
+    }
+
+    // The service is stuck making every update slow (see SlowUpdateWatch): stop the radio and start it again where it
+    // was, as switching it off and on does. No replug: the radio itself is well.
+    private void RestartWhenSlow(long calls, double meanMs)
+    {
+        try
+        {
+            Log($"updates slow ({calls} in {SlowUpdateWatch.WindowSeconds:0} s, {meanMs:0} ms on average): restarting the radio");
+            StallTrace?.Invoke("updates slow: restarting");
+            double rate = SampleRate;
+            StopRadio();
+            Thread.Sleep(500);
+            try
+            {
+                if (!StartIfWanted(rate, CenterHz, once: HandOverStalls))
+                {
+                    Log("switched off meanwhile: not restarted");
+                    return;
+                }
+                Log("restarted after slow updates");
+                StallTrace?.Invoke("restarted after slow updates");
+            }
+            catch (Exception e)
+            {
+                Log($"restart after slow updates failed: {e.Message}");
+                if (HandingOver("would not restart after slow updates")) return;
+                Failed?.Invoke($"The {Radio?.Model ?? "radio"} would not restart. Switch it off and on again, or unplug it and plug it back in.");
             }
         }
         catch { }

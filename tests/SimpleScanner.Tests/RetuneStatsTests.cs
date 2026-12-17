@@ -31,7 +31,7 @@ public class RetuneStatsTests
         // Counted afresh: nothing sent since, no line.
         Assert.Null(stats.Report(10));
         stats.Other(1);
-        Assert.Equal("last 0.5 min: 0 retunes (0/s); 1 other updates, 1.0 ms on average, slowest 1 ms, 0 slow", stats.Report(0.5));
+        Assert.Equal("last 30 s: 0 retunes (0/s); 1 other updates, 1.0 ms on average, slowest 1 ms, 0 slow", stats.Report(0.5));
     }
 
     [Fact]
@@ -49,5 +49,70 @@ public class RetuneStatsTests
         stats.Retune(5, false, false, false);
         stats.TimedOut();
         Assert.Contains("; none confirmed, 1 never confirmed, 0 refused; no other updates", stats.Report(10));
+    }
+
+    [Fact]
+    public void TheWindowCountsEveryCallAndStartsAfresh()
+    {
+        var stats = new RetuneStats(30);
+        stats.Retune(10, false, false, false);
+        stats.Other(50);
+        stats.Retune(30, true, false, false);
+        Assert.Equal((3L, 30.0), stats.TakeWindow());
+        Assert.Equal((0L, 0.0), stats.TakeWindow());
+        // The ten-minute line is not touched by it.
+        Assert.StartsWith("last 10 min: 2 retunes", stats.Report(10));
+    }
+}
+
+/// <summary>When an RSP whose updates stay slow is restarted.</summary>
+public class SlowUpdateWatchTests
+{
+    [Fact]
+    public void TwoSlowWindowsInARowRestartIt()
+    {
+        var watch = new SlowUpdateWatch();
+        Assert.False(watch.Look(10, 40, 60));
+        Assert.True(watch.Look(20, 40, 60));
+    }
+
+    [Fact]
+    public void AHealthyScanIsLeftAlone()
+    {
+        // Healthy (2026-12-17): ~220 calls in ten seconds, 2-6 ms on average, the odd one slow.
+        var watch = new SlowUpdateWatch();
+        for (int k = 1; k <= 60; k++) Assert.False(watch.Look(k * 10, 220, k % 3 == 0 ? 7 : 3));
+    }
+
+    [Fact]
+    public void OneSlowWindowBetweenHealthyOnesIsNotEnough()
+    {
+        var watch = new SlowUpdateWatch();
+        Assert.False(watch.Look(10, 40, 60));
+        Assert.False(watch.Look(20, 200, 4));
+        Assert.False(watch.Look(30, 40, 60));
+        Assert.True(watch.Look(40, 40, 60));
+    }
+
+    [Fact]
+    public void AFewCallsSayNothing()
+    {
+        // Parked: a slow IF gain trim now and then is not the stuck state.
+        var watch = new SlowUpdateWatch();
+        for (int k = 1; k <= 10; k++) Assert.False(watch.Look(k * 10, SlowUpdateWatch.MinCalls - 1, 300));
+    }
+
+    [Fact]
+    public void NotMoreThanOnceAMinute()
+    {
+        var watch = new SlowUpdateWatch();
+        watch.Look(10, 40, 60);
+        Assert.True(watch.Look(20, 40, 60));
+        watch.Reset();                                   // the radio started again, and is still slow (the Mac still loaded)
+        Assert.False(watch.Look(30, 40, 60));
+        Assert.False(watch.Look(40, 40, 60));
+        Assert.False(watch.Look(50, 40, 60));
+        Assert.False(watch.Look(70, 40, 60));
+        Assert.True(watch.Look(80, 40, 60));             // a minute after the last
     }
 }

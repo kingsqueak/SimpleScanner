@@ -19,6 +19,8 @@ internal sealed class RetuneStats
     private readonly double _slowMs;
     private long _retunes, _slowWithGain, _slowWithoutGain, _rests, _confirmed, _timeouts, _refusals, _others, _slowOthers;
     private double _callSum, _callMax, _confirmSum, _confirmMax, _otherSum, _otherMax;
+    private long _windowCalls;                       // every update call since TakeWindow, for SlowUpdateWatch
+    private double _windowSum;
 
     /// <param name="slowMs">A call longer than this counts as slow.</param>
     public RetuneStats(double slowMs) => _slowMs = slowMs;
@@ -31,6 +33,8 @@ internal sealed class RetuneStats
         {
             _retunes++;
             _callSum += callMs;
+            _windowCalls++;
+            _windowSum += callMs;
             _callMax = Math.Max(_callMax, callMs);
             if (callMs > _slowMs)
             {
@@ -66,8 +70,22 @@ internal sealed class RetuneStats
         {
             _others++;
             _otherSum += callMs;
+            _windowCalls++;
+            _windowSum += callMs;
             _otherMax = Math.Max(_otherMax, callMs);
             if (callMs > _slowMs) _slowOthers++;
+        }
+    }
+
+    /// <summary>Every update call (retunes and others) since the last call of this, and their mean time; counted afresh.</summary>
+    public (long Calls, double MeanMs) TakeWindow()
+    {
+        lock (_lock)
+        {
+            var w = (_windowCalls, _windowCalls > 0 ? _windowSum / _windowCalls : 0);
+            _windowCalls = 0;
+            _windowSum = 0;
+            return w;
         }
     }
 
@@ -84,7 +102,8 @@ internal sealed class RetuneStats
             {
                 var c = CultureInfo.InvariantCulture;
                 var s = new StringBuilder();
-                s.Append(c, $"last {minutes:0.#} min: {_retunes} retunes ({_retunes / Math.Max(minutes * 60, 1e-9):0.#}/s)");
+                s.Append(minutes < 1 ? string.Create(c, $"last {minutes * 60:0} s") : string.Create(c, $"last {minutes:0.#} min"));
+                s.Append(c, $": {_retunes} retunes ({_retunes / Math.Max(minutes * 60, 1e-9):0.#}/s)");
                 if (_retunes > 0)
                 {
                     s.Append(c, $", call {_callSum / _retunes:0.0} ms on average, slowest {_callMax:0} ms");

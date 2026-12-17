@@ -99,6 +99,11 @@ public sealed unsafe class SdrPlaySource : IIqSource
     private long _started, _retunes, _timeouts, _refusals, _gainUpdates, _gainTrims, _lnaSteps, _slowGainCalls;
     private double _slowestCallMs;
     private string _lastRetune = "none";
+    // For a line in the log every ten minutes: how the retunes and other updates went (see RetuneStats).
+    private readonly RetuneStats _stats = new(SlowGainCallMs);
+    private long _statsSince;                       // Stopwatch ticks: the start of the time the next line covers
+    /// <summary>How often the retune line is written to the log.</summary>
+    internal TimeSpan StatsEvery { get; set; } = TimeSpan.FromMinutes(10);
     private double _gainDb, _lastRetuneMs, _tuneCallMs;
 
     /// <summary>
@@ -370,6 +375,8 @@ public sealed unsafe class SdrPlaySource : IIqSource
             _retunes = _timeouts = _refusals = _gainUpdates = _gainTrims = _lnaSteps = _slowGainCalls = 0;
             _slowestCallMs = 0;
             _lastRetune = "none";
+            _stats.Report(0);
+            _statsSince = _started;
             Log($"started at {sampleRate / 1e6:0.##} MS/s, {centerHz / 1e6:0.####} MHz"
                 + (IsDuo ? $", {_antenna} (tuner {(_tuner == Native.TunerB ? 2 : 1)}, single-tuner mode)" : ""));
             _housekeeping = new Timer(_ => Housekeeping(), null, 100, 100);
@@ -395,6 +402,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 _housekeeping = null;
             }
             timer?.Dispose();
+            ReportStats();
             // Uninit waits for the stream callback to return, so it is called outside _gate,
             // which the callback's listeners may want.
             var err = Native.Uninit(_device.Dev);
@@ -582,15 +590,18 @@ public sealed unsafe class SdrPlaySource : IIqSource
         var err = Native.UpdateDevice(_device.Dev, _tuner, reason, UpdateExt1.None);
         _tuneCallMs = Stopwatch.GetElapsedTime(callStart).TotalMilliseconds;
         _retunes++;
-        if ((reason & Update.TunerGr) != 0)
+        bool withGain = (reason & Update.TunerGr) != 0, rest = false;
+        if (withGain)
         {
             _gainUpdates++;
             if (_tuneCallMs > SlowGainCallMs)
             {
                 _slowGainCalls++;
+                rest = RestAfterSlowGainMs > 0;
                 Volatile.Write(ref _tuneRestUntil, Stopwatch.GetTimestamp() + (long)(RestAfterSlowGainMs / 1000 * Stopwatch.Frequency));
             }
         }
+        _stats.Retune(_tuneCallMs, withGain, rest, err != Err.Success);
         _slowestCallMs = Math.Max(_slowestCallMs, _tuneCallMs);
         _lastRetune = $"{centerHz / 1e6:0.###} MHz, call {_tuneCallMs:0} ms";
         if (err != Err.Success)
@@ -765,7 +776,9 @@ public sealed unsafe class SdrPlaySource : IIqSource
     /// </summary>
     private Err Send(Update reason, UpdateExt1 ext, string what)
     {
+        long start = Stopwatch.GetTimestamp();
         var err = Native.UpdateDevice(_device.Dev, _tuner, reason, ext);
+        _stats.Other(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         if (err != Err.Success && _refused.Add(what))
             Log($"the API refused a change of {what} (update 0x{(uint)reason:x8}, ext 0x{(uint)ext:x8}): {Native.ErrorText(err)}");
         return err;
@@ -928,6 +941,15 @@ public sealed unsafe class SdrPlaySource : IIqSource
             Ch->TunerParams.Gain.LnaState = (byte)_activeStep;
     }
 
+    // The retune line for the log, about the time since the last one. Outside _gate: a slow update may hold it.
+    private void ReportStats()
+    {
+        long now = Stopwatch.GetTimestamp();
+        long since = Interlocked.Exchange(ref _statsSince, now);
+        if (since == 0) return;
+        if (_stats.Report(Stopwatch.GetElapsedTime(since, now).TotalMinutes) is string line) Log(line);
+    }
+
     // Ten times a second: acknowledge overload reports (the API stops reporting until we do),
     // run the automatic LNA, and give up waiting for a retune the radio never confirmed.
     private void Housekeeping()
@@ -939,6 +961,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
             ThreadPool.QueueUserWorkItem(_ => Recover(Trouble.Stalled));
             return;
         }
+        if (_running && Stopwatch.GetElapsedTime(Volatile.Read(ref _statsSince)) >= StatsEvery) ReportStats();
         if (!Monitor.TryEnter(_gate)) return;
         try
         {
@@ -955,6 +978,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
             {
                 _lastRetuneMs = RetuneTimeoutMs;
                 _timeouts++;
+                _stats.TimedOut();
                 _lastRetune += ", never confirmed";
                 RetuneTrace?.Invoke(CenterHz, _tuneCallMs, RetuneTimeoutMs, "TIMEOUT");
             }
@@ -1179,6 +1203,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
             // not from it either.
             if (!ConfirmIfLatest(Volatile.Read(ref _sentSeq))) return;
             _lastRetuneMs = Stopwatch.GetElapsedTime(_retuneStart).TotalMilliseconds;
+            _stats.Confirmed(_lastRetuneMs);
             RetuneTrace?.Invoke(CenterHz, _tuneCallMs, _lastRetuneMs, "ok");
         }
         if (_i.Length < n)

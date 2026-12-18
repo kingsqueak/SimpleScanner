@@ -21,7 +21,8 @@ namespace SimpleScanner.Radio.Rtl;
 /// steps, as the RSP's IF gain is) and set with the frequency, before it. It is learned from the samples taken
 /// there, when the scan leaves, and by the slow loop while it stays.</item>
 /// <item>Every control librtlsdr offers for receiving: tuner gain, the tuner's own AGC, the RTL2832's digital
-/// AGC, the tuner filter, direct sampling for HF, offset tuning, ppm. No bias T: never switched on.</item>
+/// AGC, the tuner filter, direct sampling for HF, offset tuning, ppm, and the bias T (off unless switched on for that
+/// very dongle, and switched off again when it is closed).</item>
 /// <item>An open that finds the dongle gone (it resets itself when first opened after plugging in) or gives no
 /// samples is closed and made again once the dongle is back on the bus.</item>
 /// </list>
@@ -123,7 +124,7 @@ public abstract class RtlSourceBase : IIqSource
     private RtlTuner _tuner = RtlTuner.Unknown;
     private volatile bool _upconverts;
     private volatile int _gainStep, _activeStep;
-    private volatile bool _autoGain = true, _tunerAgc, _digitalAgc, _offsetTuning;
+    private volatile bool _autoGain = true, _tunerAgc, _digitalAgc, _offsetTuning, _biasT;
     private double _ppm, _bandwidthHz;
     private string _hfMode = HfAutomatic;
     private volatile int _direct;                       // 0 the tuner, 1 the I branch, 2 the Q branch
@@ -192,6 +193,11 @@ public abstract class RtlSourceBase : IIqSource
     /// <summary>The tuner's filter in Hz, 0 for the one librtlsdr picks from the rate.</summary>
     protected virtual void DeviceSetBandwidth(uint hz) { }
     protected virtual void DeviceSetOffsetTuning(bool on) { }
+    /// <summary>Whether the tuner locked at the last tuning; true where that is not known. A tuning without a lock is no
+    /// error to librtlsdr, but nothing on the frequency is heard.</summary>
+    protected virtual bool DeviceLocked() => true;
+    /// <summary>DC on the antenna socket. librtlsdr cannot tell whether the dongle has the parts for it.</summary>
+    protected virtual void DeviceSetBiasTee(bool on) { }
     /// <summary>Start delivering bytes to <see cref="OnRawBytes"/> on a thread of the transport's own.</summary>
     protected abstract void DeviceStartStream();
     /// <summary>Stop the stream; on return <see cref="OnRawBytes"/> is no longer called.</summary>
@@ -404,6 +410,14 @@ public abstract class RtlSourceBase : IIqSource
             ApplyGainLocked();
             ApplyFilterLocked();
             DeviceSetRtlAgc(_digitalAgc);
+            // DC only on the dongle it was switched on for, never on another opened because that one is not there.
+            if (_biasT && Serial is { } wanted && wanted != opened.Radio.Serial)
+            {
+                _biasT = false;
+                RadioLog.Write($"rtl: the bias T was on for {wanted}; off for {opened.Radio.Serial}, opened in its place");
+            }
+            // Always, off too: it stays on in a dongle whose last program ended without switching it off.
+            DeviceSetBiasTee(_biasT);
             double reach = Math.Min(hz, TunerMaxHz);
             DeviceSetCenter((uint)reach);
             _appliedHz = reach;
@@ -426,6 +440,8 @@ public abstract class RtlSourceBase : IIqSource
     // Under _ctl.
     private void CloseQuietly()
     {
+        // The dongle would keep the DC on for as long as it has power.
+        try { if (_open && _biasT) DeviceSetBiasTee(false); } catch (Exception ex) { RadioLog.Write($"rtl: switching the bias T off: {ex.Message}"); }
         try { DeviceStopStream(); } catch (Exception ex) { RadioLog.Write($"rtl: stopping the stream: {ex.Message}"); }
         try { if (_open) CloseDevice(); } catch (Exception ex) { RadioLog.Write($"rtl: closing: {ex.Message}"); }
         _open = false;
@@ -503,9 +519,22 @@ public abstract class RtlSourceBase : IIqSource
 
     public IReadOnlyList<string> Antennas => ["Antenna"];
     public string Antenna { get => "Antenna"; set { } }
-    // RTL-SDR Blog's dongles have one, but it stays off (Chris, 2026-12-15): DC on an antenna that is not made for it.
-    public bool HasBiasT => false;
-    public bool BiasT { get => false; set { } }
+    /// <summary>Offered on every dongle: some have the parts for it (RTL-SDR Blog's, some of Nooelec's) and nothing tells which.</summary>
+    public bool HasBiasT => true;
+    /// <summary>DC on the antenna socket. It belongs to the dongle it was set for: where another is opened in its place it is off.</summary>
+    public bool BiasT
+    {
+        get => _biasT;
+        set
+        {
+            lock (_ctl)
+            {
+                if (_biasT == value) return;
+                _biasT = value;
+                if (_open) Try(() => DeviceSetBiasTee(value), "the bias T");
+            }
+        }
+    }
     public bool HasFmNotch => false;
     public bool FmNotch { get => false; set { } }
 
@@ -552,6 +581,12 @@ public abstract class RtlSourceBase : IIqSource
             lock (_ctl)
             {
                 int step = Math.Clamp(value, 0, Math.Max(0, _gains.Length - 1));
+                // In the log beside the rest: a user's "it started again when I moved the gain" can then be found there.
+                if (_running && step != _gainStep && Stopwatch.GetElapsedTime(_gainSaid) > TimeSpan.FromSeconds(1))
+                {
+                    _gainSaid = Stopwatch.GetTimestamp();
+                    RadioLog.Write($"rtl: gain moved by hand; {_tuneFailures} tunings failed in a row before it, {SamplesFromRadio - _statsPairs} pairs and {_statsTunes} retunes in the {Stopwatch.GetElapsedTime(_statsSince).TotalSeconds:0.0} s before");
+                }
                 _gainStep = step;
                 if (!_autoGain || _activeStep < step) _activeStep = step;
                 ForgetLevel();
@@ -737,6 +772,7 @@ public abstract class RtlSourceBase : IIqSource
         long start = _pairs, end = start + pairs;
         Volatile.Write(ref _pairs, end);
         _clock.Arrived(end, arrived);
+        SayIfTuningHangs(arrived);
         RawTap?.Invoke(start, raw[..(2 * pairs)]);
         long clean = Volatile.Read(ref _cleanFrom);
         if (end <= clean) return;                                    // before the last retune or setup: dropped
@@ -795,6 +831,20 @@ public abstract class RtlSourceBase : IIqSource
         catch (Exception ex) { RadioLog.Write($"rtl: the samples handler threw: {ex.Message}"); }
     }
 
+    // A tuning call that does not return holds up the thread that would say so; the samples go on coming here.
+    private bool _saidHangs;                            // on the transport's stream thread only
+    private void SayIfTuningHangs(long now)
+    {
+        if (Volatile.Read(ref _cleanFrom) != long.MaxValue) { _saidHangs = false; return; }
+        if (_saidHangs || !_running) return;
+        double waited;
+        lock (_tuneGate) waited = (double)(now - _retuneStart) / Stopwatch.Frequency;
+        if (waited < HangsAfter.TotalSeconds) return;
+        _saidHangs = true;
+        RadioLog.Write($"rtl: {Description}: a tuning has not been carried out for {waited:0.#} s, though samples are coming");
+    }
+    internal static readonly TimeSpan HangsAfter = TimeSpan.FromSeconds(2);
+
     /// <summary>The transport's stream ended without being asked to (unplugged, connection closed).</summary>
     protected void OnStreamEnded(string why) => _streamEnded = why;
 
@@ -826,18 +876,40 @@ public abstract class RtlSourceBase : IIqSource
     private void ControlLoop()
     {
         var handles = new WaitHandle[] { _stopSignal.WaitHandle, _wake };
+        // A start by the user begins afresh: what the run before counted says nothing about this one.
+        _tuneFailures = 0;
+        _stops.Clear();
+        _statsTunes = _statsFailed = _statsUnlocked = 0;
+        _statsMs = _statsSlowest = 0;
+        _statsLines = 0;
+        _statsSince = Stopwatch.GetTimestamp();
+        _statsPairs = SamplesFromRadio;
         long nextReading = Stopwatch.GetTimestamp() + Ticks(Reading);
         while (true)
         {
             long wait = Math.Max(0, nextReading - Stopwatch.GetTimestamp());
-            if (WaitHandle.WaitAny(handles, TimeSpan.FromSeconds((double)wait / Stopwatch.Frequency)) == 0) return;
+            if (WaitHandle.WaitAny(handles, TimeSpan.FromSeconds((double)wait / Stopwatch.Frequency)) == 0)
+            {
+                WriteStats(last: true);
+                return;
+            }
 
             string? why = _streamEnded;
             long quiet = Stopwatch.GetTimestamp() - Volatile.Read(ref _lastBytesTicks);
             if (why is null && quiet > Ticks(StallAfter)) why = "no samples for three seconds";
+            // Its samples come but it takes no tuning: a scan would go on in silence, and look as if nothing were on the air.
+            if (why is null && _tuneFailures >= MostTuneFailures && Stopwatch.GetElapsedTime(_failingSince) > FailingFor)
+                why = $"it refused {_tuneFailures} tunings in a row, the last with: {_tuneTrouble}";
+            WriteStats(last: false);
             if (why is not null)
             {
+                if (StoppedTooOften())
+                {
+                    GiveUp($"The RTL-SDR keeps stopping ({why}). It was started again {MostStops} times.", why);
+                    return;
+                }
                 if (!Recover(why)) return;
+                _tuneFailures = 0;
                 nextReading = Stopwatch.GetTimestamp() + Ticks(Reading);
                 continue;
             }
@@ -871,7 +943,17 @@ public abstract class RtlSourceBase : IIqSource
             began = Volatile.Read(ref _pairs);
             // Above the tuner's range it stays where it is, and is silent as after a failed tuning. Said in the log once.
             ok = hz <= TunerMaxHz;
-            if (ok) ok = RetuneLocked(hz);
+            if (ok)
+            {
+                long call = Stopwatch.GetTimestamp();
+                ok = RetuneLocked(hz);
+                double ms = Stopwatch.GetElapsedTime(call).TotalMilliseconds;
+                _statsTunes++;
+                if (!ok) _statsFailed++;
+                else if (_direct == 0 && !DeviceLocked()) _statsUnlocked++;
+                _statsMs += ms;
+                _statsSlowest = Math.Max(_statsSlowest, ms);
+            }
             else if (!_saidTooHigh)
             {
                 _saidTooHigh = true;
@@ -903,8 +985,54 @@ public abstract class RtlSourceBase : IIqSource
         RetuneTrace?.Invoke(hz, began, now, clean, ok);
     }
 
-    private int _tuneFailures;
+    // ---- on the control thread only ----
+    private int _tuneFailures;                          // in a row
+    private long _failingSince;
+    private string _tuneTrouble = "";
     private bool _saidTooHigh;
+    private readonly Queue<long> _stops = [];           // when it last had to be started again
+    private long _statsSince, _statsPairs, _statsTunes, _statsFailed, _statsUnlocked;
+    private double _statsMs, _statsSlowest;
+    private int _statsLines;
+    private long _gainSaid;                             // under _ctl
+
+    /// <summary>This many tunings refused in a row, over at least <see cref="FailingFor"/>, and the dongle is started again.</summary>
+    internal const int MostTuneFailures = 20;
+    protected virtual TimeSpan FailingFor => TimeSpan.FromSeconds(3);
+    /// <summary>Started again this often within <see cref="StopsWithin"/>, the next stop is the end: said, not tried for ever.</summary>
+    internal const int MostStops = 4;
+    private static readonly TimeSpan StopsWithin = TimeSpan.FromMinutes(2);
+
+    private bool StoppedTooOften()
+    {
+        while (_stops.TryPeek(out long first) && Stopwatch.GetElapsedTime(first) > StopsWithin) _stops.Dequeue();
+        if (_stops.Count >= MostStops) return true;
+        _stops.Enqueue(Stopwatch.GetTimestamp());
+        return false;
+    }
+
+    /// <summary>A line about how the dongle is doing is written each minute for the first ten, and as long as something is wrong; then every ten.</summary>
+    internal static double StatsEverySeconds(int lines, bool troubled) => lines < 10 || troubled ? 60 : 600;
+
+    // In the log a user can send in, and as the dongle is stopped.
+    private void WriteStats(bool last)
+    {
+        double seconds = Stopwatch.GetElapsedTime(_statsSince).TotalSeconds;
+        long pairs = SamplesFromRadio;
+        bool troubled = _statsFailed > 0 || _statsUnlocked > 0 || _statsSlowest > 1000 || pairs - _statsPairs < 0.95 * SampleRate * seconds;
+        if (seconds < (last ? 10 : StatsEverySeconds(_statsLines, troubled))) return;
+        RadioLog.Write($"rtl: {Description}: {StatsText(seconds, pairs - _statsPairs, SampleRate, _statsTunes, _statsFailed, _statsUnlocked, _statsMs, _statsSlowest, _tuneTrouble)}");
+        _statsLines++;
+        _statsSince = Stopwatch.GetTimestamp();
+        _statsPairs = pairs;
+        _statsTunes = _statsFailed = _statsUnlocked = 0;
+        _statsMs = _statsSlowest = 0;
+    }
+
+    internal static string StatsText(double seconds, long pairs, double rate, long tunes, long failed, long unlocked, double ms, double slowest, string trouble) =>
+        FormattableString.Invariant($"last {(seconds < 90 ? $"{seconds:0} s" : $"{seconds / 60:0} min")}: {100.0 * pairs / (rate * seconds):0.#}% of the samples due, {tunes} retunes")
+        + (tunes == 0 ? "" : FormattableString.Invariant($" ({tunes / seconds:0.#}/s), {ms / tunes:0.#} ms on average, slowest {slowest:0} ms, {failed} failed, {unlocked} without a lock"))
+        + (failed > 0 ? $" ({trouble})" : "");
 
     // Under _ctl. Learns the gain for where it was, picks the one for where it goes, and tunes.
     private bool RetuneLocked(double hz)
@@ -945,7 +1073,12 @@ public abstract class RtlSourceBase : IIqSource
         catch (Exception ex)
         {
             // Said once, then counted: a scan would otherwise fill the log.
-            if (_tuneFailures++ == 0) RadioLog.Write($"rtl: tuning to {hz / 1e6:0.####} MHz failed: {ex.Message}");
+            if (_tuneFailures++ == 0)
+            {
+                _failingSince = Stopwatch.GetTimestamp();
+                RadioLog.Write($"rtl: tuning to {hz / 1e6:0.####} MHz failed: {ex.Message}");
+            }
+            _tuneTrouble = ex.Message;
             return false;
         }
     }
@@ -1114,15 +1247,22 @@ public abstract class RtlSourceBase : IIqSource
             RadioLog.Write($"rtl: restarting failed: {last}");
             lock (_ctl) CloseQuietly();
         }
+        GiveUp($"The RTL-SDR stopped ({why}) and could not be started again: {last}", last);
+        return false;
+    }
+
+    // It will not run: closed, and said in the window.
+    private void GiveUp(string message, string last)
+    {
         lock (_ctl)
         {
-            if (!_running) return false;
+            if (!_running) return;
+            CloseQuietly();
             _running = false;
             _controlThread = null;
         }
         RadioLog.Write($"rtl: {Description} stopped: {last}");
-        try { Failed?.Invoke($"The RTL-SDR stopped ({why}) and could not be started again: {last}"); }
+        try { Failed?.Invoke(message); }
         catch (Exception ex) { RadioLog.Write($"rtl: the failure handler threw: {ex.Message}"); }
-        return false;
     }
 }

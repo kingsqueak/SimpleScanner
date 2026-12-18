@@ -133,6 +133,8 @@ internal static unsafe partial class RtlSdrNative
     [LibraryImport(Lib, EntryPoint = "rtlsdr_set_agc_mode")] public static partial int SetAgcMode(nint dev, int on);
     [LibraryImport(Lib, EntryPoint = "rtlsdr_set_center_freq")] public static partial int SetCenterFreq(nint dev, uint hz);
     /// <summary>The gain and the frequency in one call: an addition in native/rtlsdr. See <see cref="HasCenterAndGain"/>.</summary>
+    /// <summary>1 the tuner locked at the last tuning, 0 it did not, -1 not known. Only in the own library, as the next.</summary>
+    [LibraryImport(Lib, EntryPoint = "rtlsdr_get_tuner_lock")] public static partial int GetTunerLock(nint dev);
     [LibraryImport(Lib, EntryPoint = "rtlsdr_set_center_freq_and_gain")] public static partial int SetCenterFreqAndGain(nint dev, uint hz, int tenthsDb);
     /// <summary>Whether the librtlsdr loaded is SimpleScanner's own, with <see cref="SetCenterFreqAndGain"/>.</summary>
     public static bool HasCenterAndGain => OwnLibrary.Value;

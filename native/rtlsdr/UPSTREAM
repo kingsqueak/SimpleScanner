@@ -7,7 +7,9 @@ rtl-sdr/  osmocom rtl-sdr, tag v2.0.3, commit 797f8143266d983c56d8f35d2d44252752
             the R82xx gain call whose answer was not used, the LNA and mixer gain in one write, and the VCO fine tune
             taken from the last lock check (R820T, 2.4 MS/s: a retune 26 -> 14 ms, a gain change 19 -> 6 ms);
           - rtlsdr_set_center_freq_and_gain(), both in one go (new);
-          - a request the dongle stalls is made again, and an R82xx register whose write failed is not taken for written.
+          - a request the dongle stalls is made again, and an R82xx register whose write failed is not taken for written;
+            after a failed tuning none is, and the next sends them all (2026-12-18);
+          - rtlsdr_get_tuner_lock(): whether the tuner locked at the last tuning (new, 2026-12-18).
           The system's librtlsdr works too (Linux uses it), without these.
 libusb/   libusb 1.0.30, from libusb-1.0.30.tar.bz2
           https://github.com/libusb/libusb/releases/tag/v1.0.30

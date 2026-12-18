@@ -1279,8 +1279,12 @@ int r82xx_set_freq(struct r82xx_priv *priv, uint32_t freq)
 	}
 
 err:
-	if (rc < 0)
+	if (rc < 0) {
 		fprintf(stderr, "%s: failed=%d\n", __FUNCTION__, rc);
+		/* SimpleScanner: what the tuner holds is not known any more: every
+		 * register is sent again by the next call that sets it. */
+		priv->unsure = 0xffffffff;
+	}
 	return rc;
 }
 

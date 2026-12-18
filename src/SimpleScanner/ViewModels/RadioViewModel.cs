@@ -298,7 +298,7 @@ public sealed partial class RadioViewModel : ObservableObject
         ToneSquelch = settings.ToneSquelch;
         StereoOn = settings.Stereo;
         AutoGain = settings.AutoGain;
-        BiasT = settings.BiasT;
+        BiasT = Family == RadioFamily.Rtl ? settings.RtlBiasT : settings.BiasT;
         FmNotch = settings.FmNotch;
         Ppm = (decimal)Math.Clamp(double.IsFinite(settings.Ppm) ? settings.Ppm : 0, -MaxPpm, MaxPpm);
         GainStep = settings.GainStep;
@@ -368,7 +368,12 @@ public sealed partial class RadioViewModel : ObservableObject
         // A radio with one socket has no choice to keep: leave the one made on a radio that has.
         // Never a null: a list that loses its selection says null, and that would come back as the first socket.
         if (Antennas.Count > 1 && SelectedAntenna is { Length: > 0 } antenna) s.Antenna = antenna;
-        s.BiasT = BiasT;
+        // Not while the radio is being changed: the switch was put off for the new one, and the old one keeps its own.
+        if (!_biasTAside)
+        {
+            if (Family == RadioFamily.Rtl) (s.RtlBiasT, s.BiasT) = (BiasT, false);
+            else s.BiasT = BiasT;
+        }
         s.FmNotch = FmNotch;
         s.Ppm = (double)(Ppm ?? 0);
         s.TunerAgc = TunerAgc;
@@ -1042,6 +1047,7 @@ public sealed partial class RadioViewModel : ObservableObject
     partial void OnSelectedRadioChanged(RadioInfo? value)
     {
         if (_loading || IsHelper || value is null || value.Serial == _rx.Source.Serial && !IsOn) return;
+        if (value.Serial != Serial) SetBiasTAside();
         if (_rx is Remote.RemoteReceiver remote)
         {
             // A radio of another family is run by a helper of its kind, at that family's rate.
@@ -1112,7 +1118,7 @@ public sealed partial class RadioViewModel : ObservableObject
 
     // ---- what this radio has: the controls the Radio tab shows ------------------------------------------------
 
-    /// <summary>The radio is an RTL-SDR dongle. Its page has controls an RSP's has not, and not the RSP's LNA step, bias T and notch.</summary>
+    /// <summary>The radio is an RTL-SDR dongle. Its page has controls an RSP's has not, and not the RSP's LNA step and notch.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowLnaGain), nameof(ShowBiasRow), nameof(ShowNotchRow), nameof(ShowAntennaRow), nameof(GainUnknown))]
     private bool _isRtl;
@@ -1137,7 +1143,7 @@ public sealed partial class RadioViewModel : ObservableObject
     public bool HasSampleRates => SampleRateChoices.Count > 0;
     public bool HasBandwidths => BandwidthChoices.Count > 0;
     public bool HasHfModes => HfModes.Count > 1;
-    /// <summary>A dongle has neither bias T nor notch, and its page has no switch for them; an RSP's page always has, one that has not is dimmed.</summary>
+    /// <summary>A dongle has no notch, and its page no switch for it; an RSP's page always has both, one that has not is dimmed.</summary>
     /// <summary>A dongle's one socket is no choice, so it is not shown; an RSP's page keeps its row as it was.</summary>
     public bool ShowAntennaRow => !IsRtl || Antennas.Count > 1;
     public bool ShowBiasRow => !IsRtl || HasBiasT;
@@ -1262,12 +1268,14 @@ public sealed partial class RadioViewModel : ObservableObject
         var src = _rx.Source;
         var family = Family;
         IsRtl = family == RadioFamily.Rtl;
-        // An RSP's bias T and notch are known once it has been started; a dongle's never are there, started or not.
+        // An RSP's bias T and notch are known once it has been started. A dongle always has the switch and never a notch.
         if (IsRtl || IsOn)
         {
-            HasBiasT = src.HasBiasT;
+            HasBiasT = IsRtl || src.HasBiasT;
             HasFmNotch = src.HasFmNotch;
         }
+        // The source switches it off by itself where another dongle was opened than the one it was on for: shown as it is.
+        if (IsRtl && IsOn && !IsBusy && !_biasTAside && BiasT && !src.BiasT) BiasT = false;
         var db = src.GainStepsDb;
         if (!db.SequenceEqual(GainStepsDb))
         {
@@ -1309,9 +1317,10 @@ public sealed partial class RadioViewModel : ObservableObject
     /// What to say when the radio would not start. A start that found no radio at all (neither an RSP nor a dongle is
     /// listed) says so for both kinds, not for the SDRplay source's alone; every other message is the source's own.
     /// </summary>
-    internal static string NoRadioText(string message, bool anyRadioListed) =>
+    internal static string NoRadioText(string message, bool anyRadioListed, bool windows = false) =>
         !anyRadioListed && (message.Contains(NoSdrplayRadio, StringComparison.Ordinal) || message.Contains(NoRtlRadio, StringComparison.Ordinal))
             ? "No radio found: no SDRplay RSP and no RTL-SDR is plugged in. Check that it is plugged in and that no other program is using it."
+                + (windows ? " Windows shows an RTL-SDR only once it has the WinUSB driver: see RTL-SDR dongles in Help." : "")
             : message;
 
     private string StartFailure(string message)
@@ -1319,7 +1328,7 @@ public sealed partial class RadioViewModel : ObservableObject
         bool any;
         try { any = _rx.Source.Radios().Count > 0; }
         catch (InvalidOperationException) { any = false; }
-        return NoRadioText(message, any);
+        return NoRadioText(message, any, OperatingSystem.IsWindows());
     }
 
     /// <summary>Move the correction one step of <see cref="PpmStep"/> up (1) or down (-1), within the limits.</summary>
@@ -1344,9 +1353,28 @@ public sealed partial class RadioViewModel : ObservableObject
         Dirty = true;
     }
 
+    // The radio is being changed for another: the bias T is off until the new one's own settings are taken up.
+    private bool _biasTAside;
+
+    /// <summary>Another radio will be opened: DC meant for the one before must not reach it. See <see cref="TakeBiasT"/>.</summary>
+    public void SetBiasTAside()
+    {
+        BiasT = false;
+        _biasTAside = true;
+    }
+
+    /// <summary>The radio changed to is known: its own bias T setting, off when it has none (<paramref name="own"/> null).</summary>
+    public void TakeBiasT(RadioSettings? own)
+    {
+        if (!_biasTAside) return;
+        BiasT = own is not null && (Family == RadioFamily.Rtl ? own.RtlBiasT : own.BiasT);
+        _biasTAside = false;
+    }
+
     partial void OnBiasTChanged(bool value)
     {
         if (_loading) return;
+        _biasTAside = false;
         _rx.Source.BiasT = value;
         Dirty = true;
     }

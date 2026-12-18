@@ -205,7 +205,8 @@ sample rate, tuner filter, HF reception and correction are on the Radio tab.
 - **macOS**: nothing to install. **Windows**: give the dongle the WinUSB driver once, with
   [Zadig](https://zadig.akeo.ie). **Linux**: the packages install librtlsdr with them.
 - Tried with a Nooelec NESDR SMArt v5 (R820T tuner) beside an RSPdx, on macOS. Reports on other
-  dongles, and on Windows and Linux, are welcome. A dongle's bias T is never switched on.
+  dongles, and on Windows and Linux, are welcome.
+- The bias T, for dongles that have one, is a switch on the Radio tab, off until you switch it on.
 
 ### The RSPduo
 

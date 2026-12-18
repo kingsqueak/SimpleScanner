@@ -24,6 +24,7 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            RadioLog.Write($"SimpleScanner {AppInfo.FullVersion} started on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}");
             var store = AppFiles.OpenStore();
             FillLocations(store);
             var settings = Settings.Load();
@@ -78,7 +79,7 @@ public partial class App : Application
             {
                 // Is there a newer release? Asked of GitHub once, at start; a note beside the tabs if so.
                 _ = vm.CheckForUpdatesAtStartAsync();
-                if (inUse.Count == 0) await ChooseRadio(window, first, settings);
+                if (inUse.Count == 0) await ChooseRadio(window, first, vm.RadioList[0], settings);
                 vm.RefreshRadios();
                 // --start: switch the receivers on at launch.
                 if (start) await vm.StartAll();
@@ -132,7 +133,7 @@ public partial class App : Application
     /// yet), ask which to use. Otherwise nothing is shown: the last one is opened, or the source
     /// finds its own. The Receiver box in Settings changes it afterwards.
     /// </summary>
-    private static async Task ChooseRadio(Window owner, IReceiver receiver, Settings settings)
+    private static async Task ChooseRadio(Window owner, IReceiver receiver, RadioViewModel shown, Settings settings)
     {
         IReadOnlyList<RadioInfo> radios;
         try { radios = RadioCatalog.ListRadios(); }
@@ -141,6 +142,7 @@ public partial class App : Application
         var chooser = new RadioChooserWindow(radios, settings.RadioSerial);
         await chooser.ShowDialog(owner);
         if (chooser.Chosen is not { } radio) return;
+        if (radio.Serial != shown.Serial) shown.SetBiasTAside();
         // A radio of the other family is given a helper of its kind when it is switched on.
         if (receiver is Remote.RemoteReceiver remote) remote.Choose(radio);
         else receiver.Source.Serial = radio.Serial;

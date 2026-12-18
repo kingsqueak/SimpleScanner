@@ -22,10 +22,10 @@ public class RadioPageTests
         TunerBandwidths = [300_000, 500_000, 1_000_000], HfModes = ["Automatic", "Tuner", "Direct I", "Direct Q"], PpmStep = 1,
     };
 
-    private static RadioViewModel Make(FakeSource source)
+    private static RadioViewModel Make(FakeSource source, RadioSettings? kept = null)
     {
         var store = new MemoryStore(Path.Combine(Path.GetTempPath(), $"ss-page-{Guid.NewGuid():N}.db"));
-        return new RadioViewModel(new Receiver(source, playAudio: false, sampleRate: 2.4e6), new RadioSettings(), store, post: a => a());
+        return new RadioViewModel(new Receiver(source, playAudio: false, sampleRate: 2.4e6), kept ?? new RadioSettings(), store, post: a => a());
     }
 
     [Fact]
@@ -62,10 +62,53 @@ public class RadioPageTests
         Assert.True(vm.HasBandwidths);
         Assert.True(vm.HasHfModes);
         Assert.False(vm.HasOffsetTuning);        // an R820T has none
-        Assert.False(vm.ShowBiasRow);
+        Assert.True(vm.ShowBiasRow);             // before it has been started too, and off
+        Assert.True(vm.HasBiasT);
+        Assert.False(vm.BiasT);
         Assert.False(vm.ShowNotchRow);
         Assert.Equal(1m, vm.PpmStep);
         Assert.Equal("0", vm.PpmFormat);
+    }
+
+    // Before dongles had the switch, one could be saved with the bias T of the RSP used before it.
+    [Fact]
+    public void ADonglesBiasTIsItsOwnSettingAndOffByDefault()
+    {
+        var source = DongleSource();
+        var vm = Make(source, new RadioSettings { BiasT = true });
+        Assert.False(vm.BiasT);
+        Assert.False(source.BiasT);
+        vm.BiasT = true;
+        Assert.True(source.BiasT);
+        var kept = new RadioSettings { BiasT = true };
+        vm.WriteTo(kept);
+        Assert.True(kept.RtlBiasT);
+        Assert.False(kept.BiasT);
+        source = DongleSource();
+        Assert.True(Make(source, kept).BiasT);
+        Assert.True(source.BiasT);
+    }
+
+    [Fact]
+    public void TheBiasTIsNotCarriedToAnotherRadio()
+    {
+        var source = new FakeSource { Serial = "RSP" };
+        var vm = Make(source, new RadioSettings { BiasT = true });
+        Assert.True(source.BiasT);
+        vm.ChangeTo(Dongle);
+        Assert.False(vm.BiasT);
+        Assert.False(source.BiasT);
+        // The radio before keeps its own, whatever is saved while the change is under way.
+        var before = new RadioSettings { BiasT = true };
+        vm.WriteTo(before);
+        Assert.True(before.BiasT);
+        vm.TakeBiasT(null);                      // a radio not seen before
+        Assert.False(source.BiasT);
+        vm.SetBiasTAside();
+        vm.TakeBiasT(new RadioSettings { BiasT = true, RtlBiasT = true });
+        Assert.True(source.BiasT);
+        vm.TakeBiasT(null);                      // settled: left as it is
+        Assert.True(vm.BiasT);
     }
 
     [Fact]

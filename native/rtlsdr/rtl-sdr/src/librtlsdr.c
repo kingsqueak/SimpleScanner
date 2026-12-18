@@ -959,6 +959,14 @@ int rtlsdr_set_center_freq_and_gain(rtlsdr_dev_t *dev, uint32_t freq, int gain)
 	return r ? r : rg;
 }
 
+int rtlsdr_get_tuner_lock(rtlsdr_dev_t *dev)
+{
+	if (!dev || (dev->tuner_type != RTLSDR_TUNER_R820T && dev->tuner_type != RTLSDR_TUNER_R828D))
+		return -1;
+
+	return dev->r82xx_p.has_lock ? 1 : 0;
+}
+
 int rtlsdr_set_freq_correction(rtlsdr_dev_t *dev, int ppm)
 {
 	int r = 0;

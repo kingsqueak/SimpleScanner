@@ -97,14 +97,21 @@ bool ClipWatch::feed(const short *i, const short *q, size_t count, double rate)
             last_q_ = q[k];
             follows_ = true;
         }
-        for (; k < to; k++) {
-            const int a = i[k], b = q[k];
 
-            found += a >= clip || a <= -clip || b >= clip || b <= -clip || std::abs(a - last_i_) >= jump
-                     || std::abs(b - last_q_) >= jump;
-            last_i_ = a;
-            last_q_ = b;
+        /* Every sample comes through here, before the program gets it: no members in the loop, as
+           each access costs much under the thread sanitizer */
+        int last_i = last_i_, last_q = last_q_;
+
+        for (; k < to; k++) {
+            const int a = i[k], b = q[k], da = a - last_i, db = b - last_q;
+
+            if (a >= clip || a <= -clip || b >= clip || b <= -clip || da >= jump || da <= -jump || db >= jump || db <= -jump)
+                found++;
+            last_i = a;
+            last_q = b;
         }
+        last_i_ = last_i;
+        last_q_ = last_q;
         if (found) {
             any = true;
             clipped_slices_ += !slice_[at_];

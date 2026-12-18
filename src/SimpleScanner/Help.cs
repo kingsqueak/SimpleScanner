@@ -12,6 +12,9 @@ public static class AppInfo
 
     /// <summary>The version from the project file, as three numbers: 0.1.1.</summary>
     public static string Version { get; } = typeof(AppInfo).Assembly.GetName().Version?.ToString(3) ?? "";
+    /// <summary>With what a test build adds to it ("0.8.1-rtltest1"), for the log.</summary>
+    public static string FullVersion { get; } = System.Reflection.CustomAttributeExtensions
+        .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(AppInfo).Assembly)?.InformationalVersion.Split('+')[0] ?? Version;
 
     /// <summary>"SimpleScanner 0.1.1".</summary>
     public static string Title { get; } = Version.Length > 0 ? $"{Name} {Version}" : Name;

@@ -56,6 +56,9 @@ public sealed class RadioSettings
     public Radio.RadioFamily Family { get; set; }
     /// <summary>The sample rate chosen, for a family that offers a choice (see <see cref="Radio.RadioFamilies.SampleRates"/>); 0 is the family's own.</summary>
     public double SampleRate { get; set; }
+    /// <summary>An RTL-SDR's bias T. Not <see cref="BiasT"/>: before 0.8.2 a dongle had no switch for it, and could be saved with
+    /// the one of the RSP used before it. That must not put DC on its antenna.</summary>
+    public bool RtlBiasT { get; set; }
     /// <summary>The tuner sets its own gain (an RTL-SDR's tuner AGC).</summary>
     public bool TunerAgc { get; set; }
     /// <summary>The digital gain loop is on (an RTL-SDR's RTL AGC).</summary>

@@ -544,6 +544,8 @@ public sealed partial class MainViewModel : ObservableObject
     // the ticks belong to the radio: those of the one before are kept for it, and the new one's own are taken up.
     private void FollowSerial(RadioViewModel r)
     {
+        // Until it is done changing over, the serial number is still the one before.
+        if (!r.IsBusy && r.Serial is { Length: > 0 } open) r.TakeBiasT(_settings.Radios.GetValueOrDefault(open));
         if (r.Serial is not { Length: > 0 } now || _serials[r] == now) return;
         string? was = _serials[r];
         _serials[r] = now;

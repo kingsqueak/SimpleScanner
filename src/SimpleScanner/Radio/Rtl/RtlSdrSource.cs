@@ -23,7 +23,7 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
     /// <summary>About this long of samples in each transfer, within 2 to 8 KB (a multiple of 512 bytes, as libusb wants).</summary>
     internal static double BufferSeconds { get; set; } = 0.0017;
 
-    private const int ErrorNoDevice = -4, ErrorAccess = -3, ErrorBusy = -6, ErrorStall = -9;
+    private const int ErrorNoDevice = -4, ErrorAccess = -3, ErrorNotFound = -5, ErrorBusy = -6, ErrorNotSupported = -12;
 
     private nint _dev;
     private Thread? _reader;
@@ -73,7 +73,7 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
         {
             throw new InvalidOperationException("Could not start the receiver: librtlsdr is not installed.", ex);
         }
-        if (count == 0) throw new InvalidOperationException("Could not start the receiver: no RTL-SDR is plugged in.");
+        if (count == 0) throw new InvalidOperationException(NoneFound(OperatingSystem.IsWindows()));
 
         uint? index = null;
         int sameSerial = 0;
@@ -97,7 +97,7 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
         int r = RtlSdrNative.Open(&dev, index.Value);
         if (r == ErrorNoDevice) throw new NoDeviceException("librtlsdr found the dongle gone as it opened it (error -4).");
         if (r < 0 || dev == 0)
-            throw new InvalidOperationException(OpenFailure(r, OperatingSystem.IsLinux()));
+            throw new InvalidOperationException(OpenFailure(r, OperatingSystem.IsLinux(), OperatingSystem.IsWindows()));
         _dev = dev;
         try { return Describe(dev, index.Value); }
         catch
@@ -110,13 +110,21 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
     }
 
     /// <summary>What to say when librtlsdr could not open the dongle. "Access" (-3) on Linux is a missing USB
-    /// permission; on a Mac and Windows it is another program's hold, as "busy" (-6) is everywhere.</summary>
-    internal static string OpenFailure(int error, bool linux) => "Could not start the receiver: " + error switch
+    /// permission; on a Mac and Windows it is another program's hold, as "busy" (-6) is everywhere. On Windows "not supported"
+    /// (-12) and "not found" (-5) are a dongle with another driver than WinUSB, such as Windows' own for television.</summary>
+    internal static string OpenFailure(int error, bool linux, bool windows = false) => "Could not start the receiver: " + error switch
     {
+        ErrorNotSupported or ErrorNotFound when windows => "this RTL-SDR does not have the WinUSB driver. " + GetWinUsb,
         ErrorAccess when linux => "this user may not use the RTL-SDR (no USB permission). Unplug it and plug it in again, so that the permissions installed with librtlsdr apply.",
         ErrorBusy or ErrorAccess => "another program has this RTL-SDR open. Close it there, then try again.",
         _ => $"librtlsdr could not open it (error {error}).",
     };
+
+    private const string GetWinUsb = "Install WinUSB for it with Zadig (zadig.akeo.ie): see RTL-SDR dongles in Help.";
+
+    /// <summary>What to say when librtlsdr lists no dongle. Windows sets up no dongle that has no driver at all, and libusb leaves it out.</summary>
+    internal static string NoneFound(bool windows) => "Could not start the receiver: no RTL-SDR is plugged in"
+        + (windows ? ", or it has no driver. " + GetWinUsb : ".");
 
     // What was opened: its USB strings, tuner and gains.
     private static Opened Describe(nint dev, uint index)
@@ -184,10 +192,34 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
     // Now and then (one retune in thousands) the dongle stalls a request, and where the one lost was the switch that lets
     // the tuner be written to, only the whole call again helps. Not with the system's librtlsdr: that takes a register whose
     // write failed for written, and a second call would say all is well with the tuner still on the old frequency.
+    // Whatever went wrong but for a dongle gone: on Windows a lost request may come back as a time-out or an I/O error.
+    internal static bool WorthAgain(int result, bool ownLibrary) => result < 0 && result != ErrorNoDevice && ownLibrary;
+
     private static int Tuned(Func<int> call)
     {
         int r = call();
-        return r == ErrorStall && RtlSdrNative.HasCenterAndGain ? call() : r;
+        return WorthAgain(r, RtlSdrNative.HasCenterAndGain) ? call() : r;
+    }
+
+    // Both exports came with the own library; one from before this has only the first.
+    private static bool _canAskLock = true;
+    protected override bool DeviceLocked()
+    {
+        if (!_canAskLock || !RtlSdrNative.HasCenterAndGain) return true;
+        try { return RtlSdrNative.GetTunerLock(_dev) != 0; }
+        catch (EntryPointNotFoundException) { _canAskLock = false; return true; }
+    }
+
+    protected override string DeviceRemark()
+    {
+        if (_dev == 0 || !_canAskLock || !RtlSdrNative.HasCenterAndGain) return "";
+        try
+        {
+            int careful = 0;
+            uint refused = RtlSdrNative.GetRefused(_dev, &careful);
+            return $"; {refused} USB requests refused since it was opened{(careful != 0 ? ", stock order" : "")}";
+        }
+        catch (EntryPointNotFoundException) { return ""; }
     }
 
     protected override void DeviceSetDirectSampling(int mode) => Check(RtlSdrNative.SetDirectSampling(_dev, mode), "direct sampling");
@@ -202,6 +234,7 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
     protected override void DeviceSetRtlAgc(bool on) => Check(RtlSdrNative.SetAgcMode(_dev, on ? 1 : 0), "the RTL AGC");
     protected override void DeviceSetBandwidth(uint hz) => Check(RtlSdrNative.SetTunerBandwidth(_dev, hz), "the tuner filter");
     protected override void DeviceSetOffsetTuning(bool on) => Check(RtlSdrNative.SetOffsetTuning(_dev, on ? 1 : 0), "offset tuning");
+    protected override void DeviceSetBiasTee(bool on) => Check(RtlSdrNative.SetBiasTee(_dev, on ? 1 : 0), "the bias T");
 
     protected override void DeviceSetPpm(int ppm)
     {

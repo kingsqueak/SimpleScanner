@@ -119,6 +119,10 @@ struct rtlsdr_dev {
 	int dev_lost;
 	int driver_active;
 	unsigned int xfer_errors;
+	/* SimpleScanner: requests refused while in use, and whether to keep to the stock order of requests */
+	uint32_t refused;
+	int refusals;
+	int careful;
 	char manufact[256];
 	char product[256];
 };
@@ -402,19 +406,52 @@ enum blocks {
 	IICB			= 6,
 };
 
-/* SimpleScanner: a control transfer the dongle stalls (LIBUSB_ERROR_PIPE) is made again, up to
- * twice, once the tuner is known (before that a stall is how a tuner not there answers).
- * The stall is over with the next request. */
+/* SimpleScanner: a control transfer the dongle refuses is made again, up to twice, once the tuner is
+ * known (before that a stall is how a tuner not there answers). Some dongles, while streaming, then refuse
+ * everything until a demodulator register is read (a user's on Windows, 2026-12-18: the tuner could not be set
+ * until a call with such a read in it, rtlsdr_set_agc_mode, came by). So that read is made first, the one
+ * rtlsdr_demod_write_reg() makes after every write.
+ * Refused again and again, the dongle is one for the stock order of requests: see careful. */
 static int control_transfer(rtlsdr_dev_t *dev, uint8_t type, uint16_t value, uint16_t index,
 			    unsigned char *data, uint16_t len)
 {
 	int r, tries = dev->tuner ? 3 : 1;
+	unsigned char dummy[2];
 
-	do {
+	for (;;) {
 		r = libusb_control_transfer(dev->devh, type, 0, value, index, data, len, CTRL_TIMEOUT);
-	} while (r == LIBUSB_ERROR_PIPE && --tries > 0);
+		if (r >= 0) {
+			if (dev->refusals > 0)
+				dev->refusals--;
+			return r;
+		}
+		if (!dev->tuner || r == LIBUSB_ERROR_NO_DEVICE)
+			return r;
+		dev->refused++;
+		dev->refusals += 200;
+		if (dev->refusals > 900)
+			dev->careful = 1;
+		if (--tries <= 0)
+			return r;
+		libusb_control_transfer(dev->devh, CTRL_IN, 0, (0x01 << 8) | 0x20, 0x0a, dummy, 1, CTRL_TIMEOUT);
+	}
+}
 
-	return r;
+/* SimpleScanner: for the tuner code: whether to leave no request of the stock order out. */
+int rtlsdr_is_careful(void *dev)
+{
+	return ((rtlsdr_dev_t *)dev)->careful;
+}
+
+uint32_t rtlsdr_get_refused(rtlsdr_dev_t *dev, int *careful)
+{
+	if (!dev)
+		return 0;
+
+	if (careful)
+		*careful = dev->careful;
+
+	return dev->refused;
 }
 
 int rtlsdr_read_array(rtlsdr_dev_t *dev, uint8_t block, uint16_t addr, uint8_t *array, uint8_t len)
@@ -556,7 +593,7 @@ int rtlsdr_demod_write_reg(rtlsdr_dev_t *dev, uint8_t page, uint16_t addr, uint1
 
 	data[1] = val & 0xff;
 
-	r = libusb_control_transfer(dev->devh, CTRL_OUT, 0, addr, index, data, len, CTRL_TIMEOUT);
+	r = control_transfer(dev, CTRL_OUT, addr, index, data, len);
 
 	if (r < 0)
 		fprintf(stderr, "%s failed with %d\n", __FUNCTION__, r);
@@ -591,8 +628,13 @@ void rtlsdr_set_i2c_repeater(rtlsdr_dev_t *dev, int on)
 {
 	/* SimpleScanner: written without the read rtlsdr_demod_write_reg() makes after
 	 * every write: each request takes the RTL2832's firmware about 2 ms, and
-	 * this is called twice for every retune. */
+	 * this is called twice for every retune. With it where the dongle needs it. */
 	unsigned char data = on ? 0x18 : 0x10;
+
+	if (dev->careful) {
+		rtlsdr_demod_write_reg(dev, 1, 0x01, data, 1);
+		return;
+	}
 
 	if (control_transfer(dev, CTRL_OUT, (0x01 << 8) | 0x20, 0x10 | 1, &data, 1) < 0)
 		fprintf(stderr, "%s failed\n", __FUNCTION__);
@@ -957,6 +999,14 @@ int rtlsdr_set_center_freq_and_gain(rtlsdr_dev_t *dev, uint32_t freq, int gain)
 	dev->freq = r ? 0 : freq;
 
 	return r ? r : rg;
+}
+
+int rtlsdr_get_tuner_lock(rtlsdr_dev_t *dev)
+{
+	if (!dev || (dev->tuner_type != RTLSDR_TUNER_R820T && dev->tuner_type != RTLSDR_TUNER_R828D))
+		return -1;
+
+	return dev->r82xx_p.has_lock ? 1 : 0;
 }
 
 int rtlsdr_set_freq_correction(rtlsdr_dev_t *dev, int ppm)
@@ -1506,6 +1556,10 @@ int rtlsdr_open(rtlsdr_dev_t **out_dev, uint32_t index)
 		return -ENOMEM;
 
 	memset(dev, 0, sizeof(rtlsdr_dev_t));
+#ifdef _WIN32
+	/* SimpleScanner: from the start, as no dongle has been seen to do without it there. */
+	dev->careful = 1;
+#endif
 	memcpy(dev->fir, fir_default, sizeof(fir_default));
 
 	r = libusb_init(&dev->ctx);

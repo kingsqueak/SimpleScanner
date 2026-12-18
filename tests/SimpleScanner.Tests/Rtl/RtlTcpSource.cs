@@ -28,7 +28,7 @@ public class RtlTcpSource : RtlSourceBase
     internal enum Cmd : byte
     {
         Freq = 0x01, SampleRate = 0x02, GainMode = 0x03, Gain = 0x04, Ppm = 0x05,
-        RtlAgc = 0x08, DirectSampling = 0x09, OffsetTuning = 0x0a,
+        RtlAgc = 0x08, DirectSampling = 0x09, OffsetTuning = 0x0a, BiasTee = 0x0e,
     }
 
     private readonly object _write = new();
@@ -46,6 +46,9 @@ public class RtlTcpSource : RtlSourceBase
     public TimeSpan TuneCallTime { get; set; }
     /// <summary>A frequency the "device" refuses.</summary>
     public uint? RefuseHz { get; set; }
+    /// <summary>Refuse every frequency but the one a start asks for: opened, sending, and deaf to tuning.</summary>
+    public bool RefuseRetunes { get; set; }
+    protected override TimeSpan FailingFor => TimeSpan.FromSeconds(0.2);
     /// <summary>A short wait for the first samples, so a server that never sends fails a start quickly.</summary>
     protected override TimeSpan FirstSamplesWait => TimeSpan.FromSeconds(1);
     /// <summary>Shorter than a dongle's, so a test of a server gone for good ends sooner.</summary>
@@ -210,7 +213,7 @@ public class RtlTcpSource : RtlSourceBase
     protected override void DeviceSetCenter(uint hz)
     {
         if (TuneCallTime > TimeSpan.Zero) Thread.Sleep(TuneCallTime);
-        if (hz == RefuseHz) throw new InvalidOperationException($"librtlsdr refused the frequency (error -1).");
+        if (hz == RefuseHz || RefuseRetunes && IsRunning && _readerStop is not null) throw new InvalidOperationException($"librtlsdr refused the frequency (error -1).");
         Send(Cmd.Freq, hz);
     }
 
@@ -225,6 +228,13 @@ public class RtlTcpSource : RtlSourceBase
     protected override void DeviceSetTunerGainMode(bool manual) => Send(Cmd.GainMode, manual ? 1u : 0u);
     protected override void DeviceSetTunerGain(int tenthsDb) => Send(Cmd.Gain, unchecked((uint)tenthsDb));
     protected override void DeviceSetRtlAgc(bool on) => Send(Cmd.RtlAgc, on ? 1u : 0u);
+    /// <summary>The bias T as last sent to the "device".</summary>
+    public bool? BiasTeeSent { get; private set; }
+    protected override void DeviceSetBiasTee(bool on)
+    {
+        Send(Cmd.BiasTee, on ? 1u : 0u);
+        BiasTeeSent = on;
+    }
     protected override void DeviceSetPpm(int ppm) => Send(Cmd.Ppm, unchecked((uint)ppm));
     protected override void DeviceSetOffsetTuning(bool on)
     {

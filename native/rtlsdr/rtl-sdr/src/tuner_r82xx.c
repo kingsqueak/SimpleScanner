@@ -352,14 +352,16 @@ static uint8_t r82xx_bitrev(uint8_t byte)
 	return (lut[byte & 0xf] << 4) | lut[byte >> 4];
 }
 
+int rtlsdr_is_careful(void *dev);	/* SimpleScanner: librtlsdr.c */
+
 static int r82xx_read(struct r82xx_priv *priv, uint8_t reg, uint8_t *val, int len)
 {
 	int rc, i;
 	uint8_t *p = &priv->buf[1];
 
 	/* SimpleScanner: an R820T always reads from register 0, so there the address is
-	 * not sent (one USB request less, about 2 ms). */
-	if (reg != 0 || priv->cfg->rafael_chip != CHIP_R820T) {
+	 * not sent (one USB request less, about 2 ms), but to a dongle that needs care. */
+	if (reg != 0 || priv->cfg->rafael_chip != CHIP_R820T || rtlsdr_is_careful(priv->rtl_dev)) {
 		priv->buf[0] = reg;
 
 		rc = rtlsdr_i2c_write_fn(priv->rtl_dev, priv->cfg->i2c_addr, priv->buf, 1);
@@ -1279,8 +1281,12 @@ int r82xx_set_freq(struct r82xx_priv *priv, uint32_t freq)
 	}
 
 err:
-	if (rc < 0)
+	if (rc < 0) {
 		fprintf(stderr, "%s: failed=%d\n", __FUNCTION__, rc);
+		/* SimpleScanner: what the tuner holds is not known any more: every
+		 * register is sent again by the next call that sets it. */
+		priv->unsure = 0xffffffff;
+	}
 	return rc;
 }
 

@@ -958,7 +958,7 @@
             <Border Classes="card" IsVisible="{Binding ShownIsHere}">
               <StackPanel Spacing="10">
                 <TextBlock Classes="head" Text="FRONT END AND SOUND" />
-                <!-- A dongle has no bias T and no notch: its page has no switch for them. An RSP's always has, dimmed on a model without. -->
+                <!-- A dongle has no notch: its page has no switch for it. An RSP's always has both, dimmed on a model without. -->
                 <StackPanel Spacing="12">
                   <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.ShowNotchRow}">
                     <TextBlock Text="MW/FM notch" Classes="label" />
@@ -970,7 +970,7 @@
                     <TextBlock Text="Bias-T" Classes="label" />
                     <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.BiasT}" IsEnabled="{Binding Radio.HasBiasT}"
                               Content="Powers a preamp on the antenna" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                              ToolTip.Tip="Put DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only, on an RSPduo on Tuner 2 only. Leave it off unless something on that socket needs the power." />
+                              ToolTip.Tip="Put DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only, on an RSPduo on Tuner 2 only. An RTL-SDR dongle needs the parts for it, as RTL-SDR Blog's have; on others the switch does nothing. Leave it off unless something on that socket needs the power." />
                   </Grid>
                   <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
                     <TextBlock Text="Pan" Classes="label" />

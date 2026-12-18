@@ -48,6 +48,45 @@ public class RtlRuleTests
     }
 
     [Fact]
+    public void TheLogIsWrittenOftenWhileSomethingIsWrong()
+    {
+        Assert.Equal(60, RtlSourceBase.StatsEverySeconds(0, false));
+        Assert.Equal(600, RtlSourceBase.StatsEverySeconds(10, false));
+        Assert.Equal(60, RtlSourceBase.StatsEverySeconds(10, true));
+        Assert.StartsWith(AppInfo.Version, AppInfo.FullVersion);
+    }
+
+    [Theory]
+    [InlineData(-9, true, true)]         // a stall
+    [InlineData(-7, true, true)]         // a time-out, an I/O error, any other: as Windows may report a lost request
+    [InlineData(-1, true, true)]
+    [InlineData(-99, true, true)]
+    [InlineData(-4, true, false)]        // gone
+    [InlineData(0, true, false)]
+    [InlineData(-9, false, false)]       // the system's library would say all is well the second time
+    public void AFailedTuningIsTriedOnceMore(int result, bool own, bool again) =>
+        Assert.Equal(again, RtlSdrSource.WorthAgain(result, own));
+
+    [Fact]
+    public void AMissingWindowsDriverIsSaid()
+    {
+        Assert.All([-5, -12], r => Assert.Contains("WinUSB", RtlSdrSource.OpenFailure(r, linux: false, windows: true)));
+        Assert.All([-5, -12], r => Assert.DoesNotContain("WinUSB", RtlSdrSource.OpenFailure(r, linux: false)));
+        Assert.Contains("another program", RtlSdrSource.OpenFailure(-3, linux: false, windows: true));
+        Assert.Contains("no RTL-SDR is plugged in, or it has no driver", RtlSdrSource.NoneFound(windows: true));
+        Assert.EndsWith("no RTL-SDR is plugged in.", RtlSdrSource.NoneFound(windows: false));
+    }
+
+    [Fact]
+    public void TheLogSaysHowTheDongleIsDoing()
+    {
+        Assert.Equal("last 60 s: 100% of the samples due, 1200 retunes (20/s), 15 ms on average, slowest 80 ms, 0 failed, 2 without a lock",
+            RtlSourceBase.StatsText(60, 144_000_000, 2_400_000, 1200, 0, 2, 18_000, 80, ""));
+        Assert.EndsWith("3 failed, 0 without a lock (error -9)", RtlSourceBase.StatsText(600, 1, 2_400_000, 3, 3, 0, 3, 1, "error -9"));
+        Assert.Equal("last 10 min: 50% of the samples due, 0 retunes", RtlSourceBase.StatsText(600, 720_000_000, 2_400_000, 0, 0, 0, 0, 0, ""));
+    }
+
+    [Fact]
     public void ADongleIsNamedByItsProductAndSerial()
     {
         Assert.Equal("00000001", RtlCatalog.SerialFor(" 00000001 ", 3));
@@ -98,7 +137,7 @@ public class RtlRuleTests
     }
 
     [Fact]
-    public void ADongleOffersEveryControlButTheBiasT()
+    public void ADongleOffersEveryControl()
     {
         using var src = new RtlTcpSource();
         Assert.Equal(RadioFamily.Rtl, src.Family);
@@ -107,9 +146,8 @@ public class RtlRuleTests
         Assert.True(src.HasDigitalAgc);
         Assert.Equal(["Automatic", "Tuner", "Direct I", "Direct Q"], src.HfModes);
         Assert.Equal(1, src.PpmStep);
-        Assert.False(src.HasBiasT);
-        src.BiasT = true;
-        Assert.False(src.BiasT);
+        Assert.True(src.HasBiasT);
+        Assert.False(src.BiasT);                 // off until switched on
         Assert.False(src.HasFmNotch);
         // Whole ppm only.
         src.Ppm = 2.4;
@@ -815,7 +853,39 @@ public sealed class RtlTcpSourceTests : IDisposable
         Assert.True(WaitFor(() => server.Commands.Contains(new FakeRtlTcpServer.Command(0x05, 0))));
         src.Ppm = -3;
         Assert.True(WaitFor(() => server.Commands.Contains(new FakeRtlTcpServer.Command(0x05, unchecked((uint)-3)))));
-        Assert.DoesNotContain(server.Commands, c => c.Code == 0x0e);      // no bias T, ever
+    }
+
+    private static uint? BiasT(FakeRtlTcpServer server) =>
+        server.Commands.Where(c => c.Code == 0x0e).Select(c => (uint?)c.Arg).LastOrDefault();
+
+    [Fact]
+    public void TheBiasTIsOffUntilSwitchedOnAndOffAgainWhenClosed()
+    {
+        var server = Server();
+        var src = Source(server);
+        src.Start(Rate, 162_400_000);
+        Assert.True(WaitFor(() => BiasT(server) == 0));      // said at the start too: another program may have left it on
+        Assert.DoesNotContain(server.Commands, c => c == new FakeRtlTcpServer.Command(0x0e, 1));
+        src.BiasT = true;
+        Assert.True(WaitFor(() => BiasT(server) == 1));
+        src.Stop();
+        Assert.False(src.BiasTeeSent);           // switched off before it was closed
+        Assert.True(src.BiasT);                  // still wanted: on again at the next start
+        src.Start(Rate, 162_400_000);
+        Assert.True(src.BiasTeeSent);
+    }
+
+    [Fact]
+    public void TheBiasTIsNotPutOnAnotherDongleOpenedInItsPlace()
+    {
+        var server = Server();
+        // The server's address in capitals: the radio opened says another serial number than the one asked for.
+        var src = new RtlTcpSource { Serial = "RTL_TCP://" + server.Address, BiasT = true };
+        _cleanup.Add(src);
+        src.Start(Rate, 162_400_000);
+        Assert.True(WaitFor(() => BiasT(server) == 0));
+        Assert.DoesNotContain(server.Commands, c => c == new FakeRtlTcpServer.Command(0x0e, 1));
+        Assert.False(src.BiasT);
     }
 
     // ---- failures -------------------------------------------------------------------------
@@ -914,6 +984,62 @@ public sealed class RtlTcpSourceTests : IDisposable
         Assert.Contains("sent no samples", failed);
         Assert.False(src.IsRunning);
         Assert.True(server.Connections >= 4, $"{server.Connections} connections");
+    }
+
+    // A scan that fits one window asks for one tuning: refused, it stayed silent for good.
+    [Fact]
+    public void ARefusedTuningIsTriedAgainByItself()
+    {
+        var server = Server();
+        server.CodeByFrequency = true;
+        var src = Source(server);
+        var seen = new List<Seen>();
+        int tunes = 0;
+        Watch(src, seen, () => Volatile.Read(ref tunes));
+        src.Start(Rate, 150_000_000);
+        src.RefuseHz = 151_000_000;
+        src.Tune(151_000_000);
+        Assert.True(WaitFor(() => { lock (seen) return seen.Any(s => s.Retuned); }));
+        Thread.Sleep(700);
+        // Said once, however often it is tried.
+        lock (seen) Assert.Single(seen, s => s.Retuned);
+        src.RefuseHz = null;
+        Volatile.Write(ref tunes, 1);
+        Assert.True(WaitFor(() => { lock (seen) return seen.Any(s => s.Tunes == 1 && s.Codes.SetEquals([FakeRtlTcpServer.Code(151_000_000)])); }));
+        Assert.Equal(151_000_000, server.Frequency);
+        Assert.Equal(1, server.Connections);
+    }
+
+    // Samples come but no tuning works: a scan went on in silence for ever, "Scanning" on the display.
+    [Fact]
+    public void ADongleThatTakesNoTuningIsStartedAgainThenGivenUp()
+    {
+        var server = Server();
+        var src = Source(server);
+        src.RefuseRetunes = true;
+        string? failed = null;
+        src.Failed += why => failed = why;
+        src.Start(Rate, 162_400_000);
+        double hz = 150_000_000;
+        // As a scan does: the next tuning as soon as the one before has been answered.
+        bool gaveUp = WaitFor(() =>
+        {
+            src.Tune(hz = hz > 160_000_000 ? 150_000_000 : hz + 100_000);
+            return Volatile.Read(ref failed) is not null;
+        }, 40_000);
+        Assert.True(gaveUp, "never gave up");
+        Assert.Contains("tunings in a row", failed);
+        Assert.Contains("refused the frequency", failed);
+        Assert.False(src.IsRunning);
+        Assert.Equal(1 + RtlSourceBase.MostStops, server.Connections);
+        // Switched on again by the user it begins afresh, and runs once it takes tunings.
+        src.RefuseRetunes = false;
+        Volatile.Write(ref failed, null);
+        src.Start(Rate, 162_400_000);
+        Thread.Sleep(500);
+        Assert.Null(Volatile.Read(ref failed));
+        Assert.True(src.IsRunning);
+        Assert.Equal(2 + RtlSourceBase.MostStops, server.Connections);
     }
 
     [Fact]

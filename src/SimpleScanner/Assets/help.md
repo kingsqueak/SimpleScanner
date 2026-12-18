@@ -580,7 +580,7 @@ A dongle plugged into this computer is listed in the **Receiver** box beside any
 **Setting it up**
 
 - **Mac**: nothing to install.
-- **Windows**: the dongle needs the WinUSB driver in place of the television one Windows gives it. Run Zadig (zadig.akeo.ie), choose **Options > List All Devices**, pick the dongle (often "Bulk-In, Interface (Interface 0)"), and install **WinUSB**. Take care to pick the dongle: the driver of whatever is picked is replaced.
+- **Windows**: the dongle needs the WinUSB driver, which SimpleScanner cannot install for it. Without any driver the dongle is not listed at all; with the television one Windows may give it, it does not start. Run Zadig (zadig.akeo.ie), choose **Options > List All Devices**, pick the dongle (often "Bulk-In, Interface (Interface 0)"), and install **WinUSB**, not libusb-win32 or libusbK. Take care to pick the dongle: the driver of whatever is picked is replaced. Then unplug the dongle, plug it in again and start SimpleScanner.
 - **Linux**: the package installs librtlsdr with it. If the dongle is listed as `rtl0`, or the app says that there is no USB permission, unplug it and plug it in again, so that the permissions that came with librtlsdr apply. If the app says that another program has it and none does, the kernel's television driver may have it: `sudo modprobe -r dvb_usb_rtl28xxu` frees it until the next start of the computer.
 - **RTL-SDR Blog V4**: needs librtlsdr 2.0.2 or later. The Mac and Windows packages have it; Debian 12 and the Raspberry Pi OS made from it have an older one, which works with other dongles.
 
@@ -593,7 +593,7 @@ A dongle plugged into this computer is listed in the **Receiver** box beside any
 - **Tuner filter**: **Automatic** follows the sample rate. A narrower one helps against strong stations close by.
 - **HF reception**: how it listens below 24 MHz, where most tuners stop. **Automatic** goes past the tuner there (direct sampling, on the Q input), unless the dongle has an upconverter of its own. This works well only on a dongle made or changed for HF.
 - **Offset tuning**: shown only for the tuners that take it.
-- A bias T is not offered, and is never switched on.
+- **Bias-T**: puts DC on the antenna socket, to power a preamplifier there. Only dongles with the parts for it can (RTL-SDR Blog's V3 and V4, for example); on others the switch does nothing. The app cannot tell which yours is. It is off until you switch it on, is kept for that dongle alone, and goes off when the radio is switched off. Leave it off unless something on that socket needs the power: DC can harm an antenna or a device not made for it.
 
 **Two dongles** are told apart by serial number, and many are sold with the same one (00000001). Give one another number with `rtl_eeprom -s` (from the rtl-sdr tools), unplug it and plug it in again.
 
@@ -616,7 +616,8 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 
 - **"No SDRplay radio found"**: check the cable, and that no other program (or another copy of SimpleScanner) has the radio.
 - **An RTL-SDR dongle is not listed**: check the cable, and on Windows that it has the WinUSB driver (see **RTL-SDR dongles** under **Hardware**).
-- **An RTL-SDR dongle is listed but does not start**: usually another program has it. On Linux it may be the USB permission: unplug it and plug it in again.
+- **An RTL-SDR dongle stops by itself**: the message says why. `SimpleScanner.log` has more, to send in with a report: on Windows in `%LOCALAPPDATA%\SimpleScanner`, on a Mac in `~/Library/Logs`.
+- **An RTL-SDR dongle is listed but does not start**: usually another program has it. On Windows it may lack the WinUSB driver (see **RTL-SDR dongles** under **Hardware**). On Linux it may be the USB permission: unplug it and plug it in again.
 - **"No radio found"**: neither an RSP nor a dongle answered. Check the cable, and close other radio programs.
 - **"The SDRplay API is not installed"** (for an RSP; a dongle does not need it): install it from sdrplay.com/api and start again.
 - **Running but silent**: check Mute, Volume, the Output device on Settings, and that the squelch mark is below the signal. Check the Antenna socket chosen on the Radio tab.

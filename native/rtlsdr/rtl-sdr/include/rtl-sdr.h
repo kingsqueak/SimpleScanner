@@ -147,6 +147,14 @@ RTLSDR_API int rtlsdr_set_center_freq(rtlsdr_dev_t *dev, uint32_t freq);
 /* SimpleScanner's addition: the tuner gain (manual gain mode) and the frequency together. */
 RTLSDR_API int rtlsdr_set_center_freq_and_gain(rtlsdr_dev_t *dev, uint32_t freq, int gain);
 
+/* SimpleScanner's addition: whether an R82xx tuner's PLL locked at the last tuning: 1 yes, 0 no
+ * (the tuning call says 0, success, all the same), -1 another tuner. No request is made. */
+RTLSDR_API int rtlsdr_get_tuner_lock(rtlsdr_dev_t *dev);
+
+/* SimpleScanner's addition: how many requests the dongle has refused since it was opened, and whether
+ * it is now sent the stock order of requests (careful: 1), slower but with none left out. */
+RTLSDR_API uint32_t rtlsdr_get_refused(rtlsdr_dev_t *dev, int *careful);
+
 /*!
  * Get actual frequency the device is tuned to.
  *

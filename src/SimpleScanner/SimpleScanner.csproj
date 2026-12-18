@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <Version>0.8.1</Version>
+    <Version>0.9.0</Version>
     <Product>SimpleScanner</Product>
     <Authors>KC2RGW Chris</Authors>
     <Copyright>Copyright (C) 2026 KC2RGW Chris. GPL-3.0-or-later.</Copyright>
@@ -115,6 +115,21 @@
   </Target>
   <ItemGroup Condition="'$(IncludeAmbe)' == 'true'">
     <None Include="$(AmbeLibPath)" Link="$(AmbeLibName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(AmbeLibPath)') Or !$([MSBuild]::IsOSPlatform('Windows'))" />
+  </ItemGroup>
+  <!-- simplersp, the driver for RSP receivers that comes with the app (native/simplersp), the same way. Optional:
+       -p:IncludeSimpleRsp=false leaves it out, and RSPs are then worked through SDRplay's API only. -->
+  <PropertyGroup>
+    <IncludeSimpleRsp Condition="'$(IncludeSimpleRsp)' == ''">true</IncludeSimpleRsp>
+    <SimpleRspLibName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libsimplersp.dylib</SimpleRspLibName>
+    <SimpleRspLibName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libsimplersp.so</SimpleRspLibName>
+    <SimpleRspLibName Condition="$([MSBuild]::IsOSPlatform('Windows'))">simplersp.dll</SimpleRspLibName>
+    <SimpleRspLibPath>$(MSBuildThisFileDirectory)../../native/simplersp/out/$(SimpleRspLibName)</SimpleRspLibPath>
+  </PropertyGroup>
+  <Target Name="BuildSimpleRspLib" BeforeTargets="BeforeBuild" Condition="'$(IncludeSimpleRsp)' == 'true' And !Exists('$(SimpleRspLibPath)') And !$([MSBuild]::IsOSPlatform('Windows'))">
+    <Exec Command="sh &quot;$(MSBuildThisFileDirectory)../../native/simplersp/build.sh&quot;" />
+  </Target>
+  <ItemGroup Condition="'$(IncludeSimpleRsp)' == 'true'">
+    <None Include="$(SimpleRspLibPath)" Link="$(SimpleRspLibName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(SimpleRspLibPath)') Or !$([MSBuild]::IsOSPlatform('Windows'))" />
   </ItemGroup>
   <ItemGroup>
     <None Include="$(AudioLibPath)" Link="$(AudioLibName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(AudioLibPath)') Or !$([MSBuild]::IsOSPlatform('Windows'))" />

@@ -792,6 +792,12 @@
                               Content="Choose the receivers each time" Foreground="{DynamicResource TextMuted}" FontSize="11"
                               ToolTip.Tip="Show the list of receivers found at each start, to choose which to use. Off: the ones set to Use at start are used without asking; you are still asked when none of them is plugged in. For the whole app, not this radio alone." />
                   </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding HasRspDriverChoice}">
+                    <TextBlock Text="RSP driver" Classes="label" />
+                    <ListBox Grid.Column="1" Classes="segs" ItemsSource="{Binding RspDriverNames}" SelectedItem="{Binding SelectedRspDriver}"
+                             HorizontalAlignment="Left"
+                             ToolTip.Tip="What works the RSP receivers. SDRplay API: SDRplay's own software, installed separately. simplersp: an optimized driver that comes with the app. For every RSP; a change takes effect when the app is next started." />
+                  </Grid>
                   <StackPanel Spacing="12" IsVisible="{Binding ShownIsHere}">
                     <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.ShowAntennaRow}">
                       <TextBlock Text="Antenna" Classes="label" />

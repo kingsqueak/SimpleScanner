@@ -11,6 +11,7 @@
 //   lna=<step> anywhere                a fixed gain step (0 the most gain); gain=<dB>: an RTL-SDR's tuner gain nearest it
 //   rate=<MS/s> anywhere               an RTL-SDR's sample rate (2.4 when not given)
 //   ant=A|B|C, notch anywhere           RSPdx antenna socket (A when not given); the FM/MW notch on
+//   simplersp anywhere                 the RSP driver that comes with the app, in place of SDRplay's API
 //   rsp-bench listen <MHz> [seconds] [squelch dB] [file]
 //                                      run the receiver on a frequency and print its level each second;
 //                                      the file takes the audio as raw 48 kHz 32-bit float, stereo;
@@ -87,9 +88,10 @@ string? radio = radios.FirstOrDefault();
 string? rateWord = args.FirstOrDefault(a => a.StartsWith("rate="))?[5..];
 string? antWord = args.FirstOrDefault(a => a.StartsWith("ant="))?[4..];      // A, B or C (RSPdx)
 bool notch = args.Contains("notch");
+if (args.Contains("simplersp")) RspDrivers.Use(RspDriver.SimpleRsp);      // the RSP driver that comes with the app, in place of SDRplay's API
 string? gainWord = args.FirstOrDefault(a => a.StartsWith("gain="))?[5..];   // an RTL-SDR's tuner gain in dB
 string? settleWord = args.FirstOrDefault(a => a.StartsWith("settle="))?[7..];   // an RTL-SDR's settle time in ms
-args = args.Where(a => a != "auto" && a != "fast" && a != "vendoragc" && a != "notch" && !a.StartsWith("lna=") && !a.StartsWith("radio=")
+args = args.Where(a => a != "auto" && a != "fast" && a != "vendoragc" && a != "notch" && a != "simplersp" && !a.StartsWith("lna=") && !a.StartsWith("radio=")
     && !a.StartsWith("rate=") && !a.StartsWith("ant=") && !a.StartsWith("gain=") && !a.StartsWith("settle=")).ToArray();
 var invariant = CultureInfo.InvariantCulture;
 if (settleWord is not null) SimpleScanner.Radio.Rtl.RtlSourceBase.SettleSeconds = double.Parse(settleWord, invariant) / 1000;

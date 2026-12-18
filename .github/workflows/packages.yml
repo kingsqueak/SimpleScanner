@@ -35,8 +35,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Run the tests
-        # The native libraries are built by the first build (native/*/build.sh).
-        run: dotnet test -c Release
+        # The native libraries are built by the first build (native/*/build.sh); simplersp needs libusb's headers.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libusb-1.0-0-dev pkg-config
+          dotnet test -c Release
 
   linux:
     if: ${{ !inputs.windows_only }}
@@ -106,7 +109,7 @@ jobs:
             grep 'not found' | grep -v 'liblttng-ust' | sort -u || true)
           [ -z "$missing" ] || { echo "$missing"; exit 1; }
       - name: Check librtlsdr came with it
-        run: ldconfig -p | grep librtlsdr
+        run: ldconfig -p | grep librtlsdr && ldconfig -p | grep libusb-1.0
       - name: Start it under a virtual display
         run: |
           apt-get install -y --no-install-recommends xvfb xauth
@@ -140,7 +143,7 @@ jobs:
       - name: Install it
         run: ${{ matrix.install }}
       - name: Check librtlsdr came with it
-        run: ldconfig -p | grep librtlsdr
+        run: ldconfig -p | grep librtlsdr && ldconfig -p | grep libusb-1.0
 
   dmg:
     if: ${{ !inputs.windows_only }}
@@ -229,12 +232,16 @@ jobs:
           $setup = (Get-Item artifacts/*-setup.exe).FullName
           Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=desktopicon' -Wait
           $dir = "$env:LOCALAPPDATA\Programs\SimpleScanner"
-          foreach ($f in 'SimpleScanner.exe', 'ss_audio.dll', 'ss_digital.dll', 'ss_encode.dll', 'rtlsdr.dll', 'ss_ambe.dll', 'unins000.exe') {
+          foreach ($f in 'SimpleScanner.exe', 'ss_audio.dll', 'ss_digital.dll', 'ss_encode.dll', 'rtlsdr.dll', 'ss_ambe.dll', 'simplersp.dll', 'unins000.exe') {
             if (-not (Test-Path "$dir\$f")) { throw "installer left out $f" }
           }
           # librtlsdr loads and looks for dongles (there are none).
           Add-Type -Namespace Rtl -Name Native -MemberDefinition ('[DllImport(@"' + "$dir\rtlsdr.dll" + '", CallingConvention = CallingConvention.Cdecl)] public static extern uint rtlsdr_get_device_count();')
           Write-Host "librtlsdr finds $([Rtl.Native]::rtlsdr_get_device_count()) dongles"
+          # simplersp loads, with every function it needs from Windows.
+          Add-Type -Namespace Rsp -Name Native -MemberDefinition ('[DllImport(@"' + "$dir\simplersp.dll" + '", CallingConvention = CallingConvention.Cdecl)] public static extern int sdrplay_api_ApiVersion(out float version);')
+          [single]$api = 0; $err = [Rsp.Native]::sdrplay_api_ApiVersion([ref]$api)
+          Write-Host "simplersp: API $api (answer $err)"
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SimpleScanner.lnk")) { throw 'no Start menu entry' }
           Write-Host "installed in $dir"
       - name: Start it

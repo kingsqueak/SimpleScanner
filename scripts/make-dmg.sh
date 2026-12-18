@@ -6,11 +6,12 @@
 # Output: artifacts/mac/SimpleScanner.app and artifacts/SimpleScanner-<version>-<arch>.dmg
 #
 # Self-contained (no .NET install needed on the Mac it runs on). The SDRplay API is not
-# included: it comes from SDRplay's own installer (sdrplay.com/api). Ad-hoc signed, not
+# included: it comes from SDRplay's own installer (sdrplay.com/api). simplersp is. Ad-hoc signed, not
 # notarized: the first time, open it with right-click > Open, or allow it in
 # System Settings > Privacy & Security.
 #
 # NO_AMBE=1 leaves the AMBE+2 speech decoder out (see the README): DMR calls are then shown, not heard.
+# NO_SIMPLERSP=1 leaves the simplersp driver out: RSPs then need the SDRplay API.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Homebrew's dotnet bundles its own runtime, linked to Homebrew's libraries, which
@@ -31,7 +32,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage"
 # as their minimum, and an older macOS refuses to load them.
 export MACOSX_DEPLOYMENT_TARGET=14.0
 echo "== native libraries (macOS $MACOSX_DEPLOYMENT_TARGET and later, Apple silicon and Intel)"
-for lib in audio digital encode rtlsdr $([ -n "${NO_AMBE:-}" ] || echo ambe); do
+for lib in audio digital encode rtlsdr $([ -n "${NO_AMBE:-}" ] || echo ambe) $([ -n "${NO_SIMPLERSP:-}" ] || echo simplersp); do
   sh "native/$lib/build.sh" >/dev/null
 done
 case "$arch" in x64) mach=x86_64 ;; *) mach="$arch" ;; esac
@@ -48,12 +49,13 @@ rm -rf "src/SimpleScanner/obj/Release/net10.0/$rid" "src/SimpleScanner/bin/Relea
 # The intermediate folder is removed first, since a change of this setting alone does not compile again.
 dotnet publish src/SimpleScanner/SimpleScanner.csproj -c Release -r "$rid" --self-contained true \
   -p:DebugType=none -p:DebugSymbols=false \
-  -p:UseAppHost=true -p:IncludeAmbe="$([ -n "${NO_AMBE:-}" ] && echo false || echo true)" -o "$app/Contents/MacOS"
+  -p:UseAppHost=true -p:IncludeAmbe="$([ -n "${NO_AMBE:-}" ] && echo false || echo true)" -p:IncludeSimpleRsp="$([ -n "${NO_SIMPLERSP:-}" ] && echo false || echo true)" -o "$app/Contents/MacOS"
 find "$app/Contents" -name '*.pdb' -delete
 
 cp LICENSE THIRD-PARTY-NOTICES.txt src/SimpleScanner/Assets/AppIcon.icns "$app/Contents/Resources/"
 
 [ -f "$app/Contents/MacOS/librtlsdr.dylib" ] || { echo "librtlsdr.dylib is missing from the app" >&2; exit 1; }
+[ -n "${NO_SIMPLERSP:-}" ] || [ -f "$app/Contents/MacOS/libsimplersp.dylib" ] || { echo "libsimplersp.dylib is missing from the app" >&2; exit 1; }
 # Every native library must hold code for the Mac this DMG is for.
 for lib in "$app/Contents/MacOS/"*.dylib; do
   lipo -archs "$lib" | tr ' ' '\n' | grep -qx "$mach" || { echo "$lib has no $mach code: $(lipo -archs "$lib")" >&2; exit 1; }

@@ -75,7 +75,7 @@ internal static partial class UsbReplug
             0 => (true, "done" + after),
             1 => (false, "radio not found on USB"),
             -1 => (false, "not possible on this system"),
-            ExclusiveAccess => (false, $"refused: still held by the SDRplay service{after}"),
+            ExclusiveAccess => (false, $"refused: still held by {(RspDrivers.Current == RspDriver.SimpleRsp ? "a program" : "the SDRplay service")}{after}"),
             _ => (false, $"refused (0x{r:x8}){after}"),
         };
     }

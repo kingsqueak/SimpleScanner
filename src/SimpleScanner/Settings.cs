@@ -116,6 +116,8 @@ public sealed class Settings
     /// <summary>Ask at each start which of the radios plugged in to use. Off: those marked for use
     /// (<see cref="RadioSettings.Use"/>) are run without asking, as long as one of them is there.</summary>
     public bool AskAtStart { get; set; } = true;
+    /// <summary>What works the RSPs, from the next start on; null: never chosen (see <see cref="Radio.SdrPlay.RspDrivers.For(Radio.SdrPlay.RspDriver?)"/>).</summary>
+    public Radio.SdrPlay.RspDriver? RspDriver { get; set; }
     /// <summary>Each radio's own settings, by its serial number.</summary>
     public Dictionary<string, RadioSettings> Radios { get; set; } = [];
     /// <summary>The radio a scan group is given to: group name to serial number. A group not here goes to any radio.</summary>

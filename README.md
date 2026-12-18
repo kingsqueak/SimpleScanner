@@ -287,13 +287,15 @@ lives in the same library, so a build without the library has no D-STAR speech e
   an RSPdx and an RSP1 together are what has been tried
 - The RSPduo works as one receiver (single-tuner mode) with its three inputs, from 0.6.0. Not yet
   tried on a real RSPduo: owners' reports are wanted (see [The RSPduo](#the-rspduo))
-- For an RSP, the SDRplay API 3.x, from <https://www.sdrplay.com/api/>. It is not included. For a dongle, see
+- For an RSP, simplersp, an optimized driver that comes with the app (from 0.9.0), or the SDRplay API
+  3.x, from <https://www.sdrplay.com/api/>, which does not. The API is used where it is installed; the
+  Radio tab's **RSP driver** changes over. On Windows install the API. For a dongle, see
   [RTL-SDR dongles](#rtl-sdr-dongles).
 
 ## Installing
 
 The packages are on the [Releases](https://github.com/kingsqueak/SimpleScanner/releases) page.
-For an RSP, install the SDRplay API first, on every system.
+For an RSP on Windows, install the SDRplay API first; elsewhere it is optional.
 
 - **macOS 14 or later**: `SimpleScanner-<version>-arm64.dmg` for Apple silicon, `-x64.dmg` for an
   Intel Mac. Drag SimpleScanner to Applications. It is not notarized by Apple: the first time,
@@ -324,7 +326,9 @@ The native libraries are built by the first `dotnet build` on macOS and Linux (o
 Apple silicon and Intel; on Windows `scripts/make-windows.sh` builds them with MinGW's gcc); they
 need a C compiler (gcc or clang): audio output (`native/audio`, miniaudio behind a small C shim),
 digital voice (`native/digital`, P25, DMR, NXDN and D-STAR), the MP3 encoder for the streams
-(`native/encode`, LAME), the AMBE+2 decoder (`native/ambe`) and, on macOS and Windows, librtlsdr with
+(`native/encode`, LAME), the AMBE+2 decoder (`native/ambe`), the simplersp driver for RSPs
+(`native/simplersp`; a C++ compiler, and on Linux `libusb-1.0-0-dev` and `pkg-config`; left out with
+`-p:IncludeSimpleRsp=false`, or `NO_SIMPLERSP=1` for the package scripts) and, on macOS and Windows, librtlsdr with
 libusb (`native/rtlsdr`; on Linux install the system's, `librtlsdr2` or `librtlsdr0`). After
 changing C code, run that library's `build.sh` again. The packages are built by the Packages
 workflow (`.github/workflows/packages.yml`), run by hand.
@@ -346,7 +350,8 @@ It includes miniaudio (`native/audio/miniaudio.h`, public domain or MIT-0, its a
 a part of RadioFoundry for the digital voice receivers (`native/digital/radiofoundry`, MIT, with an
 IMBE dequantizer from mbelib, ISC); a voice bit table from DSD in the D-STAR receiver (ISC); the
 mbelib AMBE decoders (`native/ambe/mbelib`, ISC); the LAME MP3 encoder (`native/encode/lame`,
-LGPL-2); and librtlsdr (`native/rtlsdr/rtl-sdr`, GPL-2.0-or-later) with libusb (`native/rtlsdr/libusb`,
+LGPL-2); [simplersp](https://github.com/kingsqueak/simplersp) with libmirisdr (`native/simplersp`,
+GPL-2.0-or-later); and librtlsdr (`native/rtlsdr/rtl-sdr`, GPL-2.0-or-later) with libusb (`native/rtlsdr/libusb`,
 LGPL-2.1-or-later). The app is built on Avalonia, SkiaSharp,
 CommunityToolkit.Mvvm and Microsoft.Data.Sqlite with SQLite, and uses the Inter typeface. Their
 notices ship with the app in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

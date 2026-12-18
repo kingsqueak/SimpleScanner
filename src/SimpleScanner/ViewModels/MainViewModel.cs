@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
 using SimpleScanner.Radio;
+using SimpleScanner.Radio.SdrPlay;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Styling;
@@ -516,6 +517,26 @@ public sealed partial class MainViewModel : ObservableObject
             _settings.AskAtStart = value;
             _settings.Save();
             OnPropertyChanged();
+        }
+    }
+
+    /// <summary>This build has a choice of RSP driver.</summary>
+    public bool HasRspDriverChoice { get; } = RspDrivers.HasSimpleRsp;
+    private const string SdrPlayDriver = "SDRplay API", SimpleRspDriver = "simplersp";
+    public IReadOnlyList<string> RspDriverNames { get; } = [SdrPlayDriver, SimpleRspDriver];
+
+    /// <summary>The RSP driver chosen. The library is loaded once, so a change takes effect when the app is next started.</summary>
+    public string SelectedRspDriver
+    {
+        get => (_settings.RspDriver is { } chosen ? RspDrivers.For(chosen) : RspDrivers.Current) == RspDriver.SimpleRsp ? SimpleRspDriver : SdrPlayDriver;
+        set
+        {
+            if (value is null || value == SelectedRspDriver) return;
+            var driver = value == SimpleRspDriver ? RspDriver.SimpleRsp : RspDriver.SdrPlayApi;
+            _settings.RspDriver = driver;
+            _settings.Save();
+            OnPropertyChanged();
+            Radio.Status = driver == RspDrivers.Current ? "" : "Takes effect when the app is next started";
         }
     }
 

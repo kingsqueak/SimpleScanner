@@ -83,6 +83,11 @@ public sealed class RemoteReceiver : IReceiver
             start.ArgumentList.Add(spec.Serial ?? "");
             start.ArgumentList.Add("--family");
             start.ArgumentList.Add(RadioFamilies.ArgName(spec.Family));
+            if (spec.Family == RadioFamily.SdrPlay)
+            {
+                start.ArgumentList.Add("--rsp-driver");
+                start.ArgumentList.Add(Radio.SdrPlay.RspDrivers.ArgName(Radio.SdrPlay.RspDrivers.Current));
+            }
             if (changeable) start.ArgumentList.Add("--any");
             if (spec.SampleRate is { } rate)
             {

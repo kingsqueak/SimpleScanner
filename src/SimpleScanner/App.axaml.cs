@@ -28,6 +28,9 @@ public partial class App : Application
             var store = AppFiles.OpenStore();
             FillLocations(store);
             var settings = Settings.Load();
+            // Before any radio is looked for: the library is loaded then.
+            Radio.SdrPlay.RspDrivers.Use(Radio.SdrPlay.RspDrivers.For(settings.RspDriver));
+            RadioLog.Write($"RSP driver: {Radio.SdrPlay.RspDrivers.ArgName(Radio.SdrPlay.RspDrivers.Current)}");
             var args = desktop.Args ?? [];
             // --start: switch the receivers on at launch. Nobody need be there to answer, so nothing is asked, and as
             // with --no-chooser the radios marked for use are run, or the one used last.

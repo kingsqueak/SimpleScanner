@@ -7,7 +7,7 @@ It can also shape the sound with an EQ and a compressor, hunt the bands for sign
 ## What you need
 
 - An SDRplay RSP receiver or an RTL-SDR dongle, and an antenna (see **Hardware**).
-- For an RSP: the SDRplay API, version 3. It is SDRplay's own software and is not part of SimpleScanner: download its installer from sdrplay.com/api and run it before the first start. A dongle does not need it.
+- For an RSP: nothing more on a Mac or on Linux, where **simplersp**, a driver that comes with the app, is used when the SDRplay API is not installed. On Windows: the SDRplay API, version 3. It is SDRplay's own software and is not part of SimpleScanner: download its installer from sdrplay.com/api and run it before the first start. Where the API is installed it is used unless you choose simplersp on the **Radio** tab (see **RSP driver** under **The Radio tab**). A dongle needs neither.
 - For a dongle: nothing more on a Mac; on Windows its driver has to be set once, and on Linux there are two things to know (see **RTL-SDR dongles** under **Hardware**).
 - For the RadioReference browser only: your own radioreference.com account with a Premium subscription (see **RadioReference**).
 
@@ -527,8 +527,9 @@ The settings of one radio: the one chosen in the **Receiver** box, which is the 
 - **Receiver**: the radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it. An RSP another program is using is not listed; a dongle is, but will not start. For one plugged in but not running, see **Change over to this radio now** under **Several radios**.
 - **Use at start**: this radio is one to use: ticked already in the list at start, or used without asking when **Ask at start** is off (see **Several radios**). Takes effect at the next start.
 - **Ask at start**: show the list of receivers at each start. For the whole app, not one radio.
+- **RSP driver**: what works the RSP receivers, all of them; a change takes effect when the app is next started. **SDRplay API** is SDRplay's own software, installed separately. **simplersp** is an optimized driver that comes with the app and needs nothing installed on a Mac. It is used from the start on a Mac or on Linux when the SDRplay API is not installed. It has been tried on an RSPdx and an RSP1 on a Mac. The level bar can read differently with each, so check **Squelch** after changing. On Windows simplersp needs the WinUSB driver for the RSP, set with Zadig as for a dongle (see **RTL-SDR dongles** under **Hardware**), and the SDRplay API cannot use the RSP while it has that driver; this has not been tried. On Linux, plug the RSP in again after installing the package.
 - **Antenna**: the antenna socket, on models with more than one that the app can switch (see **Hardware**). The list appears once the radio has started.
-- An RTL-SDR dongle has controls of its own here: see **RTL-SDR dongles** under **Hardware**. Those below are an RSP's, except **Receiver**, **Use at start**, **Ask at start**, **Correction** and **Pan**, which every radio has.
+- An RTL-SDR dongle has controls of its own here: see **RTL-SDR dongles** under **Hardware**. Those below are an RSP's, except **Receiver**, **Use at start**, **Ask at start**, **RSP driver**, **Correction** and **Pan**, which every radio has.
 - **Gain (LNA step)**: front-end attenuation; 0 is the most gain. With Auto gain on, this is the most gain the scanner may use. The number of steps depends on the model and the band: a band with fewer steps uses its highest one, and the step set here comes back on bands that have it, so a scan through such a band does not lower it. Each radio keeps its own step.
 - **Auto gain**: the scanner steps the radio's front-end attenuation up on overload and back down when it clears.
 - **Correction**: frequency correction in parts per million, a tenth at a time with − and + (whole parts on a dongle). Leave at 0 unless signals on known frequencies all read off by the same proportion.
@@ -554,7 +555,7 @@ The EQ and compressor, the same for every radio; see **EQ and compressor** under
 
 # Hardware
 
-SimpleScanner works SDRplay RSP receivers, through SDRplay's API version 3, and RTL-SDR dongles, through librtlsdr. Either kind works alone, and they can run side by side (see **Several radios**). It does not work other makes of SDR (Airspy, HackRF and so on).
+SimpleScanner works SDRplay RSP receivers, through SDRplay's API version 3 or the simplersp driver that comes with it, and RTL-SDR dongles, through librtlsdr. Either kind works alone, and they can run side by side (see **Several radios**). It does not work other makes of SDR (Airspy, HackRF and so on).
 
 ## The RSP models
 
@@ -611,7 +612,7 @@ An RSPdx alone, an RSPdx with an RSP1, and an RSPdx with an RTL-SDR dongle (a No
 
 - Coverage in the app is 0.1 to 2000 MHz, less the blocked cellular bands. An RTL-SDR dongle reaches 1766 MHz; above that it gives silence.
 - A radio can be held by one program at a time. Close other SDR programs before starting, and wait a few seconds after closing one.
-- For an RSP, the computer needs the SDRplay API installed and its service running. If the app says the API is not installed or its service is not answering, install it from sdrplay.com/api, or restart the service or the computer.
+- With **RSP driver** set to SDRplay API, the computer needs that API installed and its service running. If the app says the API is not installed or its service is not answering, install it from sdrplay.com/api, or restart the service or the computer.
 - Several radios at once need USB bandwidth for each (see **Several radios**).
 
 ## Antennas
@@ -625,7 +626,7 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 - **An RTL-SDR dongle stops by itself**: the message says why. `SimpleScanner.log` has more, to send in with a report: on Windows in `%LOCALAPPDATA%\SimpleScanner`, on a Mac in `~/Library/Logs`.
 - **An RTL-SDR dongle is listed but does not start**: usually another program has it. On Windows it may lack the WinUSB driver (see **RTL-SDR dongles** under **Hardware**). On Linux it may be the USB permission: unplug it and plug it in again.
 - **"No radio found"**: neither an RSP nor a dongle answered. Check the cable, and close other radio programs.
-- **"The SDRplay API is not installed"** (for an RSP; a dongle does not need it): install it from sdrplay.com/api and start again.
+- **"The SDRplay API is not installed"** (for an RSP; a dongle does not need it): install it from sdrplay.com/api and start again, or choose simplersp as the **RSP driver** on the **Radio** tab.
 - **Running but silent**: check Mute, Volume, the Output device on Settings, and that the squelch mark is below the signal. Check the Antenna socket chosen on the Radio tab.
 - **The scan never stops, or stops on noise**: the squelch mark is too high, or too low. Set it just above the bar's resting level, or switch on Auto squelch.
 - **OVERLOAD shows often**: leave Auto gain on, raise the LNA step, and switch on the MW/FM broadcast notch.

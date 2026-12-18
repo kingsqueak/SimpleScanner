@@ -1,0 +1,5 @@
+upstream/ simplersp, commit 37552ef52a5daa73de218c545c64497d8d9317ab
+          https://github.com/kingsqueak/simplersp (GPL-2.0-or-later, upstream/COPYING)
+          The library and the libmirisdr core it is built on, unchanged; taken with update.sh. Its programs, tests and
+          SoapySDR module are left out.
+libusb    ../rtlsdr/libusb, version 1.0.30 (see ../rtlsdr/UPSTREAM), for macOS and Windows. Linux uses the system's.

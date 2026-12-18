@@ -11,7 +11,8 @@ namespace SimpleScanner.Radio.SdrPlay;
 /// An SDRplay RSP through the vendor's API 3.x (written for the RSPdx and RSPdx-R2; the other
 /// single-tuner models stream too, without antenna selection). The RSPduo is run as one receiver,
 /// in its single-tuner mode, on the tuner its chosen input belongs to (see <see cref="AntennasFor"/>).
-/// The API and its background service come from SDRplay's installer; this loads the library when first used.
+/// The API and its background service come from SDRplay's installer, or the same functions from simplersp, which comes with the
+/// app and needs no service (see <see cref="RspDrivers"/>); the library is loaded when first used.
 ///
 /// Gain: both parts are ours. The LNA state is fixed at <see cref="GainStep"/>, or with
 /// <see cref="AutoGain"/> moved by <see cref="AutoGainStep"/>. The IF gain reduction is set from the
@@ -449,12 +450,17 @@ public sealed unsafe class SdrPlaySource : IIqSource
             try { err = Native.Open(); }
             catch (DllNotFoundException)
             {
-                throw new InvalidOperationException(
-                    "The SDRplay API is not installed. Download and install it from sdrplay.com/api, then start again.");
+                throw new InvalidOperationException(RspDrivers.Current == RspDriver.SimpleRsp
+                    ? "The simplersp driver could not be loaded. Choose the SDRplay API as the RSP driver on the Radio tab, or install SimpleScanner again."
+                    : "The SDRplay API is not installed. Download and install it from sdrplay.com/api, then start again."
+                        + (RspDrivers.HasSimpleRsp ? " Or choose simplersp as the RSP driver on the Radio tab." : ""));
             }
+            if (err != Err.Success && RspDrivers.Current == RspDriver.SimpleRsp)
+                throw new InvalidOperationException($"The simplersp driver did not start ({Native.ErrorText(err)}). Start SimpleScanner again.");
             if (err != Err.Success)
                 throw new InvalidOperationException(
-                    $"The SDRplay API service is not answering ({Native.ErrorText(err)}). Restart the service or the computer.");
+                    $"The SDRplay API service is not answering ({Native.ErrorText(err)}). Restart the service or the computer"
+                    + (RspDrivers.HasSimpleRsp ? ", or choose simplersp as the RSP driver on the Radio tab." : "."));
             float version = 0;
             Native.ApiVersion(&version);
             if (version < 3.07f)

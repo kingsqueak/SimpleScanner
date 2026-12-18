@@ -134,8 +134,25 @@ internal static unsafe partial class Native
 
     static Native() => NativeResolver.Add(Lib, Candidates);
 
-    // The API is installed by SDRplay's own installer, outside the places .NET looks.
+    // The API is installed by SDRplay's own installer, outside the places .NET looks. simplersp, which has the same
+    // functions, is beside the app. Only the one chosen is looked for: the other would not be noticed for what it is.
     private static IEnumerable<string> Candidates()
+    {
+        return RspDrivers.Current == RspDriver.SimpleRsp ? [RspDrivers.SimpleRspPath] : ApiCandidates();
+    }
+
+    /// <summary>SDRplay's API is on this computer (its service may still be off).</summary>
+    public static bool ApiInstalled
+    {
+        get
+        {
+            foreach (string c in ApiCandidates())
+                if (NativeLibrary.TryLoad(c, out nint handle)) { NativeLibrary.Free(handle); return true; }
+            return false;
+        }
+    }
+
+    private static IEnumerable<string> ApiCandidates()
     {
         if (OperatingSystem.IsWindows())
         {

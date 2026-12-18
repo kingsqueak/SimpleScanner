@@ -44,6 +44,9 @@ public class RtlTcpSource : RtlSourceBase
 
     /// <summary>Make each frequency call take this long, as librtlsdr's does (about 30 ms on an R820T).</summary>
     public TimeSpan TuneCallTime { get; set; }
+    /// <summary>Read in pieces of odd sizes, so an I/Q pair is split across reads. (Done here, not by a server sending
+    /// small pieces: those fill the socket's buffer on Linux and the stream falls to a fraction of its rate.)</summary>
+    public bool OddReads { get; set; }
     /// <summary>A frequency the "device" refuses.</summary>
     public uint? RefuseHz { get; set; }
     /// <summary>Refuse every frequency but the one a start asks for: opened, sending, and deaf to tuning.</summary>
@@ -260,11 +263,12 @@ public class RtlTcpSource : RtlSourceBase
     {
         var buffer = new byte[ReadBuffer];
         string why = "the server closed the connection";
+        int reads = 0;
         try
         {
             while (!stop.Set)
             {
-                int n = stream.Read(buffer);
+                int n = stream.Read(buffer, 0, OddReads ? 1 + 2 * (++reads % 700) : buffer.Length);     // 3, 5, ... bytes
                 if (n <= 0 || stop.Set) break;
                 // Still at the server's old rate: thrown away whole (an even count, so pairs stay whole).
                 if (Stopwatch.GetTimestamp() < Volatile.Read(ref _discardUntil) && n % 2 == 0) continue;

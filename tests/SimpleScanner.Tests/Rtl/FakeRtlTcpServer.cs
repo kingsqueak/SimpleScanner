@@ -72,8 +72,6 @@ public sealed class FakeRtlTcpServer : IDisposable
     public long FirstConnectionStallsAfterBytes { get; set; }
     /// <summary>Drop each connection after this many sample bytes (0: never).</summary>
     public long CloseAfterBytes { get; set; }
-    /// <summary>Send in pieces of odd sizes, so an I/Q pair is split across reads.</summary>
-    public bool OddChunks { get; set; }
     /// <summary>Every sample is the same byte on I and Q, <see cref="Code"/> of the frequency it was tuned to, so a test can
     /// tell which frequency each sample is from. For <see cref="Settle"/> after a frequency command, <see cref="JunkCode"/>.</summary>
     public bool CodeByFrequency { get; set; }
@@ -190,7 +188,6 @@ public sealed class FakeRtlTcpServer : IDisposable
         var phase = new double[16];
         var buf = new byte[65_536];
         long start = Stopwatch.GetTimestamp(), pairsSent = 0, bytesThisConnection = 0;
-        int chunkAt = 0;
         bool first;
         lock (_gate) first = Connections == 1;
         while (!ct.IsCancellationRequested && !_disposed)
@@ -217,14 +214,8 @@ public sealed class FakeRtlTcpServer : IDisposable
             }
             else Fill(buf.AsSpan(0, 2 * pairs), rate, phase, rng);
             pairsSent += pairs;
-            int bytes = 2 * pairs, at = 0;
-            while (at < bytes)
-            {
-                int n = bytes - at;
-                if (OddChunks) n = Math.Min(n, 1 + 2 * (++chunkAt % 700));     // 3, 5, ... bytes: pairs split
-                stream.Write(buf, at, n);
-                at += n;
-            }
+            int bytes = 2 * pairs;
+            stream.Write(buf, 0, bytes);
             Interlocked.Add(ref _sent, bytes);
             bytesThisConnection += bytes;
             if (CloseAfterBytes > 0 && bytesThisConnection >= CloseAfterBytes) return;

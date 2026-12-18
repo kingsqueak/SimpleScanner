@@ -291,10 +291,10 @@ public sealed class RtlTcpSourceTests : IDisposable
     public void PairsSplitAcrossReadsAreJoined()
     {
         var server = Server();
-        server.OddChunks = true;
         server.CarriersHz = [162_500_000];
         server.NoiseDbfs = -70;
         var src = Source(server);
+        src.OddReads = true;
         var kept = new List<float>();
         src.Samples += (i, q, _) =>
         {

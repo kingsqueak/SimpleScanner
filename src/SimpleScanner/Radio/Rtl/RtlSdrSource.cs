@@ -210,6 +210,18 @@ public sealed unsafe class RtlSdrSource : RtlSourceBase
         catch (EntryPointNotFoundException) { _canAskLock = false; return true; }
     }
 
+    protected override string DeviceRemark()
+    {
+        if (_dev == 0 || !_canAskLock || !RtlSdrNative.HasCenterAndGain) return "";
+        try
+        {
+            int careful = 0;
+            uint refused = RtlSdrNative.GetRefused(_dev, &careful);
+            return $"; {refused} USB requests refused since it was opened{(careful != 0 ? ", stock order" : "")}";
+        }
+        catch (EntryPointNotFoundException) { return ""; }
+    }
+
     protected override void DeviceSetDirectSampling(int mode) => Check(RtlSdrNative.SetDirectSampling(_dev, mode), "direct sampling");
     protected override void DeviceSetTunerGainMode(bool manual) => Check(RtlSdrNative.SetTunerGainMode(_dev, manual ? 1 : 0), "the gain mode");
     protected override void DeviceSetTunerGain(int tenthsDb) => Check(RtlSdrNative.SetTunerGain(_dev, tenthsDb), "the gain");

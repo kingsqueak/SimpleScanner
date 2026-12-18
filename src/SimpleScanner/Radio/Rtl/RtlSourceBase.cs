@@ -196,6 +196,8 @@ public abstract class RtlSourceBase : IIqSource
     /// <summary>Whether the tuner locked at the last tuning; true where that is not known. A tuning without a lock is no
     /// error to librtlsdr, but nothing on the frequency is heard.</summary>
     protected virtual bool DeviceLocked() => true;
+    /// <summary>What the transport has to add to the log's line on how the dongle is doing. Under _ctl.</summary>
+    protected virtual string DeviceRemark() => "";
     /// <summary>DC on the antenna socket. librtlsdr cannot tell whether the dongle has the parts for it.</summary>
     protected virtual void DeviceSetBiasTee(bool on) { }
     /// <summary>Start delivering bytes to <see cref="OnRawBytes"/> on a thread of the transport's own.</summary>
@@ -741,10 +743,22 @@ public abstract class RtlSourceBase : IIqSource
         if (HasOffsetTuning) DeviceSetOffsetTuning(_offsetTuning);
     }
 
-    private static void Try(Action a, string what)
+    // Under _ctl. The same failure is said once in ten seconds, with how often it came: a slider moved would otherwise fill the log.
+    private readonly Dictionary<string, (long Said, int Since)> _tryFailures = [];
+    private void Try(Action a, string what)
     {
         try { a(); }
-        catch (Exception ex) { RadioLog.Write($"rtl: setting {what} failed: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            bool known = _tryFailures.TryGetValue(what, out var was);
+            if (known && Stopwatch.GetElapsedTime(was.Said) < TimeSpan.FromSeconds(10))
+            {
+                _tryFailures[what] = (was.Said, was.Since + 1);
+                return;
+            }
+            _tryFailures[what] = (Stopwatch.GetTimestamp(), 0);
+            RadioLog.Write($"rtl: setting {what} failed: {ex.Message}{(was.Since > 0 ? $" ({was.Since} more since the last such line)" : "")}");
+        }
     }
 
     // ---- the stream -----------------------------------------------------------------------
@@ -916,6 +930,9 @@ public abstract class RtlSourceBase : IIqSource
             bool pending;
             lock (_tuneGate) pending = _doneSeq != _tuneSeq;
             if (pending) Retune();
+            // A tuning that failed is tried again while nobody asks for another: where a whole scan fits one window
+            // nobody does, and it stayed silent for good.
+            else if (_tuneFailures > 0 && Stopwatch.GetElapsedTime(_failedAt) > TryAgainAfter) Retune(again: true);
             if (Stopwatch.GetTimestamp() >= nextReading)
             {
                 GainTick();
@@ -926,7 +943,7 @@ public abstract class RtlSourceBase : IIqSource
 
     private static long Ticks(TimeSpan t) => (long)(t.TotalSeconds * Stopwatch.Frequency);
 
-    private void Retune()
+    private void Retune(bool again = false)
     {
         long seq;
         double hz;
@@ -970,7 +987,7 @@ public abstract class RtlSourceBase : IIqSource
             clean = now + InFlightPairs;
             if (ArrivesOnTime && _clock.At(returned) is { } taken) clean = Math.Clamp(taken, now, clean);
             clean = ok ? clean + SettlePairs : now;
-            if (_tuneSeq == seq)                         // otherwise a newer request: the loop goes round again at once
+            if (_tuneSeq == seq && (ok || !again))       // otherwise a newer request, and the loop goes round again at once; or still failing, said already
             {
                 // Failed: said at once, with the next block, or the scan would wait for it (its wait counts samples
                 // delivered). But the dongle is still where it was, so until a tuning works what it sends is
@@ -987,7 +1004,8 @@ public abstract class RtlSourceBase : IIqSource
 
     // ---- on the control thread only ----
     private int _tuneFailures;                          // in a row
-    private long _failingSince;
+    private long _failingSince, _failedAt;
+    private static readonly TimeSpan TryAgainAfter = TimeSpan.FromMilliseconds(250);
     private string _tuneTrouble = "";
     private bool _saidTooHigh;
     private readonly Queue<long> _stops = [];           // when it last had to be started again
@@ -1021,7 +1039,9 @@ public abstract class RtlSourceBase : IIqSource
         long pairs = SamplesFromRadio;
         bool troubled = _statsFailed > 0 || _statsUnlocked > 0 || _statsSlowest > 1000 || pairs - _statsPairs < 0.95 * SampleRate * seconds;
         if (seconds < (last ? 10 : StatsEverySeconds(_statsLines, troubled))) return;
-        RadioLog.Write($"rtl: {Description}: {StatsText(seconds, pairs - _statsPairs, SampleRate, _statsTunes, _statsFailed, _statsUnlocked, _statsMs, _statsSlowest, _tuneTrouble)}");
+        string remark;
+        lock (_ctl) remark = _open ? DeviceRemark() : "";
+        RadioLog.Write($"rtl: {Description}: {StatsText(seconds, pairs - _statsPairs, SampleRate, _statsTunes, _statsFailed, _statsUnlocked, _statsMs, _statsSlowest, _tuneTrouble)}{remark}");
         _statsLines++;
         _statsSince = Stopwatch.GetTimestamp();
         _statsPairs = pairs;
@@ -1079,6 +1099,7 @@ public abstract class RtlSourceBase : IIqSource
                 RadioLog.Write($"rtl: tuning to {hz / 1e6:0.####} MHz failed: {ex.Message}");
             }
             _tuneTrouble = ex.Message;
+            _failedAt = Stopwatch.GetTimestamp();
             return false;
         }
     }

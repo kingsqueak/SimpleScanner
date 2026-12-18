@@ -986,6 +986,30 @@ public sealed class RtlTcpSourceTests : IDisposable
         Assert.True(server.Connections >= 4, $"{server.Connections} connections");
     }
 
+    // A scan that fits one window asks for one tuning: refused, it stayed silent for good.
+    [Fact]
+    public void ARefusedTuningIsTriedAgainByItself()
+    {
+        var server = Server();
+        server.CodeByFrequency = true;
+        var src = Source(server);
+        var seen = new List<Seen>();
+        int tunes = 0;
+        Watch(src, seen, () => Volatile.Read(ref tunes));
+        src.Start(Rate, 150_000_000);
+        src.RefuseHz = 151_000_000;
+        src.Tune(151_000_000);
+        Assert.True(WaitFor(() => { lock (seen) return seen.Any(s => s.Retuned); }));
+        Thread.Sleep(700);
+        // Said once, however often it is tried.
+        lock (seen) Assert.Single(seen, s => s.Retuned);
+        src.RefuseHz = null;
+        Volatile.Write(ref tunes, 1);
+        Assert.True(WaitFor(() => { lock (seen) return seen.Any(s => s.Tunes == 1 && s.Codes.SetEquals([FakeRtlTcpServer.Code(151_000_000)])); }));
+        Assert.Equal(151_000_000, server.Frequency);
+        Assert.Equal(1, server.Connections);
+    }
+
     // Samples come but no tuning works: a scan went on in silence for ever, "Scanning" on the display.
     [Fact]
     public void ADongleThatTakesNoTuningIsStartedAgainThenGivenUp()

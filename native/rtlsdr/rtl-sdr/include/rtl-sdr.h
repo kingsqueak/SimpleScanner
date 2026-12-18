@@ -151,6 +151,10 @@ RTLSDR_API int rtlsdr_set_center_freq_and_gain(rtlsdr_dev_t *dev, uint32_t freq,
  * (the tuning call says 0, success, all the same), -1 another tuner. No request is made. */
 RTLSDR_API int rtlsdr_get_tuner_lock(rtlsdr_dev_t *dev);
 
+/* SimpleScanner's addition: how many requests the dongle has refused since it was opened, and whether
+ * it is now sent the stock order of requests (careful: 1), slower but with none left out. */
+RTLSDR_API uint32_t rtlsdr_get_refused(rtlsdr_dev_t *dev, int *careful);
+
 /*!
  * Get actual frequency the device is tuned to.
  *

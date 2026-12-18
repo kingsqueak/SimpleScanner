@@ -99,7 +99,7 @@ private:
     Change change_to(const Target &next);
     void tell_overload(int kind);
     void steer(const Level &level, uint64_t target);
-    void heard(const short *i, const short *q, size_t count, uint64_t target);
+    void heard(const short *i, const short *q, size_t count, uint64_t target, bool clipped);
 
     /* libmirisdr's callbacks */
     static void samples(unsigned char *buf, uint32_t len, void *receiver);
@@ -147,14 +147,11 @@ private:
     bool flying_ = false; /* a tune has not shown in the stream yet */
     uint32_t tag_ = 0;    /* its */
     Change flying_change_;
-    uint64_t flying_number_ = 0; /* its target's */
-    uint64_t in_force_ = 0;      /* the number of the target the samples now come with */
 
     /* 7.5, 7.6. The USB thread's and update()'s, under mutex_ */
     Overload overload_;
     Agc agc_;
     bool agc_measuring_ = false;
-    bool clip_seen_ = false; /* in the raw samples since the AGC last heard */
     std::array<uint64_t, kinds> flying_asked_{};
 
     std::atomic<bool> cancel_{false};

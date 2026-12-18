@@ -24,6 +24,7 @@
 #include <thread>
 #include <vector>
 
+#include "agc.h"
 #include "sdrplay_api.h"
 #include "settings.h"
 
@@ -115,8 +116,11 @@ public:
         void *context;
         sdrplay_api_TunerSelectT tuner;
         sdrplay_api_GainValuesT *gain_values; /* in its parameters */
-        /* 7.5: each block as the program gets it, and the target it comes with. May be empty */
-        std::function<void(const short *, const short *, size_t, uint64_t)> heard;
+        /* 7.5: each block as the program gets it, the target it comes with, and whether the
+           converters clipped in the samples it was made of. May be empty */
+        std::function<void(const short *, const short *, size_t, uint64_t, bool)> heard;
+        /* 7.6: the converters are overloaded, or no longer. May be empty */
+        std::function<void(bool)> clipping;
     };
 
     /* owner only says whose callbacks these are. failed is called from the thread when it
@@ -164,6 +168,7 @@ private:
     void drop_before(uint64_t pos);
     void deliver();
     unsigned int call(uint64_t pos, unsigned int count);
+    void watch(uint64_t pos, size_t count);
     void send(sdrplay_api_EventT event, sdrplay_api_EventParamsT &params);
     uint64_t number(uint64_t pos) const;
     uint64_t out_number(uint64_t pos) const;
@@ -196,6 +201,15 @@ private:
     bool held_ = false; /* a change is on its way, and nothing from held_from_ on goes out */
     bool held_gap_ = false;
     uint64_t held_from_ = 0;
+
+    /* 7.6: raw samples that say nothing about an overload, as the tuner settled then. Not the
+       same as the holes, as after a change of gain the program does get them */
+    std::vector<Hole> unsettled_;
+    bool dirty_ = false; /* a change shows from dirty_from_ on, and has not settled */
+    uint64_t dirty_from_ = 0;
+    ClipWatch clips_;
+    uint64_t watched_ = 0;  /* up to here */
+    bool clipped_ = false;  /* since the last block */
 
     /* The sample number the program sees: first_number_ at first_pos_ */
     bool numbered_ = false;

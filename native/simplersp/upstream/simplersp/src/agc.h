@@ -1,6 +1,6 @@
 /*
- * Overload events and the AGC (sections 7.5 and 7.6). Both only decide: they are fed the
- * level of the raw samples, and say what to tell the program or which gRdB to take.
+ * Overload events and the AGC (sections 7.5 and 7.6). They only decide: they are fed samples or
+ * their level, and say what to tell the program or which gRdB to take.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -8,17 +8,31 @@
 #ifndef SIMPLERSP_AGC_H
 #define SIMPLERSP_AGC_H
 
+#include <array>
 #include <cstddef>
 
 namespace simplersp {
 
-/* What a run of raw samples looks like to both */
+/* What a run of samples looks like to the AGC */
 struct Level {
     double power = 0; /* the sum of i² + q², in steps of the 16 bit samples */
     double sum_i = 0, sum_q = 0;
     size_t count = 0;
-    bool clipped = false; /* a sample at the converters' limit, or one that wrapped round */
+    bool clipped = false; /* the converters clipped in the raw samples it came from */
 
+    /* The power without the DC offset, which the program never sees: the set point is of the
+       signal [7.5] */
+    double signal_power() const;
+    void take(const Level &other);
+
+    void add(const short *i, const short *q, size_t count);
+};
+
+/* 7.6. Whether the converters are overloaded, from their own samples: before any correction, as
+   that is where a level means clipping. Only samples of a settled tuner may be fed; the time in
+   between passes. Nothing starts afresh with a retune, so a scanner's short stays add up */
+class ClipWatch {
+public:
     /* At or beyond this a sample counts as clipped. Every format libmirisdr delivers reaches it
        at full scale: 8 bits shifted up give 32512 */
     static constexpr int clip = 32000;
@@ -27,14 +41,32 @@ struct Level {
        it is near full scale anyway */
     static constexpr int jump = 49152;
 
-    /* The power without the DC offset, which the program never sees: the set point is of the
-       signal [7.5] */
-    double signal_power() const;
-    void take(const Level &other);
+    /* An overload: in the last 50 ms, so many clipped samples, in so many different
+       milliseconds. An impulse may ring through the filters for many samples, but not for long */
+    static constexpr unsigned int enough = 10, spread = 3;
+    static constexpr double slice_s = 0.001;
+    static constexpr size_t slices = 50;
+    /* It is over when that has not been so for this long, with this much of it heard */
+    static constexpr double quiet_s = 0.1, least_heard_s = 0.01;
 
-    void add(const short *pairs, size_t pairs_count);
-    /* The same, from the program's two arrays */
-    void add(const short *i, const short *q, size_t count);
+    /* The next samples. Returns whether any of them clipped */
+    bool feed(const short *i, const short *q, size_t count, double rate);
+    /* Time without samples that count */
+    void pass(double seconds);
+    bool clipping() const { return clipping_; }
+
+private:
+    void go_on(double seconds);
+    bool over() const { return clips_ >= enough && clipped_slices_ >= spread; }
+
+    std::array<size_t, slices> slice_{}; /* clipped samples in each, a ring */
+    size_t at_ = 0;                      /* the slice now */
+    double into_ = 0;                    /* s of it that are gone */
+    size_t clips_ = 0, clipped_slices_ = 0;
+    bool clipping_ = false;
+    double quiet_ = 0, heard_ = 0; /* s */
+    bool follows_ = false;         /* the next sample follows last_ */
+    int last_i_ = 0, last_q_ = 0;
 };
 
 /* 7.6. One event at a time: after one, the next waits for the program's acknowledgement */
@@ -42,19 +74,15 @@ class Overload {
 public:
     enum { none = -1, detected = 0, corrected = 1 };
 
-    /* Returns the event to send now, or none */
-    int feed(const Level &level, double rate);
+    /* Both return the event to send now, or none */
+    int now(bool clipping);
     int acknowledged();
     void reset();
-
-    /* the converters have not clipped for this long: corrected */
-    static constexpr double quiet_s = 0.25;
 
 private:
     int due();
 
     bool clipping_ = false;
-    double quiet_ = 0;
     int told_ = corrected;
     bool waiting_ = false;
 };

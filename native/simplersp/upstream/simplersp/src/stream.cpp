@@ -29,6 +29,11 @@ constexpr double gain_patience = 0.010; /* s */
    some of them are good. It never comes this late in a stream that works */
 constexpr double longest_settling = 0.050; /* s */
 
+/* 7.6: for an overload the tuner settles this much longer than for the program. libmirisdr says
+   when the synthesizer has; a strong signal can keep the converters at their end for longer
+   (test report 12). As much as is left out at the start of a run, and by the AGC */
+constexpr double clip_settling = 0.002; /* s */
+
 thread_local const void *calling_for = nullptr;
 
 } // namespace
@@ -202,6 +207,8 @@ void Delivery::absorb(const Item &item)
         held_from_ = held_ ? std::min(held_from_, item.pos) : item.pos;
         held_gap_ = item.change.gap;
         held_ = true;
+        dirty_from_ = dirty_ ? std::min(dirty_from_, item.pos) : item.pos;
+        dirty_ = true;
         return;
     case Item::What::clean:
         clean(item.pos, item.change);
@@ -230,6 +237,9 @@ void Delivery::begin_run(const Item &item)
 {
     drop_before(UINT64_MAX);
     holes_.clear();
+    unsettled_.clear();
+    dirty_ = false;
+    watched_ = 0;
     for (Due &d : due_) d.pos = 0;
     due_.push_back({0, item.change});
     held_ = false;
@@ -286,6 +296,8 @@ void Delivery::clean(uint64_t pos, const Change &change)
 {
     if (change.gap) holes_.push_back({held_ ? held_from_ : pos, pos});
     held_ = false;
+    unsettled_.push_back({dirty_ ? dirty_from_ : pos, pos + static_cast<uint64_t>(clip_settling * rate_)});
+    dirty_ = false;
     due_.push_back({pos, change});
 }
 
@@ -345,6 +357,41 @@ void Delivery::deliver()
     }
 }
 
+/* 7.6: looks for clipping in the raw samples from pos on, which are in raw_i_ and raw_q_ */
+void Delivery::watch(uint64_t pos, size_t count)
+{
+    const uint64_t end = pos + count;
+    const bool before = clips_.clipping();
+    uint64_t at = pos;
+
+    if (pos > watched_) clips_.pass(static_cast<double>(pos - watched_) / rate_);
+    watched_ = end;
+    unsettled_.erase(std::remove_if(unsettled_.begin(), unsettled_.end(), [&](const Hole &h) { return h.to <= pos; }),
+                     unsettled_.end());
+    while (at < end) {
+        uint64_t to = end;
+        bool settled = true;
+        const auto look = [&](uint64_t from, uint64_t until) {
+            if (at >= from && at < until) {
+                to = settled ? std::min(end, until) : std::max(to, std::min(end, until));
+                settled = false;
+            } else if (settled && from > at) {
+                to = std::min(to, from);
+            }
+        };
+
+        for (const Hole &h : unsettled_) look(h.from, h.to);
+        /* one that is never confirmed does not hide an overload for ever */
+        if (dirty_) look(dirty_from_, dirty_from_ + static_cast<uint64_t>(longest_settling * rate_));
+        if (settled)
+            clipped_ = clips_.feed(&raw_i_[at - pos], &raw_q_[at - pos], static_cast<size_t>(to - at), rate_) || clipped_;
+        else
+            clips_.pass(static_cast<double>(to - at) / rate_);
+        at = to;
+    }
+    if (clips_.clipping() != before && program_.clipping) program_.clipping(!before);
+}
+
 /* One block */
 /* Gives the program the samples from pos on, count at most, and what is due with them.
    Returns how many it took */
@@ -372,6 +419,7 @@ unsigned int Delivery::call(uint64_t pos, unsigned int count)
         any = true;
         d = due_.erase(d);
     }
+    if (any) clipped_ = false; /* that was before the change */
 
     /* Delivered samples are counted on from here when their rate changes, or a run begins */
     if (!out_numbered_ || resume_ || (any && !(all.process == processor_.what()))) {
@@ -413,6 +461,7 @@ unsigned int Delivery::call(uint64_t pos, unsigned int count)
         q_.resize(count);
     }
     pipe.read(0, count, raw_i_.data(), raw_q_.data());
+    watch(pos, count);
 
     const size_t out = processor_.run(pos, raw_i_.data(), raw_q_.data(), count, i_.data(), q_.data(), &first);
 
@@ -430,7 +479,8 @@ unsigned int Delivery::call(uint64_t pos, unsigned int count)
     params.numSamples = static_cast<unsigned int>(out);
     reset_ = false;
     program_.functions.StreamACbFn(i_.data(), q_.data(), &params, static_cast<unsigned int>(out), reset, program_.context);
-    if (program_.heard) program_.heard(i_.data(), q_.data(), out, target_);
+    if (program_.heard) program_.heard(i_.data(), q_.data(), out, target_, clipped_);
+    clipped_ = false;
     return count;
 }
 

@@ -31,25 +31,6 @@ constexpr double sure_db = 3;
 
 } // namespace
 
-void Level::add(const short *pairs, size_t pairs_count)
-{
-    double sum = 0, si = 0, sq = 0;
-    bool any = false;
-
-    for (size_t k = 0; k < 2 * pairs_count; k++) {
-        const int v = pairs[k];
-
-        sum += static_cast<double>(v) * v;
-        (k & 1 ? sq : si) += v;
-        any = any || v >= clip || v <= -clip || (k >= 2 && std::abs(v - pairs[k - 2]) >= jump);
-    }
-    power += sum;
-    sum_i += si;
-    sum_q += sq;
-    count += pairs_count;
-    clipped = clipped || any;
-}
-
 void Level::add(const short *i, const short *q, size_t n)
 {
     double sum = 0, si = 0, sq = 0;
@@ -82,22 +63,77 @@ void Level::take(const Level &other)
 
 /* ------------------------------------------------------------------ */
 
+/* Time passes: what is older than the slices together is forgotten */
+void ClipWatch::go_on(double seconds)
+{
+    into_ += seconds;
+    for (size_t k = 0; k < slices && into_ >= slice_s; k++, into_ -= slice_s) {
+        at_ = (at_ + 1) % slices;
+        clips_ -= slice_[at_];
+        clipped_slices_ -= slice_[at_] > 0;
+        slice_[at_] = 0;
+    }
+    if (into_ >= slice_s) into_ = 0; /* all forgotten, and no need to count further */
+    quiet_ = over() ? 0 : quiet_ + seconds;
+}
+
+void ClipWatch::pass(double seconds)
+{
+    follows_ = false;
+    go_on(seconds);
+}
+
+bool ClipWatch::feed(const short *i, const short *q, size_t count, double rate)
+{
+    bool any = false;
+
+    for (size_t k = 0; k < count;) {
+        const size_t to = std::min(count, k + static_cast<size_t>(std::max(1.0, std::ceil((slice_s - into_) * rate))));
+        const double t = static_cast<double>(to - k) / rate;
+        size_t found = 0;
+
+        if (!follows_) {
+            last_i_ = i[k];
+            last_q_ = q[k];
+            follows_ = true;
+        }
+        for (; k < to; k++) {
+            const int a = i[k], b = q[k];
+
+            found += a >= clip || a <= -clip || b >= clip || b <= -clip || std::abs(a - last_i_) >= jump
+                     || std::abs(b - last_q_) >= jump;
+            last_i_ = a;
+            last_q_ = b;
+        }
+        if (found) {
+            any = true;
+            clipped_slices_ += !slice_[at_];
+            slice_[at_] += found;
+            clips_ += found;
+        }
+        if (over()) {
+            clipping_ = true;
+            heard_ = 0;
+        }
+        go_on(t);
+        heard_ += t;
+        if (clipping_ && quiet_ >= quiet_s && heard_ >= least_heard_s) clipping_ = false;
+    }
+    return any;
+}
+
+/* ------------------------------------------------------------------ */
+
 void Overload::reset()
 {
     clipping_ = false;
-    quiet_ = 0;
     told_ = corrected;
     waiting_ = false;
 }
 
-int Overload::feed(const Level &level, double rate)
+int Overload::now(bool clipping)
 {
-    if (level.clipped) {
-        clipping_ = true;
-        quiet_ = 0;
-    } else if (clipping_ && (quiet_ += static_cast<double>(level.count) / rate) >= quiet_s) {
-        clipping_ = false;
-    }
+    clipping_ = clipping;
     return due();
 }
 

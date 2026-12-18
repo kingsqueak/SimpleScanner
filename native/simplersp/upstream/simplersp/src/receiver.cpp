@@ -121,7 +121,14 @@ void Receiver::start_stream(const sdrplay_api_CallbackFnsT &functions, void *con
         this,
         /* the delivery thread keeps this receiver alive while it runs */
         Delivery::Program{functions, context, tuner, &channel.tunerParams.gain.gainVals,
-                          [this](const short *i, const short *q, size_t n, uint64_t target) { heard(i, q, n, target); }},
+                          [this](const short *i, const short *q, size_t n, uint64_t target, bool clipped) {
+                              heard(i, q, n, target, clipped);
+                          },
+                          [this](bool clipping) {
+                              std::lock_guard<std::mutex> lock(mutex_);
+
+                              tell_overload(overload_.now(clipping));
+                          }},
         ring_samples,
         [this](const std::string &why) {
             error_.set(__FILE__, "sdrplay_api_Init", __LINE__, why.c_str());
@@ -503,7 +510,7 @@ void Receiver::tell_overload(int kind)
 /* 7.5: the AGC hears only samples of the gain the target has, and its gain goes into the
    target as the program's would, without grChanged. With mutex_ held */
 /* From the delivery thread, with each block the program got */
-void Receiver::heard(const short *i, const short *q, size_t count, uint64_t target)
+void Receiver::heard(const short *i, const short *q, size_t count, uint64_t target, bool clipped)
 {
     Level level;
 
@@ -513,8 +520,7 @@ void Receiver::heard(const short *i, const short *q, size_t count, uint64_t targ
 
     if (!agc_.on()) return;
     /* a clip shows only in the raw samples: the filters smooth it away */
-    level.clipped = clip_seen_;
-    clip_seen_ = false;
+    level.clipped = clipped;
     steer(level, target);
 }
 
@@ -592,7 +598,6 @@ Receiver::End Receiver::run(Radio &radio)
         first_run_ = false;
         has_samples_ = over_ = flying_ = false;
         shown_ = sent.asked;
-        in_force_ = sent.number;
         delivery_->pipe.tell(start);
     }
     cancel_ = false;
@@ -667,7 +672,6 @@ Receiver::End Receiver::follow(Radio &radio, std::unique_lock<std::mutex> &lock,
                 item.change = c;
                 if (delivery_) delivery_->pipe.tell(item);
                 shown_ = next.asked;
-                in_force_ = next.number;
                 sent = next;
                 continue;
             }
@@ -679,7 +683,6 @@ Receiver::End Receiver::follow(Radio &radio, std::unique_lock<std::mutex> &lock,
             config.change_tag = ++tag_;
             flying_change_ = c;
             flying_asked_ = next.asked;
-            flying_number_ = next.number;
             flying_ = true;
             sent_at = now;
             sent = next;
@@ -726,9 +729,6 @@ void Receiver::samples(unsigned char *buf, uint32_t len, void *receiver)
     const uint32_t count = len / (2 * sizeof *pairs);
     uint64_t pos = info.index;
     uint32_t at = 0;
-    Level level;
-
-    level.add(pairs, count);
 
     r.samples_at_ = now.time_since_epoch().count();
     try {
@@ -742,8 +742,6 @@ void Receiver::samples(unsigned char *buf, uint32_t len, void *receiver)
                 r.has_samples_ = true;
                 r.changed_.notify_all();
             }
-            r.tell_overload(r.overload_.feed(level, r.target_.plan.rate_hz));
-            if (level.clipped && r.agc_.on() && !r.flying_ && r.in_force_ == r.target_.number) r.clip_seen_ = true;
         }
         if (!delivery || !count) return;
         for (uint32_t g = 0; g <= info.gaps_len; g++) {
@@ -779,7 +777,6 @@ void Receiver::changed(const mirisdr_change_t *change, void *receiver)
         if (dirty) return;
         r.flying_ = false;
         r.shown_ = r.flying_asked_;
-        r.in_force_ = r.flying_number_;
         r.changed_.notify_all();
     } catch (const std::exception &) {
         /* out of memory: never confirmed, so the stream starts again */

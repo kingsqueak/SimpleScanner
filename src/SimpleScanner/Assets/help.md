@@ -18,6 +18,7 @@ It can also shape the sound with an EQ and a compressor, hunt the bands for sign
 - **Linux** (x86-64 or arm64, a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS included): install the package for your system, for example `sudo apt install ./simplescanner_*.deb`, and start it from the menu or with `simplescanner`.
 - So far the app has been used with radios on macOS only; on Windows and Linux it is new. Reports are welcome at github.com/kingsqueak/SimpleScanner/issues.
 - Close any other SDR program first (SDRconnect, SDRuno, CubicSDR…). A radio can be used by one program at a time. An RSP that another program holds is not listed; an RTL-SDR dongle is listed, but will not start.
+- At each start the app lists the receivers it finds and asks which to use: see **Choosing receivers at start** under **Several radios**.
 
 ## Hear something in five steps
 
@@ -417,11 +418,15 @@ In both, a channel you have edited is never overwritten by a later import.
 
 With more than one RSP plugged in, the scanner can run them together.
 
-## Setting it up
+## Choosing receivers at start
 
-- On the **Radio** tab, choose a radio in the **Receiver** box and switch on **Use at start**. Do this for each radio wanted.
-- Close and start the app. The radios ticked are started together from then on, whenever they are plugged in.
-- With none switched on, the radio used last is used, as with one radio.
+- The app starts with a list of the receivers it can see. Tick the ones to use and press the **Use** button. Only those are run and shown; one left unticked is not in the window, and stays free for another program.
+- The receivers used last time are already ticked.
+- **Search again** looks once more, after plugging a receiver in or closing the program that had it. Under the list the app says if SDRplay's software is not answering.
+- With no receiver found, **Open without a receiver** opens the app all the same, to work on the channels.
+- **Use these next time without asking** skips the list from then on, as long as one of those receivers is plugged in. To have the list back, switch on **Ask at start** on the **Radio** tab.
+- To use other receivers, close the app and start it again.
+- Started with `--start` (switch the receivers on at launch), the app does not ask.
 - With one radio running, choosing another plugged-in radio in the **Receiver** box shows that it is not running here. **Change over to this radio now** stops the one in use and runs the chosen one in its place at once, with the settings on screen; its groups and scan ticks are its own, if it has been used before.
 
 ## How it works
@@ -520,9 +525,10 @@ A Broadcastify feed must be applied for and approved by Broadcastify before it c
 The settings of one radio: the one chosen in the **Receiver** box, which is the one selected when it is running.
 
 - **Receiver**: the radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it. An RSP another program is using is not listed; a dongle is, but will not start. For one plugged in but not running, see **Change over to this radio now** under **Several radios**.
-- **Use at start**: run this radio whenever it is plugged in (see **Several radios**). Takes effect at the next start.
+- **Use at start**: this radio is one to use: ticked already in the list at start, or used without asking when **Ask at start** is off (see **Several radios**). Takes effect at the next start.
+- **Ask at start**: show the list of receivers at each start. For the whole app, not one radio.
 - **Antenna**: the antenna socket, on models with more than one that the app can switch (see **Hardware**). The list appears once the radio has started.
-- An RTL-SDR dongle has controls of its own here: see **RTL-SDR dongles** under **Hardware**. Those below are an RSP's, except **Receiver**, **Use at start**, **Correction** and **Pan**, which every radio has.
+- An RTL-SDR dongle has controls of its own here: see **RTL-SDR dongles** under **Hardware**. Those below are an RSP's, except **Receiver**, **Use at start**, **Ask at start**, **Correction** and **Pan**, which every radio has.
 - **Gain (LNA step)**: front-end attenuation; 0 is the most gain. With Auto gain on, this is the most gain the scanner may use. The number of steps depends on the model and the band: a band with fewer steps uses its highest one, and the step set here comes back on bands that have it, so a scan through such a band does not lower it. Each radio keeps its own step.
 - **Auto gain**: the scanner steps the radio's front-end attenuation up on overload and back down when it clears.
 - **Correction**: frequency correction in parts per million, a tenth at a time with − and + (whole parts on a dongle). Leave at 0 unless signals on known frequencies all read off by the same proportion.

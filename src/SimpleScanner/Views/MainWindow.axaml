@@ -783,8 +783,14 @@
                   <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
                     <TextBlock Text="Use at start" Classes="label" />
                     <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding ShownUse}" IsEnabled="{Binding CanSetUse}"
-                              Content="Runs whenever it is plugged in" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                              ToolTip.Tip="Run this radio whenever it is plugged in. With several on, all run at once, each with a display of its own, scanning its own groups. A change takes effect when the app is next started. With none on, the radio used last is used." />
+                              Content="One of the receivers to use" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                              ToolTip.Tip="This radio is already ticked when the app asks at start which receivers to use, or is used without asking when Ask at start is off. Several can be used at once, each with a display of its own, scanning its own groups. A change takes effect when the app is next started." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Ask at start" Classes="label" />
+                    <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding AskAtStart}"
+                              Content="Choose the receivers each time" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                              ToolTip.Tip="Show the list of receivers found at each start, to choose which to use. Off: the ones set to Use at start are used without asking; you are still asked when none of them is plugged in. For the whole app, not this radio alone." />
                   </Grid>
                   <StackPanel Spacing="12" IsVisible="{Binding ShownIsHere}">
                     <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.ShowAntennaRow}">

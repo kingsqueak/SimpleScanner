@@ -490,7 +490,7 @@ public sealed partial class MainViewModel : ObservableObject
     private string? ShownSerial => ShownReceiver?.Serial ?? Radio.Serial;
     public bool CanSetUse => ShownSerial is { Length: > 0 };
 
-    /// <summary>The radio chosen in the Receiver box is run whenever it is plugged in. Takes effect when the app is next started.</summary>
+    /// <summary>The radio chosen in the Receiver box is one to use at start: ticked in the chooser, or run without asking (see <see cref="AskAtStart"/>). Takes effect when the app is next started.</summary>
     public bool ShownUse
     {
         get => ShownSerial is { } serial && _settings.Radios.TryGetValue(serial, out var kept) && kept.Use;
@@ -501,8 +501,21 @@ public sealed partial class MainViewModel : ObservableObject
             _settings.Save();
             OnPropertyChanged();
             Radio.Status = !value && !_settings.Radios.Values.Any(r => r.Use)
-                ? "With no radio marked for use, the one used last is used"
+                ? "With no radio marked for use, you are asked at the next start"
                 : value == IsHere(serial) ? "" : "Takes effect when the app is next started";
+        }
+    }
+
+    /// <summary>The chooser is shown at each start, with the radios marked for use ticked; off, they are used without asking.</summary>
+    public bool AskAtStart
+    {
+        get => _settings.AskAtStart;
+        set
+        {
+            if (value == _settings.AskAtStart) return;
+            _settings.AskAtStart = value;
+            _settings.Save();
+            OnPropertyChanged();
         }
     }
 

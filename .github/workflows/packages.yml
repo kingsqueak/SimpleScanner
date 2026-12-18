@@ -112,7 +112,7 @@ jobs:
           apt-get install -y --no-install-recommends xvfb xauth
           export HOME=$(mktemp -d)
           set +e
-          timeout 30 xvfb-run -a simplescanner > run.log 2>&1
+          timeout 30 xvfb-run -a simplescanner --no-chooser > run.log 2>&1
           code=$?
           set -e
           tail -40 run.log

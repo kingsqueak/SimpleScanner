@@ -165,8 +165,9 @@ to a ticked talkgroup, and comes back after it.
 
 ### Several radios
 
-With more than one radio plugged in (RSPs, RTL-SDR dongles or both), the scanner can run them together. On the Radio tab, choose a
-radio in the Receiver box and switch on "Use at start" for each one wanted; they are started at the next launch.
+With more than one radio plugged in (RSPs, RTL-SDR dongles or both), the scanner can run them together. At each
+start it lists the receivers it finds, with those used last time ticked; tick the ones wanted, and only those are run
+and shown. "Use these next time without asking" skips the list; "Ask at start" on the Radio tab brings it back.
 Each radio, the first included, runs in a helper process of its own, started and ended by the
 program (the SDRplay API gives a process one radio, and a radio whose USB link jams is restarted in
 a fresh helper, with its scan or trunk mode; switched off meanwhile, it stays off).
@@ -314,7 +315,7 @@ built and started by the CI, but not yet tried with a radio: reports are welcome
 
     dotnet build
     dotnet test
-    dotnet run --project src/SimpleScanner            # add "-- --start" to switch the radios on at launch
+    dotnet run --project src/SimpleScanner            # add "-- --start" to switch the radios on at launch, without asking which
     scripts/make-dmg.sh [osx-arm64|osx-x64]            # macOS app and DMG
     scripts/make-linux.sh                              # deb, rpm and Arch packages for this machine
     scripts/make-windows.sh                            # Windows program folder (Git Bash, MinGW gcc)

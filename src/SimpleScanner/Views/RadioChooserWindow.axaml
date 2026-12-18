@@ -2,25 +2,54 @@
 <!-- SPDX-FileCopyrightText: 2026 KC2RGW Chris -->
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:r="using:SimpleScanner.Radio"
+        xmlns:vm="using:SimpleScanner.ViewModels"
         x:Class="SimpleScanner.Views.RadioChooserWindow"
+        x:DataType="vm:RadioChooserViewModel"
         Icon="avares://SimpleScanner/Assets/icon.png"
-        Title="SimpleScanner: choose a receiver" Width="380" SizeToContent="Height" CanResize="False"
-        WindowStartupLocation="CenterOwner">
-  <StackPanel Margin="16" Spacing="12">
-    <TextBlock Text="More than one receiver is plugged in. Which one should the scanner use?" TextWrapping="Wrap" />
-    <ListBox x:Name="Radios" Background="{DynamicResource PanelBg}" CornerRadius="8" DoubleTapped="OnUse">
-      <ListBox.ItemTemplate>
-        <DataTemplate x:DataType="r:RadioInfo">
-          <DockPanel>
-            <TextBlock DockPanel.Dock="Right" Text="{Binding Serial}" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center" />
-            <TextBlock Text="{Binding Model}" FontWeight="SemiBold" />
-          </DockPanel>
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
-    <TextBlock Classes="label" TextWrapping="Wrap"
-               Text="To change to another later, use Receiver on the Radio tab." />
-    <Button Classes="seg" Content="Use this receiver" Click="OnUse" IsDefault="True" HorizontalAlignment="Right" />
+        Title="SimpleScanner" Width="460" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen">
+  <StackPanel Margin="18" Spacing="12">
+    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <StackPanel Spacing="3">
+        <TextBlock Text="Choose receivers" FontSize="18" FontWeight="SemiBold" />
+        <TextBlock Text="{Binding Status}" Foreground="{DynamicResource TextMuted}" FontSize="12" TextWrapping="Wrap" />
+      </StackPanel>
+      <Button Grid.Column="1" Classes="seg" Content="Search again" Command="{Binding SearchCommand}" Margin="0" VerticalAlignment="Top"
+              ToolTip.Tip="Look again, after plugging a receiver in or closing the program that was using it" />
+    </Grid>
+
+    <Border Classes="card" Padding="6">
+      <Panel MinHeight="104">
+        <ScrollViewer MaxHeight="230" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <ItemsControl ItemsSource="{Binding Radios}" IsEnabled="{Binding CanChange}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:RadioPick">
+                <CheckBox IsChecked="{Binding Use}" Margin="6,3" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                  <StackPanel Margin="6,0,0,0" Spacing="1">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Subtitle}" Foreground="{DynamicResource TextMuted}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </CheckBox>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+        <ProgressBar IsIndeterminate="True" IsVisible="{Binding Searching}" VerticalAlignment="Top" Height="2" MinHeight="2" />
+      </Panel>
+    </Border>
+
+    <TextBlock Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+               Foreground="{DynamicResource WarnText}" FontSize="12" TextWrapping="Wrap" />
+    <TextBlock Classes="label" TextWrapping="Wrap" IsVisible="{Binding HasRadios}"
+               Text="One missing? An RSP that another program is using is not listed." />
+
+    <CheckBox Content="Use these next time without asking" IsChecked="{Binding DontAsk}" IsEnabled="{Binding CanChange}"
+              IsVisible="{Binding HasRadios}"
+              ToolTip.Tip="You are still asked when none of them is plugged in. Ask at start on the Radio tab brings this window back." />
+
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Classes="seg big" Content="Quit" IsCancel="True" Click="OnQuit" />
+      <Button Classes="seg big lit" Content="{Binding UseText}" Command="{Binding UseCommand}" IsDefault="True" />
+    </StackPanel>
   </StackPanel>
 </Window>

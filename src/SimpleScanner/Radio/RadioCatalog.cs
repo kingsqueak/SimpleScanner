@@ -6,6 +6,9 @@ using SimpleScanner.Radio.SdrPlay;
 
 namespace SimpleScanner.Radio;
 
+/// <summary>What a look for radios found, and why a family could not be asked, for each that could not.</summary>
+public sealed record RadioSearch(IReadOnlyList<RadioInfo> Radios, IReadOnlyList<string> Trouble);
+
 /// <summary>Every kind of radio in one place: the radios plugged in, of all families, and a source for any of them.</summary>
 public static class RadioCatalog
 {
@@ -16,8 +19,19 @@ public static class RadioCatalog
     /// </summary>
     public static IReadOnlyList<RadioInfo> ListRadios() => List(SdrPlaySource.ListRadios, RtlCatalog.ListRadios);
 
+    /// <summary>The radios free to open, as <see cref="ListRadios"/> has them, with what was wrong with any family
+    /// that could not be asked. Does not throw for that.</summary>
+    public static RadioSearch Search() => Search(SdrPlaySource.ListRadios, RtlCatalog.ListRadios);
+
     /// <summary>The radios each lister finds, in order; see <see cref="ListRadios"/>.</summary>
     internal static IReadOnlyList<RadioInfo> List(params Func<IReadOnlyList<RadioInfo>>[] families)
+    {
+        var (found, trouble) = Search(families);
+        if (families.Length > 0 && trouble.Count == families.Length) throw new InvalidOperationException(string.Join(" ", trouble));
+        return found;
+    }
+
+    internal static RadioSearch Search(params Func<IReadOnlyList<RadioInfo>>[] families)
     {
         var found = new List<RadioInfo>();
         var trouble = new List<string>();
@@ -32,8 +46,7 @@ public static class RadioCatalog
                 trouble.Add(e.Message);
             }
         }
-        if (families.Length > 0 && trouble.Count == families.Length) throw new InvalidOperationException(string.Join(" ", trouble));
-        return found;
+        return new(found, trouble);
     }
 
     /// <summary>

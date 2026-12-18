@@ -113,6 +113,9 @@ public sealed class Settings
     /// <summary>Correction for the radio's reference oscillator, in parts per million.</summary>
     public double Ppm { get; set; }
     public double LevelOffsetDb { get; set; }
+    /// <summary>Ask at each start which of the radios plugged in to use. Off: those marked for use
+    /// (<see cref="RadioSettings.Use"/>) are run without asking, as long as one of them is there.</summary>
+    public bool AskAtStart { get; set; } = true;
     /// <summary>Each radio's own settings, by its serial number.</summary>
     public Dictionary<string, RadioSettings> Radios { get; set; } = [];
     /// <summary>The radio a scan group is given to: group name to serial number. A group not here goes to any radio.</summary>
@@ -203,10 +206,34 @@ public sealed class Settings
 
     /// <summary>
     /// The settings for the radio the window itself runs: its own if it has been used before; otherwise
-    /// those of the radio used last, which is what a file from before several radios holds.
+    /// those of the radio used last, which is what a file from before several radios holds. Its bias T is not
+    /// taken over by a radio known to be another: DC meant for one antenna must not reach the next.
     /// </summary>
-    public RadioSettings ForFirstRadio(string? serial) =>
-        serial is not null && Radios.TryGetValue(serial, out var r) ? r : Flat();
+    public RadioSettings ForFirstRadio(string? serial)
+    {
+        if (serial is not null && Radios.TryGetValue(serial, out var r)) return r;
+        var last = Flat();
+        if (serial is not null) last.BiasT = false;
+        return last;
+    }
+
+    /// <summary>
+    /// Mark the radios chosen at start for use, and the others that were listed not. One that was not listed (not plugged
+    /// in, or held by another program) keeps its mark. The first chosen is the window's own (see <see cref="ForFirstRadio"/>).
+    /// </summary>
+    public void Choose(IReadOnlyList<Radio.RadioInfo> listed, IReadOnlyList<Radio.RadioInfo> chosen)
+    {
+        foreach (var radio in listed)
+            if (Radios.TryGetValue(radio.Serial, out var kept)) kept.Use = false;
+        for (int k = 0; k < chosen.Count; k++)
+        {
+            string serial = chosen[k].Serial;
+            if (!Radios.ContainsKey(serial) && k == 0) Radios[serial] = ForFirstRadio(serial);
+            var entry = Entry(serial);
+            entry.Family = chosen[k].Family;
+            entry.Use = true;
+        }
+    }
 
     /// <summary>The entry for that radio, made if there is none.</summary>
     public RadioSettings Entry(string serial)

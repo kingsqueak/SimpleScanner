@@ -9,17 +9,26 @@ namespace SimpleScanner.Tests;
 public class RspDriverTests
 {
     [Fact]
-    public void Sdrplays_api_is_used_where_it_is_unless_simplersp_is_chosen()
+    public void Simplersp_is_used_unless_on_windows_or_the_other_is_chosen()
     {
-        Assert.Equal(RspDriver.SdrPlayApi, RspDrivers.For(null, hasSimpleRsp: true, preferApi: true));
-        Assert.Equal(RspDriver.SimpleRsp, RspDrivers.For(null, hasSimpleRsp: true, preferApi: false));
-        Assert.Equal(RspDriver.SdrPlayApi, RspDrivers.For(null, hasSimpleRsp: false, preferApi: false));
-        foreach (bool api in new[] { true, false })
+        Assert.Equal(RspDriver.SdrPlayApi, RspDrivers.For(null, hasSimpleRsp: true, windows: true));
+        Assert.Equal(RspDriver.SimpleRsp, RspDrivers.For(null, hasSimpleRsp: true, windows: false));
+        Assert.Equal(RspDriver.SdrPlayApi, RspDrivers.For(null, hasSimpleRsp: false, windows: false));
+        foreach (bool w in new[] { true, false })
         {
-            Assert.Equal(RspDriver.SimpleRsp, RspDrivers.For(RspDriver.SimpleRsp, hasSimpleRsp: true, preferApi: api));
-            Assert.Equal(RspDriver.SdrPlayApi, RspDrivers.For(RspDriver.SdrPlayApi, hasSimpleRsp: true, preferApi: api));
-            Assert.Equal(RspDriver.SdrPlayApi, RspDrivers.For(RspDriver.SimpleRsp, hasSimpleRsp: false, preferApi: api));
+            Assert.Equal(RspDriver.SimpleRsp, RspDrivers.For(RspDriver.SimpleRsp, hasSimpleRsp: true, windows: w));
+            Assert.Equal(RspDriver.SdrPlayApi, RspDrivers.For(RspDriver.SdrPlayApi, hasSimpleRsp: true, windows: w));
+            Assert.Equal(RspDriver.SdrPlayApi, RspDrivers.For(RspDriver.SimpleRsp, hasSimpleRsp: false, windows: w));
         }
+    }
+
+    [Theory]
+    [InlineData(RspDriver.SdrPlayApi)]
+    [InlineData(RspDriver.SimpleRsp)]
+    public void A_driver_is_found_by_its_name(RspDriver driver)
+    {
+        Assert.Contains(RspDrivers.Name(driver), RspDrivers.Names);
+        Assert.Equal(driver, RspDrivers.Named(RspDrivers.Name(driver)));
     }
 
     [Theory]

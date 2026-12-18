@@ -447,20 +447,24 @@ public sealed unsafe class SdrPlaySource : IIqSource
         {
             if (_apiOpen) return;
             Err err;
-            try { err = Native.Open(); }
+            try
+            {
+                Native.Bind();
+                err = Native.Open();
+            }
             catch (DllNotFoundException)
             {
                 throw new InvalidOperationException(RspDrivers.Current == RspDriver.SimpleRsp
-                    ? "The simplersp driver could not be loaded. Choose the SDRplay API as the RSP driver on the Radio tab, or install SimpleScanner again."
+                    ? "The simplersp driver could not be loaded. Choose the SDRplay API as the RSP driver, or install SimpleScanner again."
                     : "The SDRplay API is not installed. Download and install it from sdrplay.com/api, then start again."
-                        + (RspDrivers.HasSimpleRsp ? " Or choose simplersp as the RSP driver on the Radio tab." : ""));
+                        + (RspDrivers.HasSimpleRsp ? " Or choose simplersp as the RSP driver." : ""));
             }
             if (err != Err.Success && RspDrivers.Current == RspDriver.SimpleRsp)
                 throw new InvalidOperationException($"The simplersp driver did not start ({Native.ErrorText(err)}). Start SimpleScanner again.");
             if (err != Err.Success)
                 throw new InvalidOperationException(
                     $"The SDRplay API service is not answering ({Native.ErrorText(err)}). Restart the service or the computer"
-                    + (RspDrivers.HasSimpleRsp ? ", or choose simplersp as the RSP driver on the Radio tab." : "."));
+                    + (RspDrivers.HasSimpleRsp ? ", or choose simplersp as the RSP driver." : "."));
             float version = 0;
             Native.ApiVersion(&version);
             if (version < 3.07f)
@@ -469,10 +473,27 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 throw new InvalidOperationException($"SDRplay API {version:F2} is too old; version 3.07 or later is needed.");
             }
             _apiOpen = true;
+            if (_closesAtExit) return;
+            _closesAtExit = true;
             AppDomain.CurrentDomain.ProcessExit += (_, _) =>
             {
-                if (!_skipCloseAtExit) Native.Close();      // not after a jammed radio: see HandOverStalls
+                if (_apiOpen && !_skipCloseAtExit) Native.Close();      // not after a jammed radio: see HandOverStalls
             };
+        }
+    }
+
+    private static bool _closesAtExit;
+
+    /// <summary>Close the driver in use, if it is open, and have <paramref name="change"/> choose the one loaded from now on.
+    /// Only while no RSP is in use in this process (see <see cref="RspDrivers.Use"/>).</summary>
+    internal static void ChangeDriver(Action change)
+    {
+        lock (ApiLock)
+        {
+            if (_apiOpen) Native.Close();
+            _apiOpen = false;
+            Native.Unbind();
+            change();
         }
     }
 

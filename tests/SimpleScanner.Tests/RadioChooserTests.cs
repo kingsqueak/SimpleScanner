@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
 using SimpleScanner.Radio;
+using SimpleScanner.Radio.SdrPlay;
 using SimpleScanner.ViewModels;
 
 namespace SimpleScanner.Tests;
@@ -99,6 +100,30 @@ public sealed class RadioChooserTests : IDisposable
         radios.Add(Dongle);
         await vm.SearchCommand.ExecuteAsync(null);
         Assert.Equal([false, true, true], vm.Radios.Select(r => r.Use));     // the dongle, new in the list, as it was kept
+    }
+
+    [Fact]
+    public async Task AnotherRspDriverIsUsedAtOnceAndKept()
+    {
+        var s = Kept(Dx.Serial, Dx);
+        var used = RspDriver.SdrPlayApi;
+        var changes = new List<RspDriver>();
+        var vm = new RadioChooserViewModel(s, () => used == RspDriver.SimpleRsp ? Found(Dx, Dongle) : Found(Dongle), windows: false,
+            driver: used, useDriver: d => { changes.Add(d); used = d; });
+        await vm.SearchCommand.ExecuteAsync(null);
+        Assert.Equal([Dongle], vm.Radios.Select(r => r.Radio));
+        Assert.Equal("SDRplay API", vm.SelectedRspDriver);
+
+        vm.SelectedRspDriver = null!;                       // what a list box writes when it loses its selection
+        Assert.Equal("SDRplay API", vm.SelectedRspDriver);
+        vm.SelectedRspDriver = "simplersp";
+        await vm.SearchCommand.ExecutionTask!;
+        Assert.Equal([Dx, Dongle], vm.Radios.Select(r => r.Radio));
+        Assert.True(vm.Radios[0].Use);                      // as it was kept
+        Assert.Equal(RspDriver.SimpleRsp, Settings.Load(_path).RspDriver);
+
+        await vm.SearchCommand.ExecuteAsync(null);
+        Assert.Equal([RspDriver.SimpleRsp], changes);       // once, not at every search
     }
 
     [Fact]

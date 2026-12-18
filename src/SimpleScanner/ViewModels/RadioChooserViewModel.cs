@@ -5,6 +5,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SimpleScanner.Radio;
+using SimpleScanner.Radio.SdrPlay;
 
 namespace SimpleScanner.ViewModels;
 
@@ -26,16 +27,20 @@ public sealed partial class RadioChooserViewModel : ObservableObject
     private readonly Settings _settings;
     private readonly Func<RadioSearch> _search;
     private readonly bool _windows;
+    private readonly Action<RspDriver> _useDriver;
+    private RspDriver _driver;
+    private bool _driverChanged;
 
     public ObservableCollection<RadioPick> Radios { get; } = [];
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(UseCommand), nameof(SearchCommand))]
+    [NotifyPropertyChangedFor(nameof(CanChooseDriver))]
     private bool _searching;
     /// <summary>The receivers chosen are being started: nothing can be changed any more.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(UseCommand), nameof(SearchCommand))]
-    [NotifyPropertyChangedFor(nameof(CanChange))]
+    [NotifyPropertyChangedFor(nameof(CanChange), nameof(CanChooseDriver))]
     private bool _starting;
     [ObservableProperty] private string _status = "";
     /// <summary>What keeps a kind of receiver from being listed, such as SDRplay's service not answering; empty when nothing does.</summary>
@@ -45,6 +50,27 @@ public sealed partial class RadioChooserViewModel : ObservableObject
 
     public bool CanChange => !Starting;
     public bool HasRadios => Radios.Count > 0;
+
+    /// <summary>This build has a choice of RSP driver.</summary>
+    public bool HasRspDriverChoice { get; }
+    public IReadOnlyList<string> RspDriverNames => RspDrivers.Names;
+    public bool CanChooseDriver => CanSearch();
+
+    /// <summary>The RSP driver. No receiver is in use yet, so a change is made at once and the receivers are looked for with it.</summary>
+    public string SelectedRspDriver
+    {
+        get => RspDrivers.Name(_driver);
+        set
+        {
+            if (value is null || value == SelectedRspDriver || !CanSearch()) return;
+            _driver = RspDrivers.Named(value);
+            _driverChanged = true;
+            _settings.RspDriver = _driver;
+            _settings.Save();
+            OnPropertyChanged();
+            SearchCommand.Execute(null);
+        }
+    }
 
     /// <summary>The receivers ticked, the one used last first: that one becomes the window's own.</summary>
     public IReadOnlyList<RadioInfo> Chosen =>
@@ -58,8 +84,14 @@ public sealed partial class RadioChooserViewModel : ObservableObject
     public event Action<IReadOnlyList<RadioInfo>>? Done;
 
     /// <param name="search">Looks for receivers; called away from the window's thread, as SDRplay's service can be slow to answer.</param>
-    public RadioChooserViewModel(Settings settings, Func<RadioSearch> search, bool? windows = null)
+    /// <param name="driver">The RSP driver in use; null: this process's.</param>
+    /// <param name="useDriver">Changes it; called as <paramref name="search"/> is, before it.</param>
+    public RadioChooserViewModel(Settings settings, Func<RadioSearch> search, bool? windows = null,
+        RspDriver? driver = null, Action<RspDriver>? useDriver = null)
     {
+        _driver = driver ?? RspDrivers.Current;
+        _useDriver = useDriver ?? RspDrivers.Use;
+        HasRspDriverChoice = RspDrivers.HasSimpleRsp;
         _settings = settings;
         _search = search;
         _windows = windows ?? OperatingSystem.IsWindows();
@@ -74,7 +106,20 @@ public sealed partial class RadioChooserViewModel : ObservableObject
         Searching = true;
         Status = "Looking for receivers…";
         Note = "";
-        try { Show(await Task.Run(_search)); }
+        var change = _driverChanged ? _driver : (RspDriver?)null;
+        _driverChanged = false;
+        try
+        {
+            Show(await Task.Run(() =>
+            {
+                if (change is { } driver)
+                {
+                    _useDriver(driver);
+                    RadioLog.Write($"RSP driver: {RspDrivers.ArgName(driver)}");
+                }
+                return _search();
+            }));
+        }
         finally { Searching = false; }
     }
 

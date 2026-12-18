@@ -43,6 +43,13 @@
     <TextBlock Classes="label" TextWrapping="Wrap" IsVisible="{Binding HasRadios}"
                Text="One missing? An RSP that another program is using is not listed." />
 
+    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" IsVisible="{Binding HasRspDriverChoice}">
+      <TextBlock Text="RSP driver" Classes="label" VerticalAlignment="Center" />
+      <ListBox Grid.Column="1" Classes="segs" ItemsSource="{Binding RspDriverNames}" SelectedItem="{Binding SelectedRspDriver}"
+               IsEnabled="{Binding CanChooseDriver}" HorizontalAlignment="Left"
+               ToolTip.Tip="What works the RSP receivers. SDRplay API: SDRplay's own software, installed separately. simplersp: an optimized driver that comes with the app. Changing it looks for the receivers again." />
+    </Grid>
+
     <CheckBox Content="Use these next time without asking" IsChecked="{Binding DontAsk}" IsEnabled="{Binding CanChange}"
               IsVisible="{Binding HasRadios}"
               ToolTip.Tip="You are still asked when none of them is plugged in. Ask at start on the Radio tab brings this window back." />

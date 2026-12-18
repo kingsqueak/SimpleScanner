@@ -15,8 +15,9 @@ public enum RspDriver
 }
 
 /// <summary>
-/// The driver this process uses: the library is loaded once, when a radio is first looked for, so it is chosen before
-/// that (<see cref="Use"/>) and changing it takes a new start. The window's program chooses by the settings and tells its helpers.
+/// The driver this process uses, chosen before a radio is looked for (<see cref="Use"/>). It can be changed while no RSP is in
+/// use, as in the list of receivers at start; with the main window open, a change waits for the next start. The window's
+/// program chooses by the settings and tells its helpers.
 /// </summary>
 public static partial class RspDrivers
 {
@@ -31,21 +32,26 @@ public static partial class RspDrivers
     public static bool HasSimpleRsp => File.Exists(SimpleRspPath);
 
     /// <summary>The driver to use for what the settings say on this computer.</summary>
-    public static RspDriver For(RspDriver? chosen) => For(chosen, HasSimpleRsp, OperatingSystem.IsWindows() || Native.ApiInstalled);
+    public static RspDriver For(RspDriver? chosen) => For(chosen, HasSimpleRsp, OperatingSystem.IsWindows());
 
     /// <summary>
-    /// The driver to use for what the settings say. Nothing chosen (null): SDRplay's API, or simplersp on a computer that
-    /// does not have it. Not on Windows, where simplersp finds no RSP before its USB driver has been changed, so there
-    /// <paramref name="preferApi"/> is always true. A build without simplersp has SDRplay's only.
+    /// The driver to use for what the settings say. Nothing chosen (null): simplersp on a Mac or Linux, whether SDRplay's API
+    /// is installed or not; SDRplay's API on Windows, where simplersp finds no RSP before its USB driver has been changed.
+    /// A build without simplersp has SDRplay's only.
     /// </summary>
-    internal static RspDriver For(RspDriver? chosen, bool hasSimpleRsp, bool preferApi) =>
-        hasSimpleRsp && (chosen ?? (preferApi ? RspDriver.SdrPlayApi : RspDriver.SimpleRsp)) == RspDriver.SimpleRsp
+    internal static RspDriver For(RspDriver? chosen, bool hasSimpleRsp, bool windows) =>
+        hasSimpleRsp && (chosen ?? (windows ? RspDriver.SdrPlayApi : RspDriver.SimpleRsp)) == RspDriver.SimpleRsp
             ? RspDriver.SimpleRsp : RspDriver.SdrPlayApi;
 
-    /// <summary>Choose the driver for this process, before any radio is looked for.</summary>
+    /// <summary>The drivers as the window names them.</summary>
+    public static string Name(RspDriver driver) => driver == RspDriver.SimpleRsp ? "simplersp" : "SDRplay API";
+    public static IReadOnlyList<string> Names { get; } = [Name(RspDriver.SdrPlayApi), Name(RspDriver.SimpleRsp)];
+    public static RspDriver Named(string name) => name == Name(RspDriver.SimpleRsp) ? RspDriver.SimpleRsp : RspDriver.SdrPlayApi;
+
+    /// <summary>Choose the driver for this process. Only while no RSP is in use in it: the driver used until now is closed.</summary>
     public static void Use(RspDriver driver)
     {
-        Current = driver;
+        SdrPlaySource.ChangeDriver(() => Current = driver);
         if (driver != RspDriver.SimpleRsp) return;
         // A radio that is closed goes back to the state SDRplay's own software finds it in, so the two can be used in turn.
         // Set for this process's C library too, which does not see what .NET sets on macOS and Linux; the helpers inherit it.

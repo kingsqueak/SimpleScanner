@@ -288,8 +288,9 @@ lives in the same library, so a build without the library has no D-STAR speech e
 - The RSPduo works as one receiver (single-tuner mode) with its three inputs, from 0.6.0. Not yet
   tried on a real RSPduo: owners' reports are wanted (see [The RSPduo](#the-rspduo))
 - For an RSP, simplersp, an optimized driver that comes with the app (from 0.9.0), or the SDRplay API
-  3.x, from <https://www.sdrplay.com/api/>, which does not. The API is used where it is installed; the
-  Radio tab's **RSP driver** changes over. On Windows install the API. For a dongle, see
+  3.x, from <https://www.sdrplay.com/api/>, which does not. simplersp is used on macOS and
+  Linux and the API on Windows, where it has to be installed; **RSP driver**, in the list of receivers
+  at start and on the Radio tab, changes over. For a dongle, see
   [RTL-SDR dongles](#rtl-sdr-dongles).
 
 ## Installing

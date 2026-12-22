@@ -138,6 +138,10 @@ internal sealed record ReceiverStatus
     public string HfMode { get; init; } = "";
     public bool HasOffsetTuning { get; init; }
     public bool OffsetTuning { get; init; }
+    public bool HasHdr { get; init; }
+    public bool Hdr { get; init; }
+    public int HdrWidthKhz { get; init; }
+    public bool HdrActive { get; init; }
     public double PpmStep { get; init; } = 0.1;
 
     public static readonly SlotStatus[] EmptySlots = [.. Enumerable.Range(0, SlotMixer.Seats).Select(SlotStatus.Empty)];

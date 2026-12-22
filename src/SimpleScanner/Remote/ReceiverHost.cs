@@ -270,6 +270,10 @@ internal sealed class ReceiverHost
             HfMode = src.HfMode,
             HasOffsetTuning = src.HasOffsetTuning,
             OffsetTuning = src.OffsetTuning,
+            HasHdr = src.HasHdr,
+            Hdr = src.Hdr,
+            HdrWidthKhz = src.HdrWidthKhz,
+            HdrActive = src.HdrActive,
             PpmStep = src.PpmStep,
         };
     }

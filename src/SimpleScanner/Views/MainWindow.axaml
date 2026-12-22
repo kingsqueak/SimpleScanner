@@ -978,6 +978,19 @@
                               Content="Off for AM or FM broadcast" Foreground="{DynamicResource TextMuted}" FontSize="11"
                               ToolTip.Tip="Switch in the radio's notch filters for the AM (medium wave) and FM (88 to 108 MHz) broadcast bands, so strong stations there cannot overload it while it listens elsewhere. One switch covers both. Turn it off to listen to AM or FM broadcast." />
                   </Grid>
+                  <!-- An RSPdx or RSPdx-R2 through simplersp only -->
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.HasHdr}">
+                    <TextBlock Text="HDR mode" Classes="label" />
+                    <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.Hdr}"
+                              Content="For AM broadcast, below 2 MHz" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                              ToolTip.Tip="Below 2 MHz, take the antenna past the tuner, straight to the converter, which copes better with strong AM broadcast and longwave stations. HDR shows beside the LNA step while it is in use. Above 2 MHz it changes nothing. Levels read higher with it on, so check the squelch after switching." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.HasHdr}">
+                    <TextBlock Text="HDR width" Classes="label" />
+                    <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:RadioViewModel.HdrWidthChoices}" SelectedItem="{Binding Radio.SelectedHdrWidth}"
+                              Width="110" HorizontalAlignment="Left" IsEnabled="{Binding Radio.Hdr}"
+                              ToolTip.Tip="How much HDR mode receives round the frequency. 1.7 MHz scans the whole AM broadcast band without retuning. For longwave take 200 kHz (up to 400 kHz) or 500 kHz (up to 250 kHz): the radio then uses a filter that keeps the AM broadcast band out." />
+                  </Grid>
                   <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding Radio.ShowBiasRow}">
                     <TextBlock Text="Bias-T" Classes="label" />
                     <CheckBox Grid.Column="1" Classes="switch" IsChecked="{Binding Radio.BiasT}" IsEnabled="{Binding Radio.HasBiasT}"

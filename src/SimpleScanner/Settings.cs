@@ -69,6 +69,10 @@ public sealed class RadioSettings
     public string? HfMode { get; set; }
     /// <summary>The tuner tunes off the centre, keeping its DC spike out (a tuner that can).</summary>
     public bool OffsetTuning { get; set; }
+    /// <summary>HDR mode below 2 MHz, for a radio that has it (an RSPdx or RSPdx-R2 through simplersp). On unless switched off.</summary>
+    public bool Hdr { get; set; } = true;
+    /// <summary>HDR mode's width in kHz (see <see cref="Radio.SdrPlay.SdrPlaySource.HdrWidthsKhz"/>).</summary>
+    public int HdrWidthKhz { get; set; } = Radio.SdrPlay.SdrPlaySource.DefaultHdrWidthKhz;
 }
 
 /// <summary>What is kept between runs, in Application Support (macOS), ~/.local/share (Linux)

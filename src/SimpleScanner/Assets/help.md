@@ -73,11 +73,21 @@ What is used less, or takes more setting up, is in the tabs below them: **Groups
 
 ## Mode and filter
 
-- **Auto** takes the mode and filter from a United States band plan: AM on the airband, FM elsewhere.
+- **Auto** takes the mode and filter from a United States band plan: AM on the airband, the military airband, CB and below 27 MHz, FM elsewhere.
 - **AM**, **NFM** (narrow FM: public service, business, marine, weather, amateur) and **WFM** (broadcast FM) set it by hand.
 - **Stereo** receives broadcast FM in stereo when the station sends it. Mono is quieter on a weak station.
 - **Filter** is the channel filter, the row of buttons after Stereo. Use the narrow one where channels are 12.5 kHz (FM) or 8.33 kHz (AM) apart.
 - There is no SSB or CW reception.
+
+## AM broadcast and longwave
+
+- Tune in MHz: 1030 kHz is **1.03**. With Mode on **Auto** the mode here is AM.
+- On the **Radio** tab, choose the antenna socket your low-frequency antenna is on, and switch the **MW/FM notch** off: it takes out the AM broadcast band.
+- An RSPdx or RSPdx-R2 with the simplersp driver uses **HDR mode** here, and **HDR** shows under the display. Its switch and its width are on the **Radio** tab (see **The Radio tab** under **Settings**).
+- Set **Squelch** again after coming down from above 2 MHz: levels read higher in HDR mode.
+- Only AM can be received here. Many signals below 500 kHz are Morse or data (utility stations, NAVTEX, time signals) and need SSB or CW reception, which the app does not have. A navigation beacon can be heard only if it sends its Morse as a tone on an AM carrier.
+- For longwave, SimpleHPSDR suits much better: it has SSB and CW and a spectrum display, and works the same RSP receivers and RTL-SDR dongles, HDR mode included. It is free as well: github.com/kingsqueak/SimpleHPSDR. Close SimpleScanner first, or leave that radio switched off here: one program at a time can hold it.
+- Noise from motors, heat pumps, switching supplies and lights is strong at these frequencies, and HDR mode does not take it away. An antenna further from the house helps most.
 
 ## Audio and squelch
 
@@ -534,6 +544,8 @@ The settings of one radio: the one chosen in the **Receiver** box, which is the 
 - **Auto gain**: the scanner steps the radio's front-end attenuation up on overload and back down when it clears.
 - **Correction**: frequency correction in parts per million, a tenth at a time with − and + (whole parts on a dongle). Leave at 0 unless signals on known frequencies all read off by the same proportion.
 - **MW/FM notch**: switches in the radio's notch filters for the AM (medium wave, about 0.5 to 1.7 MHz) and FM (88 to 108 MHz) broadcast bands, so strong broadcast stations cannot overload it while it listens elsewhere. One switch covers both bands. Turn it off to listen to AM or FM broadcast stations.
+- **HDR mode** (RSPdx and RSPdx-R2 with the simplersp driver; shown once the radio has started): below 2 MHz the antenna goes past the tuner, straight to the converter, which copes better with strong AM broadcast and longwave stations. It is on unless you switch it off, and changes nothing above 2 MHz. While it is in use, **HDR** shows before the LNA step under the display. The LNA step then has 22 positions, 0 to 21. Levels read higher than without it (13 to 19 dB on the RSPdx it was tried on), so check **Squelch** after switching it or tuning across 2 MHz. Either makes a short gap in the sound. Turn the **MW/FM notch** off to listen to AM broadcast.
+- **HDR width**: how much HDR mode receives round the frequency: 200 kHz, 500 kHz, 1.2 MHz or 1.7 MHz. At 1.2 or 1.7 MHz the whole AM broadcast band is scanned without retuning; a narrower one takes more steps. For longwave a narrow one is better: with 200 kHz up to 400 kHz, or 500 kHz up to 250 kHz, the radio uses a filter that keeps the AM broadcast band out.
 - **Bias-T**: puts DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only, on an RSPduo on Tuner 2 only. Leave it off unless something on that socket needs the power.
 - **Pan**: where this radio's sound sits between the left and right speaker.
 
@@ -559,7 +571,7 @@ SimpleScanner works SDRplay RSP receivers, through SDRplay's API version 3 or th
 
 ## The RSP models
 
-- **RSPdx** and **RSPdx-R2**: the models the app was written for. Antenna A, B and C can be chosen; bias T (on Antenna B) and the MW/FM broadcast notch are supported.
+- **RSPdx** and **RSPdx-R2**: the models the app was written for. Antenna A, B and C can be chosen; bias T (on Antenna B) and the MW/FM broadcast notch are supported. With the simplersp driver they use HDR mode below 2 MHz (see **The Radio tab** under **Settings**). HDR mode has been tried on an RSPdx, not on an RSPdx-R2.
 - **RSP1A** and **RSP1B**: one antenna socket; bias T and the MW/FM broadcast notch are supported.
 - **RSP1**: one antenna socket. It has no bias T and no notch filter.
 - **RSP2** and **RSP2pro**: received on Antenna A; the app does not switch to Antenna B or the Hi-Z port. Bias T is on Antenna B, so it is of no use here; the MW/FM broadcast notch is supported.
@@ -630,6 +642,8 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 - **Running but silent**: check Mute, Volume, the Output device on Settings, and that the squelch mark is below the signal. Check the Antenna socket chosen on the Radio tab.
 - **The scan never stops, or stops on noise**: the squelch mark is too high, or too low. Set it just above the bar's resting level, or switch on Auto squelch.
 - **OVERLOAD shows often**: leave Auto gain on, raise the LNA step, and switch on the MW/FM broadcast notch.
+- **There is no HDR mode switch on the Radio tab**: it is there only for an RSPdx or RSPdx-R2, with **RSP driver** set to simplersp, once that radio has been switched on.
+- **The squelch stays open, or shut, after crossing 2 MHz or switching HDR mode**: levels read higher in HDR mode. Set the squelch mark again.
 - **A digital call is shown but silent**: it is encrypted (ENCRYPTED shows), or it is a kind the app shows without decoding, or this build has no AMBE+2 codec ("no voice codec").
 - **Stutter with two radios**: the USB bus is too full. See **Several radios**.
 - **A radio stops by itself after a while** (most often an original RSP1, after half an hour or more of scanning): its USB link has jammed, or the SDRplay software reports it unplugged. The app notices within a few seconds, resets the radio's USB connection, and starts it again in a fresh helper with the same settings and the same scan or trunk mode; the sound drops for about fifteen seconds, and the window stays as it was, scanning or trunking, meanwhile. Switch the radio off while this is going on and it stays off. If it stops again within a minute the app gives up and says so: unplug the radio, plug it back in, and switch it on. Each event is written to SimpleScanner.log: in `~/Library/Logs` on macOS, in the settings folder (see **Files and privacy**) on Windows and Linux. The USB reset is done on macOS only; elsewhere the radio is started again without it.

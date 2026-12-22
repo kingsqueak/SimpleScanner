@@ -23,6 +23,7 @@ public static class BandPlan
     // In order; the first band that contains the frequency wins, so narrower entries go first.
     private static readonly Band[] Bands =
     [
+        new(0, 530e3, "Longwave", Mode.Am, AmWide, 1000),
         new(530e3, 1710e3, "AM broadcast", Mode.Am, AmWide, 10000),
         new(1710e3, 26.965e6, "Shortwave", Mode.Am, AmWide, 5000),
         new(26.965e6, 27.405e6, "CB", Mode.Am, AmWide, 10000),

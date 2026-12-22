@@ -1045,6 +1045,21 @@ public sealed class RemoteReceiver : IReceiver
             set => rx.Set("Source." + nameof(OffsetTuning), value, s => s with { OffsetTuning = value });
         }
 
+        public bool HasHdr => S.HasHdr;
+
+        public bool Hdr
+        {
+            get => S.Hdr;
+            set => rx.Set("Source." + nameof(Hdr), value, s => s with { Hdr = value });
+        }
+
+        public int HdrWidthKhz
+        {
+            get => S.HdrWidthKhz;
+            set => rx.Set("Source." + nameof(HdrWidthKhz), value, s => s with { HdrWidthKhz = value });
+        }
+
+        public bool HdrActive => S.HdrActive;
         public double PpmStep => S.PpmStep;
         public void Dispose() { }
     }

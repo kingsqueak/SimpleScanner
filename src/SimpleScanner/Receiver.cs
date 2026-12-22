@@ -197,6 +197,7 @@ public sealed partial class Receiver : IReceiver
         first.Sound.Take(0);
         _slots = [first];
         _source.Samples += OnSamples;
+        _source.HdrChanged += PlaceAgain;
         _source.Failed += why =>
         {
             Stop();
@@ -588,7 +589,7 @@ public sealed partial class Receiver : IReceiver
             var slot = _slots[0];
             ConfigureLocked(slot, mode, bandwidthHz);
             // A wider filter may no longer fit where the channel sat in the span.
-            if (IsRunning && !ScanPlan.Fits(slot.OffsetHz, bandwidthHz, _source.UsableBandwidthHz)) TuneLocked(slot.FrequencyHz);
+            if (IsRunning && !ScanPlan.FitsAt(_source.CenterHz, slot.FrequencyHz, bandwidthHz, _source)) TuneLocked(slot.FrequencyHz);
         }
     }
 
@@ -625,19 +626,40 @@ public sealed partial class Receiver : IReceiver
         slot.Blocked = BandPlan.IsBlocked(hz, slot.Channel.BandwidthHz);
         slot.ResetSquelch();
         slot.ResetDigital();
-        double offset = hz - _source.CenterHz;
-        if (IsRunning && ScanPlan.Fits(offset, slot.Channel.BandwidthHz, _source.UsableBandwidthHz))
+        if (IsRunning && ScanPlan.FitsAt(_source.CenterHz, hz, slot.Channel.BandwidthHz, _source))
         {
-            slot.OffsetHz = offset;
+            slot.OffsetHz = hz - _source.CenterHz;
         }
         else
         {
-            slot.OffsetHz = ScanPlan.SingleOffsetFor(hz);
+            double center = ScanPlan.SingleCenterFor(hz, _source.HdrBelowHz);
+            slot.OffsetHz = hz - center;
             if (IsRunning) _flushUntilRetuned = true;
-            _source.Tune(hz - slot.OffsetHz);
+            _source.Tune(center);
             CutLeavingLocked();
         }
         slot.Channel.SetOffset(slot.OffsetHz);
+    }
+
+    // The radio's HDR mode was switched or its width changed, or the radio has just started and says what it has: the
+    // channel, or the scan's windows, may need the radio on another centre. Trunked systems are far above HDR mode.
+    private void PlaceAgain()
+    {
+        IReadOnlyList<ScanChannel> scan;
+        lock (_cfg)
+        {
+            if (!IsRunning || _trunk is not null) return;
+            if (_scan == ScanState.Off)
+            {
+                var slot = _slots[0];
+                if (!ScanPlan.FitsAt(_source.CenterHz, slot.FrequencyHz, slot.Channel.BandwidthHz, _source)) TuneLocked(slot.FrequencyHz);
+                return;
+            }
+            // Only a list that reaches low enough for a centre in HDR mode's range; it is in frequency order.
+            if (_scanList.Count == 0 || _scanList[0].FrequencyHz > Radio.SdrPlay.SdrPlaySource.HdrMaxHz + _source.UsableBandwidthHz) return;
+            scan = _scanList;
+        }
+        StartScan(scan);        // the scan begins again, on the new windows
     }
 
     // ---- scanning -------------------------------------------------------------------------
@@ -872,7 +894,7 @@ public sealed partial class Receiver : IReceiver
         // The plan is made before the lock: the DSP thread waits for the lock, and for a search of thousands of
         // channels the plan took long enough (150 ms for 10 MHz, 3 s for 136-512 MHz) for blocks to be dropped.
         var list = channels.Where(c => !BandPlan.IsBlocked(c.FrequencyHz, c.BandwidthHz)).OrderBy(c => c.FrequencyHz).ToList();
-        var plan = list.Count > 0 ? ScanPlan.Build(list, _source.UsableBandwidthHz, _source.HasCentreSpur) : [];
+        var plan = list.Count > 0 ? ScanPlan.Build(list, _source) : [];
         lock (_cfg)
         {
             EndScanLocked();
@@ -1560,12 +1582,13 @@ public sealed partial class Receiver : IReceiver
         {
             _queue = new SampleQueue((long)(_rate * QueueSeconds));
             var slot = _slots[0];
-            slot.OffsetHz = ScanPlan.SingleOffsetFor(slot.FrequencyHz);
+            double center = ScanPlan.SingleCenterFor(slot.FrequencyHz, _source.HdrBelowHz);
+            slot.OffsetHz = slot.FrequencyHz - center;
             slot.Channel.SetOffset(slot.OffsetHz);
             _flushUntilRetuned = false;
             slot.ResetSquelch();
             IdleSlots();
-            _source.Start(_rate, slot.FrequencyHz - slot.OffsetHz);
+            _source.Start(_rate, center);
         }
         catch
         {
@@ -1580,6 +1603,7 @@ public sealed partial class Receiver : IReceiver
         var queue = _queue;
         _thread = new Thread(() => Run(queue)) { IsBackground = true, Name = "receiver DSP", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
+        if (_source.HdrBelowHz > 0) PlaceAgain();       // known only now, the first time
     }
 
     public void Stop()

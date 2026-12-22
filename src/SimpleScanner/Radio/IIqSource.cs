@@ -110,6 +110,21 @@ public interface IIqSource : IDisposable
     /// <summary>The tuner can tune off the centre to keep its own DC spike out of the samples.</summary>
     bool HasOffsetTuning => false;
     bool OffsetTuning { get => false; set { } }
+    /// <summary>The radio has an HDR mode for the lowest frequencies (an RSPdx's; known once started).</summary>
+    bool HasHdr => false;
+    /// <summary>Use HDR mode at centres where the radio has it (below <see cref="HdrBelowHz"/>).</summary>
+    bool Hdr { get => false; set { } }
+    /// <summary>What HDR mode passes round the centre, in kHz.</summary>
+    int HdrWidthKhz { get => 0; set { } }
+    /// <summary>HDR mode is in use at the present centre.</summary>
+    bool HdrActive => false;
+    /// <summary>A centre below this is received in HDR mode, with <see cref="HdrUsableHz"/> round it and no spur at the
+    /// centre; 0: the radio has no HDR mode, or it is switched off.</summary>
+    double HdrBelowHz => 0;
+    double HdrUsableHz => UsableBandwidthHz;
+    /// <summary>HDR mode was switched or its width changed: where the centre is best put may be another place now. Raised
+    /// on the thread that changed it, before the radio is told, so a retune asked for in the handler goes with the change.</summary>
+    event Action? HdrChanged { add { } remove { } }
     /// <summary>The smallest change of <see cref="Ppm"/> the radio takes (an RTL-SDR's correction is in whole ppm).</summary>
     double PpmStep => 0.1;
 }

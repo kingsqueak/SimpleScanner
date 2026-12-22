@@ -70,6 +70,15 @@ internal sealed class FakeSource : IIqSource
     public bool HasOffsetTuning { get; set; }
     public bool OffsetTuning { get; set; }
     public double PpmStep { get; set; } = 0.1;
+    public bool HasHdr { get; set; }
+    private bool _hdr;
+    public bool Hdr { get => _hdr; set { _hdr = value; HdrChanged?.Invoke(); } }
+    private int _hdrWidth;
+    public int HdrWidthKhz { get => _hdrWidth; set { _hdrWidth = value; HdrChanged?.Invoke(); } }
+    public double HdrBelowHz => HasHdr && Hdr ? 2e6 : 0;
+    public double HdrUsableHz => HdrWidthKhz * 1000.0;
+    public bool HdrActive => IsRunning && CenterHz < HdrBelowHz;
+    public event Action? HdrChanged;
     public string? Serial { get; set; }
     public double SampleRate { get; private set; }
     public double CenterHz => Volatile.Read(ref _center);

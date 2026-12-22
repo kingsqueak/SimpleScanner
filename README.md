@@ -45,6 +45,8 @@ talkgroups and the recent calls with what became of each.
 - Tuning by typing a frequency, by step buttons, or by rolling the mouse wheel over a digit
 - Mode, filter and step chosen from a United States band plan, or by hand
 - Squelch, a level bar, and automatic front-end gain
+- HDR mode below 2 MHz on an RSPdx or RSPdx-R2 with the simplersp driver, for AM broadcast and
+  longwave AM: on unless switched off, with a choice of width (tried on an RSPdx, not on an RSPdx-R2)
 - An EQ (six bands, with its curve) and a compressor, the same for every radio and switched on for
   each radio on its own, with presets, from a gentle speech lift to a hard 12:1 levelling
 - Tone squelch (TSQL): CTCSS, DCS and P25 NAC decoding, and per-channel tone filters

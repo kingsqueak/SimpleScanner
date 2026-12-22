@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SimpleScanner.Dsp;
 using SimpleScanner.Radio;
+using SimpleScanner.Radio.SdrPlay;
 using SimpleScanner.Trunk;
 
 namespace SimpleScanner.ViewModels;
@@ -156,6 +157,12 @@ public sealed partial class RadioViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShownHfMode))]
     private string _hfMode = "";
     [ObservableProperty] private bool _offsetTuning;
+    /// <summary>HDR mode below 2 MHz, for a radio that has it (<see cref="HasHdr"/>); on unless switched off.</summary>
+    [ObservableProperty] private bool _hdr = true;
+    /// <summary>What HDR mode receives round the frequency, in kHz.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedHdrWidth))]
+    private int _hdrWidthKhz = SdrPlaySource.DefaultHdrWidthKhz;
     /// <summary>The sample rate chosen, one of the family's; 0 is the family's own. Takes effect when the radio is next switched on.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedSampleRate))]
@@ -307,6 +314,8 @@ public sealed partial class RadioViewModel : ObservableObject
         TunerBandwidthHz = double.IsFinite(settings.TunerBandwidthHz) && settings.TunerBandwidthHz > 0 ? settings.TunerBandwidthHz : 0;
         HfMode = settings.HfMode ?? "";
         OffsetTuning = settings.OffsetTuning;
+        Hdr = settings.Hdr;
+        HdrWidthKhz = SdrPlaySource.HdrWidthsKhz.Contains(settings.HdrWidthKhz) ? settings.HdrWidthKhz : SdrPlaySource.DefaultHdrWidthKhz;
         SampleRate = settings.SampleRate is > 0 and var rate && double.IsFinite(rate) ? rate : 0;
         AutoMode = settings.AutoMode;
         Mode = settings.Mode;
@@ -325,6 +334,8 @@ public sealed partial class RadioViewModel : ObservableObject
         _rx.Source.TunerBandwidthHz = TunerBandwidthHz;
         _rx.Source.HfMode = HfMode;
         _rx.Source.OffsetTuning = OffsetTuning;
+        _rx.Source.Hdr = Hdr;
+        _rx.Source.HdrWidthKhz = HdrWidthKhz;
         if (_rx is Remote.RemoteReceiver remote) remote.SampleRateWanted = SampleRate > 0 ? SampleRate : null;
         _rx.Volume = Volume / 100;
         _rx.Pan = Pan;
@@ -381,6 +392,8 @@ public sealed partial class RadioViewModel : ObservableObject
         s.TunerBandwidthHz = TunerBandwidthHz;
         s.HfMode = HfMode.Length > 0 ? HfMode : null;
         s.OffsetTuning = OffsetTuning;
+        s.Hdr = Hdr;
+        s.HdrWidthKhz = HdrWidthKhz;
         s.SampleRate = SampleRate;
         s.Family = Family;
         s.LevelOffsetDb = _levelOffsetDb;
@@ -1129,6 +1142,8 @@ public sealed partial class RadioViewModel : ObservableObject
     [ObservableProperty] private bool _hasTunerAgc;
     [ObservableProperty] private bool _hasDigitalAgc;
     [ObservableProperty] private bool _hasOffsetTuning;
+    /// <summary>The radio has HDR mode with the driver in use: an RSPdx or RSPdx-R2 through simplersp, once it has been started.</summary>
+    [ObservableProperty] private bool _hasHdr;
     /// <summary>The smallest change of the correction the radio takes: 0.1 ppm for an RSP, 1 for a dongle.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PpmFormat), nameof(PpmDownTip), nameof(PpmUpTip))]
@@ -1209,9 +1224,9 @@ public sealed partial class RadioViewModel : ObservableObject
         (src.TunerAgc || src.DigitalAgc ? "gain unknown (AGC)" : $"gain {DbText(src.GainStepsDb, src.ActiveGainStep)}")
         + $" · retune {src.LastRetuneMs:F0} ms";
 
-    /// <summary>The line under the display for an RSP: its LNA step and the total gain.</summary>
+    /// <summary>The line under the display for an RSP: its LNA step and the total gain, and first whether HDR mode is in use.</summary>
     internal static string RspGainText(IIqSource src) =>
-        $"LNA {src.ActiveGainStep}/{src.MaxGainStep} · gain {src.GainDb:F0} dB · retune {src.LastRetuneMs:F0} ms";
+        (src.HdrActive ? "HDR · " : "") + $"LNA {src.ActiveGainStep}/{src.MaxGainStep} · gain {src.GainDb:F0} dB · retune {src.LastRetuneMs:F0} ms";
 
     /// <summary>The sample rate chosen, as the drop-down's entry (the default's when none is chosen).</summary>
     public Choice? SelectedSampleRate
@@ -1237,6 +1252,21 @@ public sealed partial class RadioViewModel : ObservableObject
         {
             if (value is not null && BandwidthChoices.Contains(value)) TunerBandwidthHz = value.Value;
             else Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(SelectedBandwidth)));
+        }
+    }
+
+    /// <summary>The entries of the HDR width drop-down.</summary>
+    public static IReadOnlyList<Choice> HdrWidthChoices { get; } =
+        [.. SdrPlaySource.HdrWidthsKhz.Select(khz => new Choice(khz < 1000 ? $"{khz} kHz" : string.Create(CultureInfo.InvariantCulture, $"{khz / 1000.0:0.0} MHz"), khz))];
+
+    /// <summary>HDR mode's width as the drop-down's entry.</summary>
+    public Choice? SelectedHdrWidth
+    {
+        get => HdrWidthChoices.FirstOrDefault(c => c.Value == HdrWidthKhz);
+        set
+        {
+            if (value is not null && HdrWidthChoices.Contains(value)) HdrWidthKhz = (int)value.Value;
+            else Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(SelectedHdrWidth)));
         }
     }
 
@@ -1285,6 +1315,7 @@ public sealed partial class RadioViewModel : ObservableObject
         HasTunerAgc = src.HasTunerAgc;
         HasDigitalAgc = src.HasDigitalAgc;
         HasOffsetTuning = src.HasOffsetTuning;
+        HasHdr = src.HasHdr;
         PpmStep = src.PpmStep > 0 ? (decimal)src.PpmStep : 0.1m;
         // The family's rates are known before the radio is started; the source's, once it says them.
         var rates = src.SampleRates.Count > 0 ? src.SampleRates : RadioFamilies.SampleRates(family);
@@ -1411,6 +1442,20 @@ public sealed partial class RadioViewModel : ObservableObject
     {
         if (_loading) return;
         _rx.Source.OffsetTuning = value;
+        Dirty = true;
+    }
+
+    partial void OnHdrChanged(bool value)
+    {
+        if (_loading) return;
+        _rx.Source.Hdr = value;
+        Dirty = true;
+    }
+
+    partial void OnHdrWidthKhzChanged(int value)
+    {
+        if (_loading) return;
+        _rx.Source.HdrWidthKhz = value;
         Dirty = true;
     }
 

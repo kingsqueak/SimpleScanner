@@ -11,6 +11,7 @@
 //   lna=<step> anywhere                a fixed gain step (0 the most gain); gain=<dB>: an RTL-SDR's tuner gain nearest it
 //   rate=<MS/s> anywhere               an RTL-SDR's sample rate (2.4 when not given)
 //   ant=A|B|C, notch anywhere           RSPdx antenna socket (A when not given); the FM/MW notch on
+//   nohdr, hdrwidth=<kHz> anywhere     an RSPdx on simplersp: HDR mode off (it is on below 2 MHz); its width (1700 when not given)
 //   simplersp anywhere                 the RSP driver that comes with the app, in place of SDRplay's API
 //   rsp-bench listen <MHz> [seconds] [squelch dB] [file]
 //                                      run the receiver on a frequency and print its level each second;
@@ -55,6 +56,8 @@
 //                                      TSQL on a Multi Monitor scan of this radio's ticked groups: each tone, code or NAC
 //                                      heard, against the channel's tone field; "filter" filters every readable tone;
 //                                      "off" runs it with TSQL off, to compare the processor time
+//   rsp-bench hdrtest [MHz] simplersp ant=C
+//                                      an RSPdx's HDR mode switched, widened and tuned across 2 MHz while it runs
 //   rsp-bench hits <from MHz> <to MHz> [seconds] [squelch dB]
 //   rsp-bench hunter <from MHz> <to MHz> [seconds] [squelch dB]
 //                                      a search with the Signal Hunter's logging: each hit the receiver reports, and
@@ -87,11 +90,12 @@ string[] radios = args.Where(a => a.StartsWith("radio=")).Select(a => a[6..]).To
 string? radio = radios.FirstOrDefault();
 string? rateWord = args.FirstOrDefault(a => a.StartsWith("rate="))?[5..];
 string? antWord = args.FirstOrDefault(a => a.StartsWith("ant="))?[4..];      // A, B or C (RSPdx)
-bool notch = args.Contains("notch");
+bool notch = args.Contains("notch"), noHdr = args.Contains("nohdr");
+string? hdrWidthWord = args.FirstOrDefault(a => a.StartsWith("hdrwidth="))?[9..];
 if (args.Contains("simplersp")) RspDrivers.Use(RspDriver.SimpleRsp);      // the RSP driver that comes with the app, in place of SDRplay's API
 string? gainWord = args.FirstOrDefault(a => a.StartsWith("gain="))?[5..];   // an RTL-SDR's tuner gain in dB
 string? settleWord = args.FirstOrDefault(a => a.StartsWith("settle="))?[7..];   // an RTL-SDR's settle time in ms
-args = args.Where(a => a != "auto" && a != "fast" && a != "vendoragc" && a != "notch" && a != "simplersp" && !a.StartsWith("lna=") && !a.StartsWith("radio=")
+args = args.Where(a => a != "auto" && a != "fast" && a != "vendoragc" && a != "notch" && a != "nohdr" && !a.StartsWith("hdrwidth=") && a != "simplersp" && !a.StartsWith("lna=") && !a.StartsWith("radio=")
     && !a.StartsWith("rate=") && !a.StartsWith("ant=") && !a.StartsWith("gain=") && !a.StartsWith("settle=")).ToArray();
 var invariant = CultureInfo.InvariantCulture;
 if (settleWord is not null) SimpleScanner.Radio.Rtl.RtlSourceBase.SettleSeconds = double.Parse(settleWord, invariant) / 1000;
@@ -113,7 +117,8 @@ static bool Names(SimpleScanner.Radio.RadioInfo r, string word) =>
 // The RSP asked for, by serial number or by model name.
 SdrPlaySource NewSdrPlay()
 {
-    var s = new SdrPlaySource { IfAgc = vendorAgc, FmNotch = notch };
+    var s = new SdrPlaySource { IfAgc = vendorAgc, FmNotch = notch, Hdr = !noHdr };
+    if (hdrWidthWord is not null) s.HdrWidthKhz = int.Parse(hdrWidthWord);
     if (antWord is not null) s.Antenna = $"Antenna {antWord.ToUpperInvariant()}";
     if (lnaWord is not null) { s.AutoGain = false; s.GainStep = int.Parse(lnaWord); }
     if (radio is null) return s;
@@ -842,6 +847,49 @@ if (args.Length >= 1 && args[0] == "listen" && args.Contains("--p2"))
             + $"  offset {st.OffsetHz,6:F0} Hz  {rx.Digital?.ToString() ?? "-"}");
         last = st;
     }
+    rx.Stop();
+    return;
+}
+
+if (args.Length >= 1 && args[0] == "hdrtest")
+{
+    // rsp-bench hdrtest [MHz] simplersp ant=C: HDR mode switched, its width changed and the radio tuned across 2 MHz while it runs.
+    double mhz = args.Length > 1 ? double.Parse(args[1], invariant) : 1.03;
+    var src = NewSdrPlay();
+    using var rx = NewReceiver(src, playAudio: false);
+    rx.SetMode(Mode.Am, BandPlan.AmWide);
+    rx.FrequencyHz = mhz * 1e6;
+    rx.SquelchDb = -200;
+    src.RetuneTrace = (hz, call, ms, how) => Console.WriteLine($"      retune to {hz / 1e6:F4} MHz: call {call:F1} ms, confirmed after {ms:F1} ms, {how}");
+    void Show(string what)
+    {
+        Console.WriteLine(what);
+        long from = rx.SamplesReceived;
+        var sw = Stopwatch.StartNew();
+        rx.TakeDspTiming();
+        for (int s = 0; s < 3; s++)
+        {
+            Thread.Sleep(1000);
+            Console.WriteLine($"  {rx.FrequencyHz / 1e6:F4} MHz, centre {src.CenterHz / 1e6:F4}  HDR {(src.HdrActive ? $"{src.HdrWidthKhz} kHz" : "no"),-8}  level {rx.LevelDb,6:F1} dB  "
+                + $"LNA {src.ActiveGainStep}/{src.MaxGainStep}  gain {src.GainDb:F0} dB  overload {src.Overloaded}  dropped {rx.DroppedBlocks}");
+        }
+        Console.WriteLine($"  samples {(rx.SamplesReceived - from) / sw.Elapsed.TotalSeconds / rx.SampleRate:P1} of the rate");
+    }
+    rx.Start();
+    Console.WriteLine($"{src.Description}, {src.Antenna}, HDR mode {(src.HasHdr ? "there" : "not there with this radio and driver")}");
+    Show("started");
+    for (int k = 0; k < 2; k++)
+    {
+        src.Hdr = false; Show("HDR off");
+        src.Hdr = true; Show("HDR on");
+    }
+    foreach (int khz in SdrPlaySource.HdrWidthsKhz) { src.HdrWidthKhz = khz; Show($"width {khz} kHz"); }
+    rx.FrequencyHz = 5e6; Show("tuned to 5 MHz");
+    rx.FrequencyHz = 2.1e6; Show("tuned to 2.1 MHz");
+    rx.FrequencyHz = mhz * 1e6; Show("tuned back");
+    rx.FrequencyHz = mhz * 1e6 + 20e3; Show("20 kHz up");
+    src.HdrWidthKhz = 200;
+    rx.FrequencyHz = 0.25e6; Show("250 kHz, 200 kHz wide");
     rx.Stop();
     return;
 }

@@ -294,6 +294,21 @@ public class RadioFamilyTests
             && source.HfMode == "Direct Q" && source.OffsetTuning, 2), "the controls did not reach the radio");
     }
 
+    [Fact]
+    public void HdrModesControlsPassThroughTheHelper()
+    {
+        var helpers = new Helpers();
+        using var rx = new RemoteReceiver(helpers.Launch, null, new HelperSpec(Rsp.Serial, RadioFamily.SdrPlay, null), changeable: false);
+        Assert.True(rx.WaitForFirstReport(5000));
+        var source = helpers.Started[0].Source;
+        source.HasHdr = true;
+        Assert.True(Wait(() => rx.Source.HasHdr, 2), "HDR mode was not reported");
+        rx.Source.Hdr = true;
+        rx.Source.HdrWidthKhz = 500;
+        Assert.True(rx.Source.Hdr);
+        Assert.True(Wait(() => source.Hdr && source.HdrWidthKhz == 500, 2), "the controls did not reach the radio");
+    }
+
     // The requirement: an RSP and a dongle at once, each in a helper of its own kind at its own rate; one failing leaves the other running.
     [Fact]
     public void AnRspAndADongleRunTogetherAndOneGoingLeavesTheOther()

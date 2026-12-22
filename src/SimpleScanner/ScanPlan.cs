@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
+using SimpleScanner.Radio;
+
 namespace SimpleScanner;
 
 /// <summary>One tuning of the radio and the scan channels that can be watched from it.</summary>
@@ -28,15 +30,59 @@ public static class ScanPlan
     public static double SingleOffsetFor(double frequencyHz) =>
         frequencyHz - SingleOffsetHz >= MinCenterHz ? SingleOffsetHz : -SingleOffsetHz;
 
+    /// <summary>How far from the limit of the radio's HDR mode a centre is kept, on either side: more than the correction
+    /// (ppm) can move it, so there is no doubt which way it is received.</summary>
+    private const double HdrGuardHz = 12_500;
+
+    /// <summary>
+    /// The centre for a channel on its own: <see cref="SingleOffsetFor"/> away from it. For a radio with an HDR mode below
+    /// <paramref name="hdrBelowHz"/> (0: none), a channel below that is put on the centre, where HDR mode has no spur and
+    /// its narrowest width will do, and the centre of one above stays above.
+    /// </summary>
+    public static double SingleCenterFor(double frequencyHz, double hdrBelowHz)
+    {
+        if (frequencyHz < hdrBelowHz) return Math.Clamp(frequencyHz, MinCenterHz, hdrBelowHz - HdrGuardHz);
+        double center = frequencyHz - SingleOffsetFor(frequencyHz);
+        return hdrBelowHz > 0 && center < hdrBelowHz + HdrGuardHz ? frequencyHz + SingleOffsetHz : center;
+    }
+
+    /// <summary>True when a channel this wide can be received with this radio on this centre: inside the passband, clear of
+    /// the spur, and in HDR mode if it is one for that (see <see cref="SingleCenterFor"/>) and not if it is not.</summary>
+    public static bool FitsAt(double centerHz, double frequencyHz, double bandwidthHz, IIqSource source)
+    {
+        double offset = frequencyHz - centerHz, hdrBelow = source.HdrBelowHz;
+        bool hdr = frequencyHz < hdrBelow;
+        if (hdr != centerHz < hdrBelow) return false;
+        return hdr ? Math.Abs(offset) + bandwidthHz / 2 <= source.HdrUsableHz / 2 : Fits(offset, bandwidthHz, source.UsableBandwidthHz);
+    }
+
     /// <summary>True when a channel this wide, this far from the centre, can be received in a passband this wide.</summary>
     public static bool Fits(double offsetHz, double bandwidthHz, double usableHz) =>
         Math.Abs(offsetHz) >= bandwidthHz / 2 + DcGuardHz && Math.Abs(offsetHz) + bandwidthHz / 2 <= usableHz / 2;
 
     /// <summary>
+    /// The windows for these channels on this radio. The channels its HDR mode is for have windows of their own, centred
+    /// where it is in use and as wide as it is; the rest have centres where it is not.
+    /// </summary>
+    public static List<ScanWindow> Build(IReadOnlyList<ScanChannel> channels, IIqSource source)
+    {
+        double hdrBelow = source.HdrBelowHz;
+        int low = 0;
+        while (low < channels.Count && channels[low].FrequencyHz < hdrBelow) low++;
+        if (hdrBelow <= 0) return Build(channels, source.UsableBandwidthHz, source.HasCentreSpur);
+        var windows = Build([.. channels.Take(low)], source.HdrUsableHz, centreSpur: false, MinCenterHz, hdrBelow - HdrGuardHz, hdrBelow);
+        foreach (var w in Build([.. channels.Skip(low)], source.UsableBandwidthHz, source.HasCentreSpur, hdrBelow + HdrGuardHz, MaxCenterHz, hdrBelow))
+            windows.Add(new ScanWindow(w.CenterHz, [.. w.Channels.Select(k => k + low)]));
+        return windows;
+    }
+
+    /// <summary>
     /// The windows for these channels. <paramref name="channels"/> must be in frequency order;
     /// each window's indices refer to it. <paramref name="centreSpur"/> false: a channel may lie on the centre.
+    /// The centres are from <paramref name="minCenterHz"/> to <paramref name="maxCenterHz"/>.
     /// </summary>
-    public static List<ScanWindow> Build(IReadOnlyList<ScanChannel> channels, double usableHz, bool centreSpur = true)
+    public static List<ScanWindow> Build(IReadOnlyList<ScanChannel> channels, double usableHz, bool centreSpur = true,
+        double minCenterHz = MinCenterHz, double maxCenterHz = MaxCenterHz, double hdrBelowHz = 0)
     {
         var windows = new List<ScanWindow>();
         int n = channels.Count;
@@ -69,10 +115,10 @@ public static class ScanPlan
             double? center = null;
             for (; j > i; j--)
             {
-                center = FindCenter(new Window(channels, hz, i, j, topOf[j], bottomOf[j], widest / 2 + DcGuardHz, centreSpur), lo, usableHz);
+                center = FindCenter(new Window(channels, hz, i, j, topOf[j], bottomOf[j], widest / 2 + DcGuardHz, centreSpur), lo, usableHz, minCenterHz, maxCenterHz);
                 if (center is not null) break;
             }
-            center ??= channels[i].FrequencyHz - SingleOffsetFor(channels[i].FrequencyHz);
+            center ??= SingleCenterFor(channels[i].FrequencyHz, hdrBelowHz);
             windows.Add(new ScanWindow(center.Value, Enumerable.Range(i, j - i + 1).ToArray()));
             i = j + 1;
         }
@@ -171,7 +217,7 @@ public static class ScanPlan
 
     // The middle of the group if no channel sits on it; otherwise the nearest place to the
     // middle that still has every channel in the passband.
-    private static double? FindCenter(Window w, double lo, double usableHz)
+    private static double? FindCenter(Window w, double lo, double usableHz, double minCenterHz, double maxCenterHz)
     {
         const double step = 12_500;
         double hi = UpperEdge(w.Channels, w.Top), mid = Math.Round((lo + hi) / 2 / step) * step;
@@ -182,7 +228,7 @@ public static class ScanPlan
         }
         return null;
 
-        // Not a tuning the radio has, or a channel does not fit.
-        bool Good(double center) => center >= MinCenterHz && center <= MaxCenterHz && w.AllFit(center, usableHz);
+        // Not a tuning the radio has (or not one for these channels), or a channel does not fit.
+        bool Good(double center) => center >= minCenterHz && center <= maxCenterHz && w.AllFit(center, usableHz);
     }
 }

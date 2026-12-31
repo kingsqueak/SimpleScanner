@@ -80,6 +80,15 @@ public sealed class StreamServer : IDisposable
     /// </summary>
     public Func<int, string, Task<string?>>? Control { get; set; }
 
+    /// <summary>
+    /// Handles /api/... requests other than /api/radio/{n}/calls, given HTTP method, path and raw JSON body.
+    /// Returns the HTTP status code and UTF-8 JSON response bytes.
+    /// </summary>
+    public Func<string, string, byte[], Task<(int Code, byte[] Json)>>? Api { get; set; }
+
+    /// <summary>The largest request body accepted on POST.</summary>
+    public const int MaxBodyBytes = 65536;
+
     /// <summary>The radios served, in order: /radio1 is the first. May be replaced at any time.</summary>
     public IReadOnlyList<StreamRadio> Radios
     {
@@ -159,7 +168,7 @@ public sealed class StreamServer : IDisposable
 
     // ---- one connection --------------------------------------------------------------------------------------
 
-    private sealed record Request(string Method, string Path, Dictionary<string, string> Headers);
+    private sealed record Request(string Method, string Path, string Query, Dictionary<string, string> Headers, byte[] Body);
 
     private async Task ServeAsync(TcpClient client)
     {
@@ -188,13 +197,36 @@ public sealed class StreamServer : IDisposable
                     "WWW-Authenticate: Basic realm=\"SimpleScanner\", charset=\"UTF-8\"\r\n");
                 return;
             }
-            string path = req.Path.Split('?', 2)[0];
+            string path = req.Path;
+            bool brief = req.Query.Split('&', StringSplitOptions.RemoveEmptyEntries).Contains("brief=1");
             if (req.Method == "POST")
-                await ControlAsync(net, path, req);
+            {
+                if (!req.Headers.TryGetValue(ControlHeader, out var mark) || mark != "1")
+                {
+                    await SendAsync(net, 403, "Forbidden", "text/plain", "Only from the scanner's own page\n"u8.ToArray(), false);
+                    return;
+                }
+                if (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+                    await ApiAsync(net, req);
+                else
+                    await ControlAsync(net, path, req);
+            }
             else if (path is "/" or "/index.html")
                 await SendAsync(net, 200, "OK", "text/html; charset=utf-8", Encoding.UTF8.GetBytes(StreamPage.Html), head);
+            else if (path == "/app.css")
+                await SendAsync(net, 200, "OK", "text/css; charset=utf-8", Encoding.UTF8.GetBytes(StreamPage.Css), head);
+            else if (path == "/app.js")
+                await SendAsync(net, 200, "OK", "application/javascript; charset=utf-8", Encoding.UTF8.GetBytes(StreamPage.Js), head);
+            else if (path == "/manifest.json")
+                await SendAsync(net, 200, "OK", "application/manifest+json; charset=utf-8", Encoding.UTF8.GetBytes(StreamPage.Manifest), head);
+            else if (path == "/icon.png")
+                await SendAsync(net, 200, "OK", "image/png", StreamPage.Icon, head);
             else if (path == "/status")
-                await SendAsync(net, 200, "OK", "application/json", StatusJson(), head);
+                await SendAsync(net, 200, "OK", "application/json", StatusJson(brief), head);
+            else if (TryParseCallsPath(path, out int callRadio))
+                await SendCallsAsync(net, callRadio, head);
+            else if (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+                await ApiAsync(net, req, head);
             else if (path == "/listen.m3u")
                 await SendAsync(net, 200, "OK", "audio/x-mpegurl", Encoding.UTF8.GetBytes(Playlist(req)), head);
             else if (FindRadio(path) is { } radio)
@@ -205,6 +237,62 @@ public sealed class StreamServer : IDisposable
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
     }
 
+    // /api/radio/{n}/calls
+    private static bool TryParseCallsPath(string path, out int number)
+    {
+        number = 0;
+        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 4 && parts[0] == "api" && parts[1] == "radio" && parts[3] == "calls"
+            && int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out number) && number >= 1;
+    }
+
+    private async Task SendCallsAsync(NetworkStream net, int number, bool head)
+    {
+        var radio = _radios.FirstOrDefault(r => r.Number == number);
+        if (radio is null)
+        {
+            await SendAsync(net, 404, "Not Found", "application/json", JsonSerializer.SerializeToUtf8Bytes(new { ok = false, message = "There is no such radio" }), head);
+            return;
+        }
+        var payload = new
+        {
+            radio = new { number = radio.Number, name = radio.Name, path = radio.Path },
+            calls = radio.Calls.Select(c => new
+            {
+                id = c.Id,
+                at = c.Start.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+                seconds = Math.Round(c.Seconds, 0),
+                freq = c.Frequency,
+                title = c.Title,
+                detail = c.Detail,
+                digital = c.Digital,
+                seat = c.Seat,
+                encrypted = c.Encrypted,
+            }),
+        };
+        await SendAsync(net, 200, "OK", "application/json", JsonSerializer.SerializeToUtf8Bytes(payload), head);
+    }
+
+    private async Task ApiAsync(NetworkStream net, Request req, bool head = false)
+    {
+        if (Api is not { } api)
+        {
+            await SendAsync(net, 404, "Not Found", "application/json", JsonSerializer.SerializeToUtf8Bytes(new { ok = false, message = "Not available" }), head);
+            return;
+        }
+        try
+        {
+            var (code, json) = await api(req.Method, req.Path, req.Body).WaitAsync(TimeSpan.FromSeconds(5), _stop.Token);
+            string reason = code switch { 200 => "OK", 400 => "Bad Request", 404 => "Not Found", _ => "Error" };
+            await SendAsync(net, code, reason, "application/json", json, head);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            await SendAsync(net, 500, "Internal Server Error", "application/json",
+                JsonSerializer.SerializeToUtf8Bytes(new { ok = false, message = "The scanner could not do that" }), head);
+        }
+    }
+
     // A button on the page: /radioN/action, done on the window's thread.
     private async Task ControlAsync(NetworkStream net, string path, Request req)
     {
@@ -213,11 +301,6 @@ public sealed class StreamServer : IDisposable
         if (slash <= 0 || !Actions.Contains(action) || FindRadio(path[..slash]) is not { } radio)
         {
             await SendAsync(net, 404, "Not Found", "text/plain", "Not found\n"u8.ToArray(), false);
-            return;
-        }
-        if (!req.Headers.TryGetValue(ControlHeader, out var mark) || mark != "1")
-        {
-            await SendAsync(net, 403, "Forbidden", "text/plain", "Only from the scanner's own page\n"u8.ToArray(), false);
             return;
         }
         string? why;
@@ -250,7 +333,7 @@ public sealed class StreamServer : IDisposable
         return colon >= 0 && CryptographicOperations.FixedTimeEquals(SHA256.HashData(given.AsSpan(colon + 1)), _password);
     }
 
-    // The request line and headers, up to the blank line; null if it is not one.
+    // The request line, headers, and optional JSON body up to MaxBodyBytes; null if malformed.
     private static async Task<Request?> ReadRequestAsync(NetworkStream net, CancellationToken token)
     {
         var buffer = new byte[8192];
@@ -271,7 +354,30 @@ public sealed class StreamServer : IDisposable
             int colon = line.IndexOf(':');
             if (colon > 0) headers[line[..colon].Trim()] = line[(colon + 1)..].Trim();
         }
-        return new Request(first[0].ToUpperInvariant(), Uri.UnescapeDataString(first[1]), headers);
+        int contentLength = 0;
+        if (headers.TryGetValue("content-length", out var clText)
+            && (!int.TryParse(clText, NumberStyles.None, CultureInfo.InvariantCulture, out contentLength)
+                || contentLength < 0 || contentLength > MaxBodyBytes))
+            return null;
+        var body = contentLength == 0 ? [] : new byte[contentLength];
+        if (contentLength > 0)
+        {
+            int bodyStart = end + 4;
+            int already = Math.Min(length - bodyStart, contentLength);
+            if (already > 0) buffer.AsSpan(bodyStart, already).CopyTo(body);
+            int got = already;
+            while (got < contentLength)
+            {
+                int k = await net.ReadAsync(body.AsMemory(got, contentLength - got), token);
+                if (k == 0) return null;
+                got += k;
+            }
+        }
+        string rawTarget = first[1];
+        int q = rawTarget.IndexOf('?');
+        string rawPath = q >= 0 ? rawTarget[..q] : rawTarget;
+        string query = q >= 0 ? rawTarget[(q + 1)..] : "";
+        return new Request(first[0].ToUpperInvariant(), Uri.UnescapeDataString(rawPath), query, headers, body);
     }
 
     private static async Task SendAsync(NetworkStream net, int code, string reason, string type, byte[] body, bool head, string extra = "")
@@ -396,14 +502,16 @@ public sealed class StreamServer : IDisposable
         return text.ToString();
     }
 
-    /// <summary>What the web page shows, as JSON.</summary>
-    internal byte[] StatusJson()
+    /// <summary>What the web page shows, as JSON. With <paramref name="brief"/> true, omits calls for fast 2 Hz polling.</summary>
+    internal byte[] StatusJson(bool brief = false)
     {
         var radios = _radios.Select(r => new
         {
+            number = r.Number,
             path = r.Path,
             name = r.Name,
             kbps = r.Kbps,
+            stereo = r.Stereo,
             on = r.On,
             title = r.Title,
             open = r.Open,
@@ -412,11 +520,69 @@ public sealed class StreamServer : IDisposable
             canSkip = r.CanSkip,
             canAvoid = r.CanAvoid,
             listeners = r.Listeners,
-            calls = r.Calls.Select(c => new
+            callCount = r.CallCount,
+            display = r.Display is { } d ? new
             {
+                on = d.On,
+                open = d.Open,
+                level = Math.Round(d.LevelDb, 1),
+                squelchDb = Math.Round(d.SquelchDb, 1),
+                squelchOn = d.SquelchOn,
+                autoSquelch = d.AutoSquelch,
+                toneSquelch = d.ToneSquelch,
+                shapingOn = d.ShapingOn,
+                freq = d.Frequency,
+                bandName = d.BandName,
+                detail = d.Detail,
+                info = d.Info,
+                mode = d.Mode,
+                digital = d.Digital,
+                encrypted = d.Encrypted,
+                overloaded = d.Overloaded,
+                muted = d.Muted,
+                stereo = d.Stereo,
+                device = d.Device,
+                gain = d.Gain,
+                status = d.Status,
+                scanning = d.Scanning,
+                searching = d.Searching,
+                hunting = d.Hunting,
+                multiMonitor = d.MultiMonitor,
+                trunking = d.Trunking,
+                showSlots = d.ShowSlots,
+                slotsHeader = d.SlotsHeader,
+                canSkip = d.CanSkip,
+                canAvoid = d.CanAvoid,
+                slots = d.Slots.Select(s => new
+                {
+                    seat = s.Seat,
+                    seatLabel = s.SeatLabel,
+                    holding = s.Holding,
+                    freq = s.Frequency,
+                    title = s.Title,
+                    detail = s.Detail,
+                    info = s.Info,
+                    mode = s.Mode,
+                    digital = s.Digital,
+                    encrypted = s.Encrypted,
+                    level = Math.Round(s.LevelDb, 1),
+                    open = s.Open,
+                    waiting = s.Waiting,
+                    trunked = s.Trunked,
+                    canAvoid = s.CanAvoid,
+                }),
+            } : null,
+            calls = brief ? null : r.Calls.Take(25).Select(c => new
+            {
+                id = c.Id,
                 at = c.Start.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 title = c.Title,
                 seconds = Math.Round(c.Seconds, 0),
+                freq = c.Frequency,
+                detail = c.Detail,
+                digital = c.Digital,
+                seat = c.Seat,
+                encrypted = c.Encrypted,
             }),
         });
         return JsonSerializer.SerializeToUtf8Bytes(new { radios });

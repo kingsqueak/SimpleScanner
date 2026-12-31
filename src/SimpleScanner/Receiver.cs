@@ -324,20 +324,22 @@ public sealed partial class Receiver : IReceiver
     /// </summary>
     public int[] StreamRates
     {
-        get => [.. Volatile.Read(ref _feeds).Select(f => f.Kbps)];
+        get => [.. Volatile.Read(ref _feeds).Select(f => f.StreamKey)];
         set
         {
             int[] want = [.. (value ?? []).Where(k => k > 0).Distinct().Order()];
             lock (_cfg)
             {
                 var old = _feeds;
-                if (old.Select(f => f.Kbps).SequenceEqual(want)) return;
+                if (old.Select(f => f.StreamKey).SequenceEqual(want)) return;
                 var feeds = new List<Streaming.StreamFeed>();
-                foreach (int kbps in want)
+                foreach (int key in want)
                 {
-                    if (old.FirstOrDefault(f => f.Kbps == kbps) is { } kept) feeds.Add(kept);
-                    else if (Streaming.StreamFeed.TryCreate(kbps) is { } made) feeds.Add(made);
-                    else Radio.RadioLog.Write($"stream: no MP3 encoder at {kbps} kbit/s (is the ss_encode library missing?)");
+                    int kbps = Streaming.StreamFeed.BitrateOf(key);
+                    bool stereo = Streaming.StreamFeed.IsStereo(key);
+                    if (old.FirstOrDefault(f => f.StreamKey == key) is { } kept) feeds.Add(kept);
+                    else if (Streaming.StreamFeed.TryCreate(kbps, stereo) is { } made) feeds.Add(made);
+                    else Radio.RadioLog.Write($"stream: no MP3 encoder at {kbps} kbit/s {(stereo ? "stereo" : "mono")} (is the ss_encode library missing?)");
                 }
                 Streaming.StreamFeed[] now = [.. feeds];
                 Volatile.Write(ref _feeds, now);
@@ -349,11 +351,11 @@ public sealed partial class Receiver : IReceiver
         }
     }
 
-    /// <summary>The stream's MP3 at this bitrate since a reader's position (see <see cref="Streaming.Mp3Ring.Read"/>), or null.</summary>
+    /// <summary>The stream's MP3 at this bitrate/key since a reader's position (see <see cref="Streaming.Mp3Ring.Read"/>), or null.</summary>
     public byte[]? ReadStream(int kbps, ref long position)
     {
         foreach (var f in Volatile.Read(ref _feeds))
-            if (f.Kbps == kbps) return f.Read(ref position);
+            if (f.StreamKey == kbps) return f.Read(ref position);
         return null;
     }
 

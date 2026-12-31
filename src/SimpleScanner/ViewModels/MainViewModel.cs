@@ -683,13 +683,15 @@ public sealed partial class MainViewModel : ObservableObject
 
     private bool _ticking;
 
-    // Tick or untick a channel for the radio selected, and no other. While it is the only radio this program knows, the
+    // Tick or untick a channel for the given radio, and no other. While it is the only radio this program knows, the
     // tick is the channel's own: the channel editor then shows the same, and a radio added later starts with it.
-    private void SetScan(MemoryChannel c, bool on)
+    private void SetScanFor(RadioViewModel radio, MemoryChannel c, bool on)
     {
-        if (Radio.Serial is { Length: > 0 } serial && (IsMulti || _settings.Radios.Keys.Any(k => k != serial))) c.SetScan(serial, on);
+        if (radio.Serial is { Length: > 0 } serial && (IsMulti || _settings.Radios.Keys.Any(k => k != serial))) c.SetScan(serial, on);
         else c.SetScanForAll(on);
     }
+
+    private void SetScan(MemoryChannel c, bool on) => SetScanFor(Radio, c, on);
 
     // A frequency was ticked or unticked in the In the scan list: every stored channel shown on it takes the tick.
     private void ActiveTicked(ActiveFrequency line)

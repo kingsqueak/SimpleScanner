@@ -1203,7 +1203,7 @@
                            ToolTip.Tip="Asked for by the page and the players (any user name). Empty: anyone on your network can listen. Kept in the system's password store." />
                   <TextBlock Grid.Row="3" Text="Quality" Classes="label" />
                   <ListBox Grid.Row="3" Grid.Column="1" Classes="segs" ItemsSource="{Binding StreamBitrates}" SelectedItem="{Binding SelectedStreamBitrate}"
-                           ToolTip.Tip="The stream's bitrate, mono at 22 kHz. 32 kbps is clear speech; 16 uses least data (about 7 MB an hour for each listener)" />
+                           ToolTip.Tip="The stream's bitrate, joint stereo at 22 kHz. 32 kbps is clear speech; 16 uses least data (about 7 MB an hour for each listener)" />
                 </Grid>
                 <TextBlock Text="{Binding StreamStatusText}" Classes="label" TextWrapping="Wrap" IsVisible="{Binding !StreamTrouble}" />
                 <TextBlock Text="{Binding StreamStatusText}" Foreground="{DynamicResource WarnText}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding StreamTrouble}" />

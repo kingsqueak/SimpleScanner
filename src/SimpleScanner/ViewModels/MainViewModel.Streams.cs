@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
+using System.Globalization;
 using System.Net.Sockets;
+using System.Text.Json;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using SimpleScanner.Dsp;
 using SimpleScanner.RadioReference;
 using SimpleScanner.Streaming;
 
@@ -183,8 +186,9 @@ public sealed partial class MainViewModel
             return;
         }
         int kbps = _settings.StreamKbps;
-        _server.Radios = [.. RadioList.Select((r, k) => new StreamRadio(k + 1, r.Name, r.ReadStream) { Kbps = kbps })];
+        _server.Radios = [.. RadioList.Select((r, k) => new StreamRadio(k + 1, r.Name, r.ReadStream) { Kbps = kbps, Stereo = true })];
         _server.Control = (number, action) => Dispatcher.UIThread.InvokeAsync(() => StreamControl(number, action)).GetTask();
+        _server.Api = (method, path, body) => Dispatcher.UIThread.InvokeAsync(() => StreamApiAsync(method, path, body));
         UpdateStreamRates();
         StreamRunning = true;
         StreamAddresses = StreamServer.Addresses(_server.Port);
@@ -228,9 +232,374 @@ public sealed partial class MainViewModel
         {
             var r = RadioList[k];
             radios[k].Name = RadioList.Count > 1 ? $"Radio {k + 1} · {r.Name}" : r.Name;
-            radios[k].Show(r.IsOn, r.StreamTitle, r.StreamOpen, r.Level, now);
-            radios[k].ShowControls(r.IsScanning, r.CanSkip, r.CanAvoidChannel);
+            var slots = r.Slots.Select(s => new SlotSnapshot(
+                s.Seat,
+                s.SeatLabel,
+                s.Holding,
+                s.FrequencyText,
+                s.Title,
+                s.DetailText,
+                s.InfoText,
+                s.ModeText,
+                s.DigitalText,
+                s.IsEncrypted,
+                s.Level,
+                s.SquelchOpen,
+                s.Waiting,
+                s.Trunked,
+                s.CanAvoid)).ToArray();
+            string freq = r.FrequencyHz > 0 ? (r.FrequencyHz / 1e6).ToString("0.0000##", CultureInfo.InvariantCulture) : "";
+            radios[k].ShowDisplay(new DisplaySnapshot(
+                r.IsOn,
+                r.StreamTitle,
+                r.StreamOpen,
+                r.Level,
+                r.SquelchDb,
+                r.SquelchOn,
+                r.AutoSquelch,
+                r.ToneSquelch,
+                r.ShapingOn,
+                freq,
+                r.BandName,
+                r.DetailText,
+                r.InfoText,
+                r.ModeText,
+                r.DigitalText,
+                r.IsEncrypted,
+                r.Overloaded,
+                r.IsMuted,
+                r.IsStereo,
+                r.DeviceText,
+                r.GainText,
+                r.Status,
+                r.IsScanning,
+                r.IsSearching,
+                r.IsHunting,
+                r.MultiMonitor,
+                r.IsTrunking,
+                r.ShowSlots,
+                r.SlotsHeader,
+                r.CanSkip,
+                r.CanAvoidChannel,
+                slots), now);
         }
+    }
+
+    private static (int Code, byte[] Json) JsonReply(int code, object value) =>
+        (code, JsonSerializer.SerializeToUtf8Bytes(value));
+
+    /// <summary>
+    /// Handles the web interface's JSON API (/api/radio/{n}/...) on the UI thread without changing which radio the
+    /// desktop window has selected.
+    /// </summary>
+    internal async Task<(int Code, byte[] Json)> StreamApiAsync(string method, string path, byte[] body)
+    {
+        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 4 || parts[0] != "api" || parts[1] != "radio"
+            || !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out int number))
+            return JsonReply(404, new { ok = false, message = "Not found" });
+        if (number < 1 || number > RadioList.Count)
+            return JsonReply(404, new { ok = false, message = "There is no such radio" });
+
+        var radio = RadioList[number - 1];
+        string op = parts[3].ToLowerInvariant();
+        if (method == "GET")
+        {
+            return op switch
+            {
+                "scan" => JsonReply(200, BuildScanJson(radio, number)),
+                "params" => JsonReply(200, BuildParamsJson(radio, number)),
+                _ => JsonReply(404, new { ok = false, message = "Not found" }),
+            };
+        }
+        if (method != "POST")
+            return JsonReply(404, new { ok = false, message = "Not found" });
+
+        JsonDocument doc;
+        try { doc = body.Length == 0 ? JsonDocument.Parse("{}") : JsonDocument.Parse(body); }
+        catch (JsonException) { return JsonReply(400, new { ok = false, message = "Bad JSON" }); }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            return op switch
+            {
+                "freq-scan" => HandleFreqScan(radio, root),
+                "groups" => HandleGroups(radio, root),
+                "tune" => HandleTune(radio, root),
+                "action" => await HandleActionAsync(number, radio, root),
+                "params" => HandleParams(radio, root),
+                _ => JsonReply(404, new { ok = false, message = "Not found" }),
+            };
+        }
+    }
+
+    private object BuildScanJson(RadioViewModel radio, int number)
+    {
+        var groups = GroupsOf(radio);
+        var allNames = AllGroupNames();
+        object GroupItem(string name) => new
+        {
+            name,
+            label = MemoryStore.GroupLabel(name),
+            count = _memories.Channels.Count(c => MemoryStore.InGroup(c, name)),
+            selected = groups.Any(w => MemoryStore.SameGroup(w, name)),
+        };
+        var user = allNames.Where(n => !MemoryStore.IsAutoGroup(n)).Select(GroupItem).ToArray();
+        var location = allNames.Where(MemoryStore.IsPlaceGroup).Select(GroupItem).ToArray();
+        var tag = allNames.Where(MemoryStore.IsTagGroup).Select(GroupItem).ToArray();
+
+        double tunedPlace = Place(radio.FrequencyHz);
+        var frequencies = _memories.Channels
+            .Where(c => groups.Any(g => MemoryStore.InGroup(c, g)))
+            .GroupBy(c => Place(c.FrequencyHz))
+            .Select(g =>
+            {
+                var first = g.FirstOrDefault(c => c.ScannedBy(radio.Serial)) ?? g.First();
+                string name = first.Name.Length > 0 ? first.Name : first.Description ?? first.Agency ?? "";
+                string mode = first.Mode?.ToString().ToUpperInvariant() ?? "Auto";
+                bool scan = g.Any(c => c.ScannedBy(radio.Serial));
+                return new
+                {
+                    place = g.Key,
+                    hz = first.FrequencyHz,
+                    freq = (first.FrequencyHz / 1e6).ToString("0.0000", CultureInfo.InvariantCulture),
+                    name,
+                    mode,
+                    tag = first.Tag ?? "",
+                    agency = first.Agency ?? "",
+                    scan,
+                    tuned = tunedPlace == g.Key,
+                };
+            })
+            .OrderBy(f => f.hz)
+            .ToArray();
+
+        return new
+        {
+            radio = new { number, name = RadioList.Count > 1 ? $"Radio {number} · {radio.Name}" : radio.Name },
+            activeCount = frequencies.Count(f => f.scan),
+            groups = new { user, location, tag },
+            frequencies,
+        };
+    }
+
+    private (int Code, byte[] Json) HandleFreqScan(RadioViewModel radio, JsonElement root)
+    {
+        if (!root.TryGetProperty("place", out var placeEl) || !placeEl.TryGetDouble(out double place)
+            || !root.TryGetProperty("scan", out var scanEl) || scanEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            return JsonReply(400, new { ok = false, message = "Expected place and scan" });
+
+        bool scan = scanEl.GetBoolean();
+        var groups = GroupsOf(radio);
+        var matches = _memories.Channels
+            .Where(c => Place(c.FrequencyHz) == place && groups.Any(g => MemoryStore.InGroup(c, g)))
+            .ToList();
+        if (matches.Count == 0)
+            return JsonReply(404, new { ok = false, message = "Frequency not in this radio's groups" });
+
+        foreach (var c in matches) SetScanFor(radio, c, scan);
+        _memories.Save();
+        Rescan();
+        if (radio == Radio) RefreshMemories();
+        int activeCount = _memories.Channels
+            .Where(c => groups.Any(g => MemoryStore.InGroup(c, g)))
+            .GroupBy(c => Place(c.FrequencyHz))
+            .Count(g => g.Any(c => c.ScannedBy(radio.Serial)));
+        return JsonReply(200, new { ok = true, activeCount });
+    }
+
+    private (int Code, byte[] Json) HandleGroups(RadioViewModel radio, JsonElement root)
+    {
+        var allNames = AllGroupNames();
+        List<string> updated;
+        if (root.TryGetProperty("all", out var allEl) && allEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            updated = allEl.GetBoolean() ? allNames : [];
+        }
+        else if (root.TryGetProperty("group", out var groupEl) && groupEl.ValueKind == JsonValueKind.String
+                 && root.TryGetProperty("selected", out var selEl) && selEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            string group = groupEl.GetString()!;
+            if (!allNames.Any(n => MemoryStore.SameGroup(n, group)))
+                return JsonReply(404, new { ok = false, message = "Unknown group" });
+            updated = [.. GroupsOf(radio)];
+            if (selEl.GetBoolean())
+            {
+                if (!updated.Any(w => MemoryStore.SameGroup(w, group)))
+                    updated.Add(allNames.First(n => MemoryStore.SameGroup(n, group)));
+            }
+            else
+            {
+                updated.RemoveAll(w => MemoryStore.SameGroup(w, group));
+            }
+        }
+        else
+        {
+            return JsonReply(400, new { ok = false, message = "Expected group and selected, or all" });
+        }
+
+        if (radio.IsScanning) radio.StopScan();
+        _groups[radio] = updated;
+        _dirty = true;
+        if (radio == Radio) RefreshMemories(updated);
+        ShowStreams();
+        return JsonReply(200, new { ok = true });
+    }
+
+    private (int Code, byte[] Json) HandleTune(RadioViewModel radio, JsonElement root)
+    {
+        if (root.TryGetProperty("place", out var placeEl) && placeEl.TryGetDouble(out double place))
+        {
+            var groups = GroupsOf(radio);
+            var on = _memories.Channels.Where(c => Place(c.FrequencyHz) == place && groups.Any(g => MemoryStore.InGroup(c, g))).ToList();
+            if (on.Count == 0) on = _memories.Channels.Where(c => Place(c.FrequencyHz) == place).ToList();
+            if ((on.FirstOrDefault(c => c.ScannedBy(radio.Serial)) ?? on.FirstOrDefault()) is not { } ch)
+                return JsonReply(404, new { ok = false, message = "Frequency not found" });
+            radio.Tune(ch);
+            if (radio == Radio) MarkTuned();
+            ShowStreams();
+            return JsonReply(200, new { ok = true });
+        }
+        if (root.TryGetProperty("mhz", out var mhzEl) && mhzEl.TryGetDouble(out double mhz))
+        {
+            double hz = mhz * 1e6;
+            if (!double.IsFinite(hz) || hz < MinHz || hz > MaxHz)
+                return JsonReply(200, new { ok = false, message = "Frequency must be between 0.1 and 2000 MHz" });
+            if (radio.IsScanning) radio.StopScan();
+            radio.FrequencyHz = hz;
+            if (radio == Radio) MarkTuned();
+            ShowStreams();
+            return JsonReply(200, new { ok = true });
+        }
+        return JsonReply(400, new { ok = false, message = "Expected place or mhz" });
+    }
+
+    private async Task<(int Code, byte[] Json)> HandleActionAsync(int number, RadioViewModel radio, JsonElement root)
+    {
+        if (!root.TryGetProperty("action", out var actEl) || actEl.ValueKind != JsonValueKind.String)
+            return JsonReply(400, new { ok = false, message = "Expected action" });
+        string action = actEl.GetString()!;
+        string? why = null;
+        switch (action)
+        {
+            case "scan":
+            case "skip":
+            case "avoid":
+                why = StreamControl(number, action);
+                break;
+            case "multi":
+                radio.ToggleMultiMonitorCommand.Execute(null);
+                break;
+            case "trunk":
+                if (!radio.Trunk.HasSystems) why = "No trunked system is stored yet";
+                else if (!radio.IsOn) why = "The radio is off";
+                else
+                {
+                    bool was = radio.IsTrunking;
+                    radio.ToggleTrunkCommand.Execute(null);
+                    if (!was && !radio.IsTrunking && !string.IsNullOrEmpty(radio.Status)) why = radio.Status;
+                }
+                break;
+            case "power":
+                if (radio.IsBusy) why = "The radio is busy";
+                else
+                {
+                    await radio.TogglePowerCommand.ExecuteAsync(null);
+                    if (!string.IsNullOrEmpty(radio.Status)) why = radio.Status;
+                }
+                break;
+            case "slotSkip":
+            case "slotAvoid":
+                if (!root.TryGetProperty("seat", out var seatEl) || !seatEl.TryGetInt32(out int seat) || seat < 0 || seat >= SlotMixer.Seats)
+                    return JsonReply(400, new { ok = false, message = "Expected seat 0 to 3" });
+                var slot = radio.Slots[seat];
+                var cmd = action == "slotSkip" ? slot.SkipCommand : slot.AvoidCommand;
+                if (!cmd.CanExecute(null)) why = action == "slotAvoid" && slot.Trunked ? "Not in trunk mode" : "Nothing in that slot";
+                else cmd.Execute(null);
+                break;
+            case "stepUp":
+                radio.StepUpCommand.Execute(null);
+                break;
+            case "stepDown":
+                radio.StepDownCommand.Execute(null);
+                break;
+            default:
+                return JsonReply(400, new { ok = false, message = "Unknown action" });
+        }
+        ShowStreams();
+        return JsonReply(200, new { ok = why is null, message = why });
+    }
+
+    private object BuildParamsJson(RadioViewModel radio, int number) => new
+    {
+        radio = new { number, name = RadioList.Count > 1 ? $"Radio {number} · {radio.Name}" : radio.Name },
+        isOn = radio.IsOn,
+        isBusy = radio.IsBusy,
+        frequencyHz = radio.FrequencyHz,
+        freqText = (radio.FrequencyHz / 1e6).ToString("0.0000##", CultureInfo.InvariantCulture),
+        autoMode = radio.AutoMode,
+        mode = radio.Mode.ToString().ToUpperInvariant(),
+        squelchDb = Math.Round(radio.SquelchDb, 1),
+        squelchOn = radio.SquelchOn,
+        autoSquelch = radio.AutoSquelch,
+        toneSquelch = radio.ToneSquelch,
+        shapingOn = radio.ShapingOn,
+        multiMonitor = radio.MultiMonitor,
+        isTrunking = radio.IsTrunking,
+        hasTrunkSystems = radio.Trunk.HasSystems,
+        stepHz = radio.SelectedStep.Value,
+        steps = radio.Steps.Select(s => new { label = s.Label, value = s.Value }),
+        avoidMinutes = (int)SelectedAvoidTime.Value,
+        avoidChoices = AvoidTimes.Select(c => new { label = c.Label, value = (int)c.Value }),
+        resumeSeconds = (int)SelectedResumeTime.Value,
+        resumeChoices = ResumeTimes.Select(c => new { label = c.Label, value = (int)c.Value }),
+        multiHangSeconds = (int)SelectedMultiHangTime.Value,
+        multiHangChoices = MultiHangTimes.Select(c => new { label = c.Label, value = (int)c.Value }),
+        kbps = _settings.StreamKbps,
+        stereo = true,
+        listeners = _server?.Radios.FirstOrDefault(r => r.Number == number)?.Listeners ?? 0,
+    };
+
+    private (int Code, byte[] Json) HandleParams(RadioViewModel radio, JsonElement root)
+    {
+        if (root.TryGetProperty("squelchDb", out var sq) && sq.TryGetDouble(out double sqDb) && double.IsFinite(sqDb))
+            radio.SquelchDb = Math.Clamp(sqDb, -140, -40);
+        if (root.TryGetProperty("autoSquelch", out var asq) && asq.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            radio.AutoSquelch = asq.GetBoolean();
+        if (root.TryGetProperty("toneSquelch", out var tsq) && tsq.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            radio.ToneSquelch = tsq.GetBoolean();
+        if (root.TryGetProperty("shapingOn", out var sh) && sh.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            radio.ShapingOn = sh.GetBoolean();
+        if (root.TryGetProperty("autoMode", out var am) && am.ValueKind is JsonValueKind.True or JsonValueKind.False && am.GetBoolean())
+            radio.SetAutoModeCommand.Execute(null);
+        else if (root.TryGetProperty("mode", out var md) && md.ValueKind == JsonValueKind.String)
+        {
+            string m = md.GetString()!.ToUpperInvariant();
+            if (m is "AM" or "NFM" or "WFM") radio.SetModeCommand.Execute(m);
+        }
+        if (root.TryGetProperty("stepHz", out var st) && st.TryGetDouble(out double stepHz))
+        {
+            if (radio.Steps.FirstOrDefault(s => Math.Abs(s.Value - stepHz) < 0.5) is { } choice)
+                radio.SelectedStep = choice;
+        }
+        if (root.TryGetProperty("avoidMinutes", out var av) && av.TryGetInt32(out int avoidMin))
+        {
+            if (AvoidTimes.FirstOrDefault(c => (int)c.Value == avoidMin) is { } choice)
+                SelectedAvoidTime = choice;
+        }
+        if (root.TryGetProperty("resumeSeconds", out var rs) && rs.TryGetInt32(out int resumeSec))
+        {
+            if (ResumeTimes.FirstOrDefault(c => (int)c.Value == resumeSec) is { } choice)
+                SelectedResumeTime = choice;
+        }
+        if (root.TryGetProperty("multiHangSeconds", out var mh) && mh.TryGetInt32(out int hangSec))
+        {
+            if (MultiHangTimes.FirstOrDefault(c => (int)c.Value == hangSec) is { } choice)
+                SelectedMultiHangTime = choice;
+        }
+        ShowStreams();
+        return JsonReply(200, new { ok = true });
     }
 
     /// <summary>

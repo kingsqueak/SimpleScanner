@@ -29,10 +29,11 @@ SS_API void ss_mp3_free(ss_mp3 *m)
     free(m);
 }
 
-// A new encoder, or NULL if LAME refuses the rates or bitrate. in_rate: the samples given (48000);
-// out_rate: the stream's (22050, or another MPEG rate); kbps: a Layer III bitrate for that rate.
-SS_API ss_mp3 *ss_mp3_new(int in_rate, int out_rate, int kbps)
+// A new encoder, or NULL if LAME refuses the rates, bitrate or channel count (1 mono, 2 joint stereo).
+// in_rate: the samples given (48000); out_rate: the stream's (22050, or another MPEG rate); kbps: a Layer III bitrate.
+SS_API ss_mp3 *ss_mp3_new_ch(int in_rate, int out_rate, int kbps, int channels)
 {
+    if (channels != 1 && channels != 2) return NULL;
     ss_mp3 *m = (ss_mp3 *)calloc(1, sizeof(ss_mp3));
     if (!m) return NULL;
     m->gf = lame_init();
@@ -40,8 +41,8 @@ SS_API ss_mp3 *ss_mp3_new(int in_rate, int out_rate, int kbps)
     lame_set_errorf(m->gf, quiet);
     lame_set_debugf(m->gf, quiet);
     lame_set_msgf(m->gf, quiet);
-    lame_set_num_channels(m->gf, 1);
-    lame_set_mode(m->gf, MONO);
+    lame_set_num_channels(m->gf, channels);
+    lame_set_mode(m->gf, channels == 2 ? JOINT_STEREO : MONO);
     lame_set_in_samplerate(m->gf, in_rate);
     lame_set_out_samplerate(m->gf, out_rate);
     lame_set_VBR(m->gf, vbr_off);
@@ -56,6 +57,11 @@ SS_API ss_mp3 *ss_mp3_new(int in_rate, int out_rate, int kbps)
     return m;
 }
 
+SS_API ss_mp3 *ss_mp3_new(int in_rate, int out_rate, int kbps)
+{
+    return ss_mp3_new_ch(in_rate, out_rate, kbps, 1);
+}
+
 // The most bytes one call can give for n samples: LAME's own worst case.
 SS_API int ss_mp3_room(int n) { return n + n / 4 + 7200; }
 
@@ -66,6 +72,14 @@ SS_API int ss_mp3_encode(ss_mp3 *m, const float *pcm, int n, unsigned char *out,
     if (!m || n < 0) return -10;
     if (n == 0) return 0;
     return lame_encode_buffer_ieee_float(m->gf, pcm, NULL, n, out, cap);
+}
+
+// Encode n interleaved stereo frames (2 * n floats, -1 to 1). Returns bytes ready, or less than 0 on failure.
+SS_API int ss_mp3_encode_stereo(ss_mp3 *m, const float *pcm, int n, unsigned char *out, int cap)
+{
+    if (!m || n < 0) return -10;
+    if (n == 0) return 0;
+    return lame_encode_buffer_interleaved_ieee_float(m->gf, pcm, n, out, cap);
 }
 
 // The frames LAME still holds, padded out; the encoder can go on afterwards. Returns bytes, or less than 0.

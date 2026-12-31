@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <Version>0.10.0</Version>
+    <Version>0.11.0</Version>
     <Product>SimpleScanner</Product>
     <Authors>KC2RGW Chris</Authors>
     <Copyright>Copyright (C) 2026 KC2RGW Chris. GPL-3.0-or-later.</Copyright>
@@ -29,6 +29,12 @@
     <AvaloniaResource Include="Assets/icon.png" />
     <!-- The Help text, read by Help.Load -->
     <EmbeddedResource Include="Assets/help.md" LogicalName="SimpleScanner.help.md" />
+    <!-- The stream server's web interface and icon, served by StreamServer -->
+    <EmbeddedResource Include="Assets/icon.png" LogicalName="SimpleScanner.icon.png" />
+    <EmbeddedResource Include="Streaming/Web/index.html" LogicalName="SimpleScanner.Web.index.html" />
+    <EmbeddedResource Include="Streaming/Web/app.css" LogicalName="SimpleScanner.Web.app.css" />
+    <EmbeddedResource Include="Streaming/Web/app.js" LogicalName="SimpleScanner.Web.app.js" />
+    <EmbeddedResource Include="Streaming/Web/manifest.json" LogicalName="SimpleScanner.Web.manifest.json" />
     <!-- The licence and the third-party notices go beside the program -->
     <None Include="../../LICENSE;../../THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

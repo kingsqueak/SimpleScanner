@@ -224,9 +224,10 @@ public class StreamTests
         r.Show(true, "Engine 1 · Fire · 154.2 MHz", true, -60, t.AddSeconds(20));         // later: a new one
         r.Show(true, "Tower · Air · 120.1 MHz", true, -50, t.AddSeconds(21));             // another channel: a new one
         Assert.Equal(["Tower · Air · 120.1 MHz", "Engine 1 · Fire · 154.2 MHz", "Engine 1 · Fire · 154.2 MHz"], r.Calls.Select(c => c.Title));
-        for (int k = 0; k < 40; k++) r.Show(true, $"Ch {k}", true, -60, t.AddMinutes(1 + k));
+        int total = StreamRadio.MostCalls + 15;
+        for (int k = 0; k < total; k++) r.Show(true, $"Ch {k}", true, -60, t.AddMinutes(1 + k));
         Assert.Equal(StreamRadio.MostCalls, r.Calls.Count);
-        Assert.Equal("Ch 39", r.Calls[0].Title);
+        Assert.Equal($"Ch {total - 1}", r.Calls[0].Title);
     }
 
     // A server on this computer only, serving one radio whose MP3 is whatever the test queues.
@@ -418,14 +419,14 @@ public class StreamTests
             Assert.False(main.StreamTrouble, main.StreamStatusText);
             Assert.Equal("pw", main.StreamPassword);
             Assert.Equal(port, main.StreamServerPort);
-            Assert.Equal([32], rx.StreamRates);
+            Assert.Equal([StreamFeed.Key(32, true)], rx.StreamRates);
             Assert.Contains("with a password", main.StreamStatusText);
             // The stream runs whether or not the radio does: silence, at the bitrate.
             long read = -1;
-            Assert.True(Wait(() => rx.ReadStream(32, ref read) is { Length: > 0 }, 2));
+            Assert.True(Wait(() => rx.ReadStream(StreamFeed.Key(32, true), ref read) is { Length: > 0 }, 2));
 
             main.SelectedStreamBitrate = main.StreamBitrates.First(b => b.Value == 16);
-            Assert.Equal([16], rx.StreamRates);
+            Assert.Equal([StreamFeed.Key(16, true)], rx.StreamRates);
             Assert.Equal(16, settings.StreamKbps);
 
             main.StreamServerOn = false;
@@ -442,7 +443,7 @@ public class StreamTests
             using var rx2 = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
             var again = new MainViewModel(next, [rx2], new MemoryStore(db), streamLogins: logins);
             Assert.True(again.StreamServerOn);
-            Assert.Equal([16], rx2.StreamRates);
+            Assert.Equal([StreamFeed.Key(16, true)], rx2.StreamRates);
             Assert.Equal("pw", again.StreamPassword);
             again.Shutdown();
         }
@@ -538,7 +539,7 @@ public class StreamTests
             using var rx = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
             var main = new MainViewModel(settings, [rx], new MemoryStore(db), streamLogins: new MemoryLogins());
             main.StreamServerOn = true;
-            Assert.Equal([32], rx.StreamRates);
+            Assert.Equal([StreamFeed.Key(32, true)], rx.StreamRates);
             main.StreamPort = 0;
             typeof(MainViewModel).GetMethod("RestartStreams", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(main, null);
             Assert.True(main.StreamTrouble);
@@ -636,6 +637,211 @@ public class StreamTests
         ]);
         Assert.Equal("Manchester Fire / Bedford Fire", label.Agency);
         Assert.Equal("", ChannelLabel.For([new MemoryChannel { Name = "X", FrequencyHz = 1e8 }]).Agency);
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(32)]
+    [InlineData(64)]
+    public void TheStereoEncoderMakesJointStereoMpeg2Frames(int kbps)
+    {
+        using var e = Mp3Encoder.TryCreate(Rate, kbps, channels: 2);
+        Assert.NotNull(e);
+        Assert.Equal(2, e.Channels);
+        var frames = new float[960 * 2];
+        var all = new List<byte>();
+        for (int b = 0; b < 60; b++)
+        {
+            for (int k = 0; k < 960; k++)
+            {
+                frames[2 * k] = (float)(0.4 * Math.Sin(2 * Math.PI * 600 * (b * 960L + k) / Rate));
+                frames[2 * k + 1] = 0;
+            }
+            var chunk = e.EncodeStereo(frames).ToArray();
+            if (chunk.Length > 0) Assert.True(Frames(chunk, kbps) > 0, $"block {b}: not whole frames");
+            all.AddRange(chunk);
+        }
+        all.AddRange(e.Flush().ToArray());
+        Assert.True(all.Count > 1000);
+        Assert.True(Frames(all.ToArray(), kbps) > 0);
+        // Header byte 3 top two bits: 0=Stereo, 1=Joint Stereo, 2=Dual, 3=Mono.
+        Assert.Equal(1, (all[3] >> 6) & 3);
+    }
+
+    [Fact]
+    public void AHelperSendsStereoAndMonoStreamsSideBySide()
+    {
+        using var pair = new RemoteTests.Pair();
+        int stereoKey = StreamFeed.Key(32, stereo: true);
+        pair.Remote.StreamRates = [16, stereoKey];
+        Assert.True(Wait(() => pair.Real.StreamRates.SequenceEqual([16, stereoKey]), 2));
+        var monoBytes = new List<byte>();
+        var stereoBytes = new List<byte>();
+        long monoAt = -1, stereoAt = -1;
+        Assert.True(Wait(() =>
+        {
+            if (pair.Remote.ReadStream(16, ref monoAt) is { } m) monoBytes.AddRange(m);
+            if (pair.Remote.ReadStream(stereoKey, ref stereoAt) is { } s) stereoBytes.AddRange(s);
+            return monoBytes.Count > 1500 && stereoBytes.Count > 3000;
+        }, 4));
+        Assert.True(Frames(monoBytes.ToArray(), 16) > 0);
+        Assert.Equal(3, (monoBytes[3] >> 6) & 3);      // mono
+        Assert.True(Frames(stereoBytes.ToArray(), 32) > 0);
+        Assert.Equal(1, (stereoBytes[3] >> 6) & 3);    // joint stereo
+        pair.Remote.StreamRates = [];
+        Assert.True(Wait(() => pair.Real.StreamRates.Length == 0, 2));
+    }
+
+    [Fact]
+    public async Task DisplaySnapshotsLogConcurrentMultiSlotCallsAndServeBriefStatus()
+    {
+        using var s = new Served();
+        var t = new DateTime(2026, 12, 31, 9, 0, 0);
+        var slots = new SlotSnapshot[]
+        {
+            new(0, "33% L", true, "154.2500", "Fire Disp", "Manchester", "", "NFM 12.5k", "", false, -58, true, false, false, true),
+            new(1, "33% R", true, "155.1000", "PD Dispatch", "Bedford", "", "NFM 12.5k", "P25 · TG 100", false, -62, true, false, false, true),
+            new(2, "Hard L", false, "", "", "", "", "", "", false, -140, false, false, false, false),
+            new(3, "Hard R", false, "", "", "", "", "", "", false, -140, false, false, false, false),
+        };
+        var snap = new DisplaySnapshot(true, "Fire Disp · 154.2500 MHz", true, -58, -95, true, false, false, false,
+            "154.2500", "Fire", "Manchester", "", "NFM 12.5k", "", false, false, false, false,
+            "RSP1", "LNA 3", "", true, false, false, true, false, true, "MULTI · 2 of 4 · VHF", true, false, slots);
+        s.Radio.ShowDisplay(snap, t);
+        s.Radio.ShowDisplay(snap, t.AddSeconds(4));
+
+        Assert.Equal("Fire Disp | PD Dispatch", s.Radio.Title);
+        Assert.Equal(2, s.Radio.Calls.Count);
+
+        using (var briefDoc = JsonDocument.Parse(await s.Http.GetStringAsync("/status?brief=1")))
+        {
+            var r = briefDoc.RootElement.GetProperty("radios")[0];
+            Assert.Equal(JsonValueKind.Null, r.GetProperty("calls").ValueKind);
+            Assert.Equal(2, r.GetProperty("callCount").GetInt32());
+            var disp = r.GetProperty("display");
+            Assert.True(disp.GetProperty("showSlots").GetBoolean());
+            Assert.Equal(4, disp.GetProperty("slots").GetArrayLength());
+            Assert.Equal("33% L", disp.GetProperty("slots")[0].GetProperty("seatLabel").GetString());
+        }
+
+        using (var callsDoc = JsonDocument.Parse(await s.Http.GetStringAsync("/api/radio/1/calls")))
+        {
+            var calls = callsDoc.RootElement.GetProperty("calls");
+            Assert.Equal(2, calls.GetArrayLength());
+            Assert.Equal("33% R", calls[0].GetProperty("seat").GetString());
+            Assert.Equal("P25 · TG 100", calls[0].GetProperty("digital").GetString());
+            Assert.Equal("33% L", calls[1].GetProperty("seat").GetString());
+            Assert.Equal(4, calls[1].GetProperty("seconds").GetDouble());
+        }
+    }
+
+    [Fact]
+    public async Task StaticWebAssetsAreServedWithExpectedTypes()
+    {
+        using var s = new Served();
+        foreach (var (path, contentType, needle) in new[]
+        {
+            ("/", "text/html", "view-displays"),
+            ("/app.css", "text/css", ".slot-row"),
+            ("/app.js", "application/javascript", "/status?brief=1"),
+            ("/manifest.json", "application/manifest+json", "SimpleScanner"),
+        })
+        {
+            var res = await s.Http.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.StartsWith(contentType, res.Content.Headers.ContentType!.MediaType);
+            Assert.Contains(needle, await res.Content.ReadAsStringAsync());
+        }
+        var icon = await s.Http.GetAsync("/icon.png");
+        Assert.Equal(HttpStatusCode.OK, icon.StatusCode);
+        Assert.Equal("image/png", icon.Content.Headers.ContentType!.MediaType);
+        Assert.True((await icon.Content.ReadAsByteArrayAsync()).Length > 100);
+    }
+
+    [Fact]
+    public async Task WebApiEditsTargetRadioWithoutChangingOtherRadioOrDesktopSelection()
+    {
+        var (path, db) = Files();
+        try
+        {
+            var settings = Settings.Load(path);
+            settings.StreamPort = FreePort();
+            var store = new MemoryStore(db);
+            store.Channels.Add(new MemoryChannel { Name = "Fire 1", FrequencyHz = 154.25e6, Groups = ["NH"], Scan = true });
+            store.Channels.Add(new MemoryChannel { Name = "PD 1", FrequencyHz = 155.10e6, Groups = ["NH"], Scan = true });
+            store.Save();
+
+            using var rx1 = new Receiver(new FakeSource { Serial = "R1" }, playAudio: false, sampleRate: 2.4e6);
+            using var rx2 = new Receiver(new FakeSource { Serial = "R2" }, playAudio: false, sampleRate: 2.4e6);
+            var main = new MainViewModel(settings, [rx1, rx2], store, streamLogins: new MemoryLogins());
+            main.StreamServerOn = true;
+            Assert.False(main.StreamTrouble, main.StreamStatusText);
+            // No Avalonia UI message pump runs in unit tests, so route server API calls directly to StreamApiAsync.
+            var server = (StreamServer)typeof(MainViewModel).GetField("_server", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(main)!;
+            server.Api = main.StreamApiAsync;
+
+            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{main.StreamServerPort}/"), Timeout = TimeSpan.FromSeconds(5) };
+
+            // CSRF guard blocks POST /api/... without X-SimpleScanner header.
+            var forbidden = await http.PostAsync("/api/radio/2/freq-scan", new StringContent("{\"place\":1542500,\"scan\":false}", Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+            // Disable 154.2500 on Radio 2 while Radio 1 is selected on desktop.
+            var req = new HttpRequestMessage(HttpMethod.Post, "/api/radio/2/freq-scan")
+            {
+                Content = new StringContent("{\"place\":1542500,\"scan\":false}", Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add(StreamServer.ControlHeader, "1");
+            var res = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            using (var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync()))
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+
+            Assert.Same(main.RadioList[0], main.Radio);
+            Assert.True(store.Channels[0].ScannedBy("R1"));
+            Assert.False(store.Channels[0].ScannedBy("R2"));
+
+            // GET /api/radio/2/scan reflects the disabled frequency.
+            using (var scanDoc = JsonDocument.Parse(await http.GetStringAsync("/api/radio/2/scan")))
+            {
+                Assert.Equal(1, scanDoc.RootElement.GetProperty("activeCount").GetInt32());
+                var f0 = scanDoc.RootElement.GetProperty("frequencies")[0];
+                Assert.False(f0.GetProperty("scan").GetBoolean());
+            }
+
+            // Toggle Multi Monitor and update squelch via API on Radio 1.
+            var multiReq = new HttpRequestMessage(HttpMethod.Post, "/api/radio/1/action")
+            {
+                Content = new StringContent("{\"action\":\"multi\"}", Encoding.UTF8, "application/json"),
+            };
+            multiReq.Headers.Add(StreamServer.ControlHeader, "1");
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(multiReq)).StatusCode);
+            Assert.True(main.RadioList[0].MultiMonitor);
+
+            var paramsReq = new HttpRequestMessage(HttpMethod.Post, "/api/radio/1/params")
+            {
+                Content = new StringContent("{\"squelchDb\":-88,\"autoSquelch\":true}", Encoding.UTF8, "application/json"),
+            };
+            paramsReq.Headers.Add(StreamServer.ControlHeader, "1");
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(paramsReq)).StatusCode);
+            Assert.Equal(-88, main.RadioList[0].SquelchDb);
+            Assert.True(main.RadioList[0].AutoSquelch);
+
+            // Groups API clears Radio 2's groups without touching Radio 1.
+            var grpReq = new HttpRequestMessage(HttpMethod.Post, "/api/radio/2/groups")
+            {
+                Content = new StringContent("{\"all\":false}", Encoding.UTF8, "application/json"),
+            };
+            grpReq.Headers.Add(StreamServer.ControlHeader, "1");
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(grpReq)).StatusCode);
+            using (var scanDoc = JsonDocument.Parse(await http.GetStringAsync("/api/radio/2/scan")))
+                Assert.Equal(0, scanDoc.RootElement.GetProperty("frequencies").GetArrayLength());
+            using (var scanDoc1 = JsonDocument.Parse(await http.GetStringAsync("/api/radio/1/scan")))
+                Assert.Equal(2, scanDoc1.RootElement.GetProperty("frequencies").GetArrayLength());
+
+            main.Shutdown();
+        }
+        finally { Remove(path, db); }
     }
 
     private static (string path, string db) Files() =>

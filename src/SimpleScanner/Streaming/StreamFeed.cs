@@ -34,8 +34,15 @@ public sealed class StreamFeed : IDisposable
     /// <summary>The limiter's ceiling, 1 dB under full scale: MP3 at a low bitrate overshoots its input a little.</summary>
     private const float Ceiling = 0.89f;
 
-    private readonly float[] _ring = new float[Capacity];
-    private long _written, _read;           // samples: _written by the DSP thread, _read by the encoder's
+    /// <summary>Marks a stereo stream key inside the existing int[] StreamRates protocol.</summary>
+    public const int StereoBit = 1 << 16;
+    public static int Key(int kbps, bool stereo) => stereo ? (kbps | StereoBit) : kbps;
+    public static int BitrateOf(int key) => key & (StereoBit - 1);
+    public static bool IsStereo(int key) => (key & StereoBit) != 0;
+
+    private readonly int _channels;
+    private readonly float[] _ring;
+    private long _written, _read;           // frames: _written by the DSP thread, _read by the encoder's
     private readonly Mp3Encoder _encoder;
     private readonly Mp3Ring _mp3;
     private readonly Thread? _thread;
@@ -45,12 +52,15 @@ public sealed class StreamFeed : IDisposable
     private long _due;
     private float _limit = 1;
     private int _hold;
-    private float[] _block = new float[Rate / 10];
+    private float[] _block;
     private long _dropped, _filled;
 
     private StreamFeed(Mp3Encoder encoder, bool thread, Func<double>? seconds)
     {
         _encoder = encoder;
+        _channels = encoder.Channels;
+        _ring = new float[Capacity * _channels];
+        _block = new float[Rate / 10 * _channels];
         // A few seconds: enough for a reader held up a moment (a helper's link, a feed reconnecting) to carry on.
         _mp3 = Mp3Ring.ForSeconds(encoder.Kbps, KeptSeconds);
         if (seconds is null)
@@ -65,20 +75,22 @@ public sealed class StreamFeed : IDisposable
     }
 
     /// <summary>A feed at this bitrate, or null when the encoder cannot be made (its library is missing).</summary>
-    public static StreamFeed? TryCreate(int kbps) =>
-        Mp3Encoder.TryCreate(Rate, kbps) is { } e ? new StreamFeed(e, true, null) : null;
+    public static StreamFeed? TryCreate(int kbps, bool stereo = false) =>
+        Mp3Encoder.TryCreate(Rate, kbps, channels: stereo ? 2 : 1) is { } e ? new StreamFeed(e, true, null) : null;
 
     /// <summary>For tests: no thread; <see cref="Pump"/> is called by hand with a clock of the test's own.</summary>
-    internal static StreamFeed? ForTest(int kbps, Func<double> seconds) =>
-        Mp3Encoder.TryCreate(Rate, kbps) is { } e ? new StreamFeed(e, false, seconds) : null;
+    internal static StreamFeed? ForTest(int kbps, Func<double> seconds, bool stereo = false) =>
+        Mp3Encoder.TryCreate(Rate, kbps, channels: stereo ? 2 : 1) is { } e ? new StreamFeed(e, false, seconds) : null;
 
     public int Kbps => _encoder.Kbps;
+    public bool Stereo => _channels == 2;
+    public int StreamKey => Key(Kbps, Stereo);
     /// <summary>Samples of the radio's sound let go because the queue was full or the radio's clock ran fast.</summary>
     public long Dropped => Interlocked.Read(ref _dropped);
     /// <summary>Samples of silence sent where the radio gave nothing.</summary>
     public long Filled => Interlocked.Read(ref _filled);
 
-    /// <summary>On the DSP thread: a block of the mix, stereo frames (left and right interleaved), made mono and queued.</summary>
+    /// <summary>On the DSP thread: a block of the mix, stereo frames (left and right interleaved), queued mono or stereo.</summary>
     public void Write(ReadOnlySpan<float> frames)
     {
         int n = frames.Length / 2;
@@ -90,10 +102,22 @@ public sealed class StreamFeed : IDisposable
             n = free;
         }
         int at = (int)(w % Capacity);
-        for (int k = 0; k < n; k++)
+        if (_channels == 2)
         {
-            _ring[at] = 0.5f * (frames[2 * k] + frames[2 * k + 1]);
-            if (++at == Capacity) at = 0;
+            for (int k = 0; k < n; k++)
+            {
+                _ring[2 * at] = frames[2 * k];
+                _ring[2 * at + 1] = frames[2 * k + 1];
+                if (++at == Capacity) at = 0;
+            }
+        }
+        else
+        {
+            for (int k = 0; k < n; k++)
+            {
+                _ring[at] = 0.5f * (frames[2 * k] + frames[2 * k + 1]);
+                if (++at == Capacity) at = 0;
+            }
         }
         Volatile.Write(ref _written, w + n);
     }
@@ -129,8 +153,9 @@ public sealed class StreamFeed : IDisposable
         if (target - _due > Rate) _due = target - Rate / 10;
         int need = (int)(target - _due);
         if (need <= 0) return;
-        if (_block.Length < need) _block = new float[need];
-        var block = _block.AsSpan(0, need);
+        int needSamples = need * _channels;
+        if (_block.Length < needSamples) _block = new float[needSamples];
+        var block = _block.AsSpan(0, needSamples);
 
         long w = Volatile.Read(ref _written), r = _read;
         int queued = (int)(w - r);
@@ -149,18 +174,66 @@ public sealed class StreamFeed : IDisposable
             if (take < need) _priming = true;
         }
         int at = (int)(r % Capacity);
-        for (int k = 0; k < take; k++)
+        if (_channels == 2)
         {
-            block[k] = _ring[at];
-            if (++at == Capacity) at = 0;
+            for (int k = 0; k < take; k++)
+            {
+                block[2 * k] = _ring[2 * at];
+                block[2 * k + 1] = _ring[2 * at + 1];
+                if (++at == Capacity) at = 0;
+            }
         }
-        block[take..].Clear();
+        else
+        {
+            for (int k = 0; k < take; k++)
+            {
+                block[k] = _ring[at];
+                if (++at == Capacity) at = 0;
+            }
+        }
+        block[(take * _channels)..].Clear();
         if (take < need) Interlocked.Add(ref _filled, need - take);
         Volatile.Write(ref _read, r + take);
         _due += need;
 
-        Limit(block);
-        _mp3.Add(_encoder.Encode(block));
+        if (_channels == 2)
+        {
+            LimitStereo(block);
+            _mp3.Add(_encoder.EncodeStereo(block));
+        }
+        else
+        {
+            Limit(block);
+            _mp3.Add(_encoder.Encode(block));
+        }
+    }
+
+    // Linked stereo limiter: uses the louder of L/R so panning balance never shifts.
+    private void LimitStereo(Span<float> block)
+    {
+        float g = _limit;
+        int hold = _hold;
+        for (int k = 0; k + 1 < block.Length; k += 2)
+        {
+            float l = block[k], r = block[k + 1], peak = Math.Max(Math.Abs(l), Math.Abs(r));
+            if (g < 1)
+            {
+                if (hold > 0) hold--;
+                else g = Math.Min(1f, g + LimiterRelease);
+            }
+            if (peak * g > Ceiling)
+            {
+                g = Ceiling / peak;
+                hold = LimiterHold;
+            }
+            if (g < 1)
+            {
+                block[k] = Math.Clamp(l * g, -Ceiling, Ceiling);
+                block[k + 1] = Math.Clamp(r * g, -Ceiling, Ceiling);
+            }
+        }
+        _limit = g;
+        _hold = hold;
     }
 
     // Within the ceiling, 1 dB under full scale, for the encoder: down at once to what a larger sample needs, held a moment, then back up steadily.

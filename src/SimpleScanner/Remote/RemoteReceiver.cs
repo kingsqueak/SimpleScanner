@@ -498,7 +498,7 @@ public sealed class RemoteReceiver : IReceiver
     private void KeepStream(int kbps, byte[] mp3)
     {
         if (mp3.Length == 0 || kbps <= 0) return;
-        _streams.GetOrAdd(kbps, k => Streaming.Mp3Ring.ForSeconds(k, Streaming.StreamFeed.KeptSeconds)).Add(mp3);
+        _streams.GetOrAdd(kbps, k => Streaming.Mp3Ring.ForSeconds(Streaming.StreamFeed.BitrateOf(k), Streaming.StreamFeed.KeptSeconds)).Add(mp3);
     }
 
     public byte[]? ReadStream(int kbps, ref long position) =>

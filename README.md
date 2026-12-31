@@ -58,9 +58,9 @@ talkgroups and the recent calls with what became of each.
   a silent hunt through several ranges stops on each signal only long enough to tell what it is;
   your county's RadioReference listings, fetched into the hunter's own file, say whose they may be
 - Listening from another device: a built-in stream server (off until switched on) serves each
-  radio's sound as MP3 on your network, with a web page showing what each radio is receiving, its
-  level and the calls heard lately, with Scan/Stop, Skip and Avoid for each radio, and stream titles
-  for players such as VLC
+  radio's sound as joint stereo MP3 on your network, with a responsive desktop and phone web
+  interface featuring 4-slot Multi Monitor LCD displays, separate per-receiver Last Heard pages,
+  per-receiver scan frequency/group/parameter controls, and stream titles for players such as VLC
 - Feeds to a server: send any radio to an Icecast server or to your Broadcastify feed (Broadcastify's
   16 kbps format fixed for you), with titles, reconnecting by itself
 - RTL-SDR dongles, alone or beside an RSP, from 0.8.0 (see "RTL-SDR dongles" below)

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121212">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>SimpleScanner</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/app.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img src="/icon.png" alt="" class="logo">
+    <div class="brand-text">
+      <h1>SimpleScanner</h1>
+      <span id="sub" class="sub">Connecting…</span>
+    </div>
+  </div>
+  <nav class="nav-desktop" aria-label="Views">
+    <a href="#/" data-nav="displays">Displays</a>
+    <a href="#/heard/1" data-nav="heard">Last Heard</a>
+    <a href="#/setup" data-nav="setup">Scan &amp; Settings</a>
+  </nav>
+  <div id="now-playing" class="now-playing"></div>
+</header>
+
+<div class="gone" id="gone" role="alert">The scanner is not answering. Trying again…</div>
+
+<main>
+  <section id="view-displays" class="view">
+    <div id="radios" class="displays-grid"></div>
+  </section>
+
+  <section id="view-heard" class="view" hidden>
+    <div class="page-head">
+      <div id="heard-radios" class="seg-row"></div>
+      <div class="filter-bar">
+        <input id="heard-filter" type="search" placeholder="Filter calls by name, frequency, agency, digital…">
+        <span id="heard-count" class="muted"></span>
+      </div>
+    </div>
+    <div class="card heard-card">
+      <div id="heard-empty" class="empty">Nothing heard yet.</div>
+      <div id="heard-list" class="heard-list"></div>
+    </div>
+  </section>
+
+  <section id="view-setup" class="view" hidden>
+    <div class="page-head">
+      <div id="setup-radios" class="seg-row"></div>
+      <div class="subtabs">
+        <a href="#/setup" data-subtab="freqs">Scan Frequencies</a>
+        <a href="#/setup/groups" data-subtab="groups">Groups</a>
+        <a href="#/setup/params" data-subtab="params">Parameters</a>
+      </div>
+    </div>
+    <div id="setup-note" class="note"></div>
+
+    <div id="sub-freqs" class="subview">
+      <div class="card">
+        <div class="toolbar">
+          <input id="freq-filter" type="search" placeholder="Filter frequencies, names, tags…">
+          <div class="seg-row" id="freq-mode">
+            <button type="button" data-fmode="all" class="active">All</button>
+            <button type="button" data-fmode="on">Enabled</button>
+            <button type="button" data-fmode="off">Disabled</button>
+          </div>
+          <span id="freq-count" class="muted"></span>
+        </div>
+        <div id="freq-empty" class="empty" hidden>No frequencies match.</div>
+        <div id="freq-list" class="freq-list"></div>
+      </div>
+    </div>
+
+    <div id="sub-groups" class="subview" hidden>
+      <div class="card">
+        <div class="toolbar">
+          <input id="group-filter" type="search" placeholder="Filter groups…">
+          <div class="seg-row">
+            <button type="button" id="groups-all">All</button>
+            <button type="button" id="groups-none">None</button>
+          </div>
+          <span class="muted small">Changing groups stops the radio's current scan.</span>
+        </div>
+        <div id="groups-container" class="groups-grid"></div>
+      </div>
+    </div>
+
+    <div id="sub-params" class="subview" hidden>
+      <div class="params-grid">
+        <div class="card">
+          <h2>Direct Tune</h2>
+          <form id="tune-form" class="tune-row">
+            <input id="tune-mhz" type="text" inputmode="decimal" placeholder="MHz">
+            <button type="submit" class="primary">Tune</button>
+            <button type="button" id="step-down" title="Step down">◀</button>
+            <button type="button" id="step-up" title="Step up">▶</button>
+          </form>
+          <div class="param-row">
+            <label for="param-step">Step</label>
+            <select id="param-step"></select>
+          </div>
+          <div class="param-row">
+            <span>Mode</span>
+            <div class="seg-row" id="param-mode">
+              <button type="button" data-mode="AUTO">Auto</button>
+              <button type="button" data-mode="AM">AM</button>
+              <button type="button" data-mode="NFM">NFM</button>
+              <button type="button" data-mode="WFM">WFM</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Squelch &amp; Audio</h2>
+          <div class="param-row">
+            <label for="param-squelch">Squelch</label>
+            <div class="slider-wrap">
+              <input id="param-squelch" type="range" min="-140" max="-40" step="1">
+              <span id="param-squelch-val" class="mono"></span>
+            </div>
+          </div>
+          <div class="param-row">
+            <span>Toggles</span>
+            <div class="toggle-row">
+              <button type="button" id="param-autosq">Auto SQ</button>
+              <button type="button" id="param-tsql">TSQL</button>
+              <button type="button" id="param-eq">EQ</button>
+            </div>
+          </div>
+          <div class="param-row">
+            <span>Receiver</span>
+            <button type="button" id="param-power">Power</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Scan Timing (Shared)</h2>
+          <div class="param-row">
+            <label for="param-avoid">Avoid for</label>
+            <select id="param-avoid"></select>
+          </div>
+          <div class="param-row">
+            <label for="param-resume">Resume after</label>
+            <select id="param-resume"></select>
+          </div>
+          <div class="param-row">
+            <label for="param-multihang">Multi hang</label>
+            <select id="param-multihang"></select>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Stream</h2>
+          <div class="param-row">
+            <span>Format</span>
+            <span id="param-stream-info" class="mono muted"></span>
+          </div>
+          <div class="param-row">
+            <span>Playlist</span>
+            <a href="/listen.m3u" class="link-btn">Download listen.m3u</a>
+          </div>
+          <p class="muted small">Channel editing, RadioReference imports, EQ curves, and stream server settings remain on the desktop app.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav class="nav-mobile" aria-label="Mobile navigation">
+  <a href="#/" data-nav="displays">Displays</a>
+  <a href="#/heard/1" data-nav="heard">Heard</a>
+  <a href="#/setup" data-nav="setup">Scan</a>
+</nav>
+</body>
+</html>

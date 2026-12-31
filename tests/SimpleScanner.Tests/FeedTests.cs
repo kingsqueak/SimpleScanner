@@ -293,7 +293,7 @@ public sealed class FeedTests
             using var rx = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
             var main = new MainViewModel(settings, [rx], new MemoryStore(db), streamLogins: new MemoryLogins(), feedLogins: _ => logins);
             main.StreamServerOn = true;
-            Assert.Equal([32], rx.StreamRates);
+            Assert.Equal([StreamFeed.Key(32, true)], rx.StreamRates);
 
             main.AddFeedCommand.Execute(null);
             var feed = main.SelectedFeed!;
@@ -309,7 +309,7 @@ public sealed class FeedTests
             feed.SelectedBitrate = feed.Bitrates.First(b => b.Value == 16);
             Settle(main, feed);
             Assert.False(feed.Trouble, feed.StatusText);
-            Assert.Equal([16, 32], rx.StreamRates);
+            Assert.Equal([16, StreamFeed.Key(32, true)], rx.StreamRates);
             Assert.True(Wait(() => feed.Source?.OnAir == true, 3), feed.Source?.State);
             Assert.True(Wait(() => server.Received > 2000, 4));
             Assert.Equal("hackme", logins.Read(feed.Settings.Id));

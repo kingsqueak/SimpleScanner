@@ -470,7 +470,7 @@ SimpleScanner can serve each radio's sound on your network, with what it is rece
 - On the **Settings** tab, in the **Listen from another device** card, set **Stream server** to **On**. The card then lists the addresses to open, such as `http://192.168.1.20:8090/`: type one into the browser of a phone or computer on the same network. **Open the page** opens it on this computer.
 - **Port**: the TCP port it is served on, 8090 unless another program uses it. A port that is taken is said under the settings; choose another.
 - **Password**: asked for by the page and by players, with any user name. Leave it empty and anyone on your network can listen. It is kept where your system keeps passwords (see **Files and privacy**).
-- **Quality**: the stream's bitrate, mono at 22 kHz: 16, 24, 32 (to begin with), 48 or 64 kbps. **32 kbps** is clear speech and about 14 MB an hour for each listener; **16 kbps** uses half that, and is what Broadcastify feeds use. Higher is no clearer for radio speech.
+- **Quality**: the stream's bitrate, joint stereo at 22 kHz: 16, 24, 32 (to begin with), 48 or 64 kbps. **32 kbps** is clear speech and about 14 MB an hour for each listener; **16 kbps** uses half that, and is what Broadcastify feeds use. Higher is no clearer for radio speech. Joint stereo keeps Multi Monitor's left/right seats and stereo FM separated; Broadcastify and Icecast feeds remain mono.
 - A changed port or password takes effect a moment after you stop typing.
 - The line under the card says how it is doing: on which port, with a password or not, and how many are listening; or, in amber, what is wrong (a port in use by another program, a password that could not be read, and so on).
 - While it runs, **Open the page** opens it in this computer's browser.
@@ -478,10 +478,16 @@ SimpleScanner can serve each radio's sound on your network, with what it is rece
 
 ## The page
 
-- A card for each radio, with **Listen** to hear it (**Stop** to stop; **Retry** if the sound broke off), a volume slider for that device only, what its display says (the channel's name, the agency and the frequency; in trunk mode the talkgroup and the system), its signal level, and the calls heard lately with the time and how long each lasted.
-- **Scan** (**Stop** while it scans, searches or hunts), **Skip** and **Avoid** work that radio as the same buttons in the window do: Scan scans the ticked channels of that radio's groups, and in trunk mode Skip leaves the call being followed. When the scanner cannot do what was asked, a line under the buttons says why for a few seconds. Skip and Avoid are grey when there is nothing to leave; Avoid is not used in Multi Monitor (each row in the window has its own) or in trunk mode. **Multi** and **Trunk** are set in the window only.
-- Anyone who can open the page can press these buttons: set a password if others share your network.
-- The text changes as the sound it describes is heard: it is held back by as much as the browser has buffered, a few seconds. The buttons follow the scanner at once.
+The web page works on both desktop and phone browsers (with a sticky bottom navigation bar on narrow screens). Switching between views keeps the audio streams playing, with a stop chip in the top bar for each radio you are listening to.
+
+- **Displays**: an LCD display card for each radio, showing the single-channel readout (channel, agency, frequency, mode, digital or tone details, squelch mark and signal level) or all four **Multi Monitor** seats (**33% L**, **33% R**, **Hard L** and **Hard R**) with each seat's **Skip** and **Avoid** buttons. Under each display: **Listen** (**Stop** to stop; **Retry** if the sound broke off), a volume slider for that device only, **Scan** (**Stop** while it scans, searches or hunts), **Multi**, **Trunk**, **Skip**, **Avoid** and a **Heard** button that jumps straight to that radio's call history. When the scanner cannot do what was asked, a line under the buttons says why for a few seconds. Skip and Avoid are grey when there is nothing to leave; Avoid is not used on the main row in Multi Monitor (each seat has its own) or in trunk mode.
+- **Last Heard**: a separate filterable page for each radio showing up to 250 calls heard lately (including concurrent Multi Monitor calls with their seat, digital or tone details, duration and encrypted mark), with a **Tune** button on each row.
+- **Scan & Settings**: choose a radio (when more than one is running) and switch between three sub-tabs:
+  - **Scan Frequencies**: tick or untick individual scan frequencies for that radio, filter by text or by All / Enabled / Disabled, or press **Tune**. Changes are saved and taken up by a running scan at once, without touching the other radios or changing what the desktop window has selected.
+  - **Groups**: tick **User Groups**, **Location** and **Tag** groups for that radio (or press **All** / **None**). Changing groups stops that radio's current scan.
+  - **Parameters**: direct tune in MHz, step arrows and step size, mode (**Auto**, **AM**, **NFM**, **WFM**), **Squelch**, **Auto SQ**, **TSQL**, **EQ**, receiver **Power** (with confirmation before turning off), the shared scan timing (**Avoid for**, **Resume after**, **Multi hang**), and the `/listen.m3u` playlist link. Channel editing, RadioReference imports, EQ curves and stream server settings remain on the desktop app.
+- Anyone who can open the page can listen and control the scanner (including tuning and scan lists): set a **Password** if others share your network.
+- The text on the **Displays** page changes as the sound it describes is heard: it is held back by as much as the browser has buffered, a few seconds. The buttons follow the scanner at once.
 - If the scanner stops answering (closed, or the network went), a line at the top says so and the page keeps trying.
 - A phone's browser may stop playing when its screen locks. A player app (such as VLC) keeps going.
 - Up to 20 players can listen at once, over all the radios together. A player that stops taking the sound for ten seconds is let go.
@@ -496,7 +502,7 @@ SimpleScanner can serve each radio's sound on your network, with what it is rece
 
 - Each radio's sound after its EQ and compressor (when they are on for it) and before its volume: the volume, Mute and Pan on this computer do not change the stream. A squelched channel is silence, and so is a hunt (see **The hunt**).
 - Every radio is streamed while the server is on, whether it is running or not (silence while it is off), so a player stays connected through a restart.
-- With Multi Monitor, the channels heard together are mixed into the one mono stream.
+- With Multi Monitor, the built-in stream server sends joint stereo at 22 kHz so each seat keeps its left/right place (and broadcast FM keeps its stereo). External Icecast and Broadcastify feeds remain mono.
 
 ## From outside your network
 
@@ -667,7 +673,7 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 - Settings and the database of stored channels are in a folder called SimpleScanner: `~/Library/Application Support/SimpleScanner` on macOS, `%LOCALAPPDATA%\SimpleScanner` on Windows, `~/.local/share/SimpleScanner` on Linux. The database (simplescanner.db) also holds what was fetched from RadioReference. Uninstalling the app leaves the folder.
 - The Signal Hunter's log, and the county frequencies fetched for it from RadioReference, are in hunter.db in the same folder, apart from your channels. Deleting that file (with the app closed) empties the log and the fetched county frequencies, and touches nothing else.
 - With **Remember user name and password** ticked, the RadioReference user name is kept in the settings and the password where your system keeps passwords: the login keychain on macOS, the Credential Manager on Windows. On Linux it is in the file radioreference.login in the same folder, readable only by you and not encrypted. **Sign out** removes it.
-- The stream server's password is kept the same way (in the file stream.login on Linux), and so is each feed's (in a file feed-….login for each on Linux; **Remove** forgets it). The server is off unless you switch it on; while it is on, anyone on your network can listen, and use the page's Scan, Skip and Avoid buttons, unless a password is set.
+- The stream server's password is kept the same way (in the file stream.login on Linux), and so is each feed's (in a file feed-….login for each on Linux; **Remove** forgets it). The server is off unless you switch it on; while it is on, anyone on your network can listen and control the scanner from the page, unless a password is set.
 - To move your channels to another computer, use **Export…** and **Import…** in the channel editor (see **Export and import**), with the same version of SimpleScanner on both. Or close the app and copy that folder.
 - The app talks to the network for RadioReference online and the hunter's **Fill in from RadioReference…**, only when you use them (**Look it up** opens radioreference.com in your browser), and once at each start to ask GitHub which SimpleScanner release is the latest. That asks for the release's number and nothing else is sent; nothing is downloaded or installed. With the stream server on it also answers devices on your network that connect to it, and each feed that is on connects to its server and sends to it.
 

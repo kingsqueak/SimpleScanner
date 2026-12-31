@@ -18,10 +18,11 @@ public sealed unsafe partial class Mp3Encoder : IDisposable
     /// <summary>The bitrates a stream may have at <see cref="StreamRate"/> (MPEG-2 Layer III allows these and more).</summary>
     public static readonly int[] Bitrates = [16, 24, 32, 48, 64];
 
-    [LibraryImport(Lib)] private static partial nint ss_mp3_new(int inRate, int outRate, int kbps);
+    [LibraryImport(Lib)] private static partial nint ss_mp3_new_ch(int inRate, int outRate, int kbps, int channels);
     [LibraryImport(Lib)] private static partial void ss_mp3_free(nint m);
     [LibraryImport(Lib)] private static partial int ss_mp3_room(int n);
     [LibraryImport(Lib)] private static partial int ss_mp3_encode(nint m, float* pcm, int n, byte* output, int cap);
+    [LibraryImport(Lib)] private static partial int ss_mp3_encode_stereo(nint m, float* pcm, int n, byte* output, int cap);
     [LibraryImport(Lib)] private static partial int ss_mp3_flush(nint m, byte* output, int cap);
     [LibraryImport(Lib)] private static partial nint ss_mp3_version();
 
@@ -32,24 +33,26 @@ public sealed unsafe partial class Mp3Encoder : IDisposable
     private byte[] _pending = new byte[8192];
     private int _pendingLength;
 
-    private Mp3Encoder(nint handle, int kbps)
+    private Mp3Encoder(nint handle, int kbps, int channels)
     {
         _handle = handle;
         Kbps = kbps;
+        Channels = channels;
     }
 
     public int Kbps { get; }
+    public int Channels { get; }
 
     /// <summary>
     /// A new encoder, or null when the native library is missing or refuses the rates. <paramref name="inRate"/>: the
-    /// samples given; <paramref name="kbps"/>: one of <see cref="Bitrates"/>.
+    /// samples given; <paramref name="kbps"/>: one of <see cref="Bitrates"/>; <paramref name="channels"/>: 1 (mono) or 2 (joint stereo).
     /// </summary>
-    public static Mp3Encoder? TryCreate(int inRate, int kbps, int outRate = StreamRate)
+    public static Mp3Encoder? TryCreate(int inRate, int kbps, int outRate = StreamRate, int channels = 1)
     {
         try
         {
-            nint h = ss_mp3_new(inRate, outRate, kbps);
-            return h == 0 ? null : new Mp3Encoder(h, kbps);
+            nint h = ss_mp3_new_ch(inRate, outRate, kbps, channels);
+            return h == 0 ? null : new Mp3Encoder(h, kbps, channels);
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { return null; }
     }
@@ -78,6 +81,25 @@ public sealed unsafe partial class Mp3Encoder : IDisposable
         fixed (float* p = pcm)
         fixed (byte* o = _out)
             k = ss_mp3_encode(_handle, p, pcm.Length, o, _out.Length);
+        if (k < 0) throw new InvalidOperationException($"MP3 encoder failed ({k})");
+        return WholeFrames(_out.AsSpan(0, k));
+    }
+
+    /// <summary>
+    /// Encode interleaved stereo frames (-1 to 1, left and right alternating). The whole MP3 frames made so far; good
+    /// until the next call. Throws if LAME fails.
+    /// </summary>
+    public ReadOnlySpan<byte> EncodeStereo(ReadOnlySpan<float> interleavedFrames)
+    {
+        ObjectDisposedException.ThrowIf(_handle == 0, this);
+        int frames = interleavedFrames.Length / 2;
+        if (frames == 0) return [];
+        int room = ss_mp3_room(frames);
+        if (_out.Length < room) _out = new byte[room];
+        int k;
+        fixed (float* p = interleavedFrames)
+        fixed (byte* o = _out)
+            k = ss_mp3_encode_stereo(_handle, p, frames, o, _out.Length);
         if (k < 0) throw new InvalidOperationException($"MP3 encoder failed ({k})");
         return WholeFrames(_out.AsSpan(0, k));
     }

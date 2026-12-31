@@ -190,7 +190,7 @@ public sealed partial class MainViewModel
         for (int k = 0; k < RadioList.Count; k++)
         {
             var rates = new List<int>();
-            if (_server is not null) rates.Add(_settings.StreamKbps);
+            if (_server is not null) rates.Add(StreamFeed.Key(_settings.StreamKbps, stereo: true));
             foreach (var f in Feeds)
                 if (f.Source is not null && f.Settings.Radio == k + 1) rates.Add(f.Settings.SendKbps);
             RadioList[k].StreamRates = [.. rates.Distinct().Order()];

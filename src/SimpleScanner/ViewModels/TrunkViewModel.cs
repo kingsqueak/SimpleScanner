@@ -255,6 +255,22 @@ public sealed partial class TrunkViewModel : ObservableObject
         s.Trunking = IsTrunking;
     }
 
+    /// <summary>Take up another radio's kept trunk selection (after the radio actually opened was not the one asked for).</summary>
+    internal void LoadSettings(RadioSettings s)
+    {
+        if (IsTrunking) Stop();
+        _loading = true;
+        try
+        {
+            _wantSystem = s.TrunkSystem;
+            _wantSite = s.TrunkSite;
+            SelectedSystem = null;
+            SelectedSite = null;
+        }
+        finally { _loading = false; }
+        Refresh();
+    }
+
     // ---- the store ----------------------------------------------------------------------------
 
     /// <summary>

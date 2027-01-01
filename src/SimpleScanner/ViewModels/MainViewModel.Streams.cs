@@ -47,6 +47,8 @@ public sealed partial class MainViewModel
     private bool _streamLoading;
     private DateTime? _streamRestartAt;
     private int _streamTicks;
+    /// <summary>The password box was changed and the store may not have it yet (kept at settle, off, or closing).</summary>
+    private bool _streamPasswordTouched;
 
     /// <summary>Where the stream password is kept: the system's own place, unless a test gave another.</summary>
     private IRrLogins StreamLogins => _streamLogins ??= RrLogins.ForStream(AppFiles.Folder);
@@ -112,6 +114,7 @@ public sealed partial class MainViewModel
     {
         if (_streamLoading) return;
         _passwordUnread = false;    // typed: this is the password now, whatever the store holds
+        _streamPasswordTouched = true;
         _streamRestartAt = DateTime.UtcNow + StreamSettle;
     }
 
@@ -138,10 +141,12 @@ public sealed partial class MainViewModel
         StreamTrouble = false;
         StreamRunning = false;
         _streamWarning = null;
+        KeepStreamPassword();       // typed while off, or in the last moment before settling: kept either way
         if (!StreamServerOn)
         {
             UpdateStreamRates();
-            StreamStatusText = "Off";
+            StreamStatusText = "Off" + (_streamWarning is null ? "" : ". " + _streamWarning);
+            StreamTrouble = _streamWarning is not null;
             return;
         }
         if (Mp3Encoder.Version is null)
@@ -160,23 +165,6 @@ public sealed partial class MainViewModel
                 + "Type the password again, or switch the server off and on to try reading it again.");
             return;
         }
-        // Kept, or forgotten when emptied; the store is written only when it changed.
-        if (StreamPassword != _storedPassword)
-        {
-            if (StreamPassword.Length > 0)
-            {
-                bool kept = StreamLogins.Keep(RrLogins.StreamUser, StreamPassword);
-                _storedPassword = kept ? StreamPassword : null;     // not kept: tried again at the next start
-                if (!kept) _streamWarning = $"The password could not be kept in {StreamLogins.Where}: it works until SimpleScanner closes.";
-            }
-            else
-            {
-                StreamLogins.Forget(RrLogins.StreamUser);
-                _storedPassword = "";
-            }
-            _settings.StreamPasswordSet = StreamPassword.Length > 0;
-            _dirty = true;
-        }
         try { _server = new StreamServer((int)StreamPort.Value, StreamPassword); }
         catch (SocketException e)
         {
@@ -187,13 +175,40 @@ public sealed partial class MainViewModel
         }
         int kbps = _settings.StreamKbps;
         _server.Radios = [.. RadioList.Select((r, k) => new StreamRadio(k + 1, r.Name, r.ReadStream) { Kbps = kbps, Stereo = true })];
-        _server.Control = (number, action) => Dispatcher.UIThread.InvokeAsync(() => StreamControl(number, action)).GetTask();
+        _server.Control = (number, action, on) => Dispatcher.UIThread.InvokeAsync(() => StreamControl(number, action, on)).GetTask();
         _server.Api = (method, path, body) => Dispatcher.UIThread.InvokeAsync(() => StreamApiAsync(method, path, body));
         UpdateStreamRates();
         StreamRunning = true;
         StreamAddresses = StreamServer.Addresses(_server.Port);
         ShowStreamStatus();
         ShowStreams();
+    }
+
+    /// <summary>
+    /// The stream password kept, or forgotten when emptied, once typing settles, when the server is off, and on
+    /// closing; whether the server is on or not. A password the store would not keep is tried again at the next start
+    /// or close, and said in the status. Not while a kept one could not be read: an empty box then says nothing.
+    /// </summary>
+    private void KeepStreamPassword()
+    {
+        if (!_streamPasswordTouched) return;
+        if (StreamPassword.Length > 0)
+        {
+            bool kept = StreamLogins.Keep(RrLogins.StreamUser, StreamPassword);
+            _storedPassword = kept ? StreamPassword : null;     // not kept: tried again at the next start or close
+            _streamPasswordTouched = !kept;
+            if (kept) _streamWarning = null;
+            else _streamWarning = $"The password could not be kept in {StreamLogins.Where}: it works until SimpleScanner closes.";
+        }
+        else
+        {
+            StreamLogins.Forget(RrLogins.StreamUser);
+            _storedPassword = "";
+            _streamPasswordTouched = false;
+            _streamWarning = null;
+        }
+        _settings.StreamPasswordSet = StreamPassword.Length > 0;
+        _dirty = true;
     }
 
     // The server is not running, for the reason given; the radios stop encoding.
@@ -399,7 +414,8 @@ public sealed partial class MainViewModel
             return JsonReply(404, new { ok = false, message = "Frequency not in this radio's groups" });
 
         foreach (var c in matches) SetScanFor(radio, c, scan);
-        _memories.Save();
+        if (!SaveMemories())
+            return JsonReply(500, new { ok = false, message = StoreError });
         Rescan();
         if (radio == Radio) RefreshMemories();
         int activeCount = _memories.Channels
@@ -480,34 +496,31 @@ public sealed partial class MainViewModel
         if (!root.TryGetProperty("action", out var actEl) || actEl.ValueKind != JsonValueKind.String)
             return JsonReply(400, new { ok = false, message = "Expected action" });
         string action = actEl.GetString()!;
+        bool? on = null;
+        if (action is "scan" or "multi" or "trunk" or "power")
+        {
+            if (!root.TryGetProperty("on", out var onEl) || onEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return JsonReply(400, new { ok = false, message = "Expected action and on: true or false" });
+            on = onEl.GetBoolean();
+        }
         string? why = null;
         switch (action)
         {
             case "scan":
+                why = StreamControl(number, action, on);
+                break;
             case "skip":
             case "avoid":
-                why = StreamControl(number, action);
+                why = StreamControl(number, action, null);
                 break;
             case "multi":
-                radio.ToggleMultiMonitorCommand.Execute(null);
+                if (radio.MultiMonitor != on!.Value) radio.MultiMonitor = on.Value;
                 break;
             case "trunk":
-                if (!radio.Trunk.HasSystems) why = "No trunked system is stored yet";
-                else if (!radio.IsOn) why = "The radio is off";
-                else
-                {
-                    bool was = radio.IsTrunking;
-                    radio.ToggleTrunkCommand.Execute(null);
-                    if (!was && !radio.IsTrunking && !string.IsNullOrEmpty(radio.Status)) why = radio.Status;
-                }
+                why = SetTrunk(radio, on!.Value);
                 break;
             case "power":
-                if (radio.IsBusy) why = "The radio is busy";
-                else
-                {
-                    await radio.TogglePowerCommand.ExecuteAsync(null);
-                    if (!string.IsNullOrEmpty(radio.Status)) why = radio.Status;
-                }
+                why = await SetPowerAsync(radio, on!.Value);
                 break;
             case "slotSkip":
             case "slotAvoid":
@@ -528,7 +541,15 @@ public sealed partial class MainViewModel
                 return JsonReply(400, new { ok = false, message = "Unknown action" });
         }
         ShowStreams();
-        return JsonReply(200, new { ok = why is null, message = why });
+        return JsonReply(200, new
+        {
+            ok = why is null,
+            message = why,
+            on = radio.IsOn,
+            scanning = radio.IsScanning,
+            multiMonitor = radio.MultiMonitor,
+            trunking = radio.IsTrunking,
+        });
     }
 
     private object BuildParamsJson(RadioViewModel radio, int number) => new
@@ -604,26 +625,34 @@ public sealed partial class MainViewModel
 
     /// <summary>
     /// A button on the web page, for the radio numbered from 1, done as the same button in the window does it.
-    /// Null when done, otherwise what the page says. Multi and Trunk stay in the window.
+    /// Null when done, otherwise what the page says. A scan is an explicit desired state (<paramref name="on"/>);
+    /// Multi and Trunk stay in the window's own controls.
     /// </summary>
-    internal string? StreamControl(int number, string action)
+    internal string? StreamControl(int number, string action, bool? on)
     {
         if (number < 1 || number > RadioList.Count) return "There is no such radio";
         var radio = RadioList[number - 1];
-        if (!radio.IsOn) return "The radio is off";
         string? why = null;
         switch (action)
         {
             case "scan":
-                bool was = radio.IsScanning;
-                ToggleScanFor(radio);
-                if (!was && !radio.IsScanning) why = radio.Status;
+                if (on is not { } wanted) return "Expected on: true or false";
+                if (wanted)
+                {
+                    if (radio.IsScanning) return null;
+                    if (!radio.IsOn) return "The radio is off";
+                    ToggleScanFor(radio);
+                    if (!radio.IsScanning) why = string.IsNullOrEmpty(radio.Status) ? "The scan could not start" : radio.Status;
+                }
+                else if (radio.IsScanning) radio.StopScan();
                 break;
             case "skip":
+                if (!radio.IsOn) return "The radio is off";
                 if (!radio.CanSkip) why = "Nothing to skip: the radio is not scanning";
                 else radio.SkipChannelCommand.Execute(null);
                 break;
             case "avoid":
+                if (!radio.IsOn) return "The radio is off";
                 if (radio.CanAvoidChannel) radio.AvoidChannelCommand.Execute(null);
                 else why = radio.IsTrunking ? "Not in trunk mode: untick the talkgroup on Trunk instead"
                     : radio.MultiMonitor && radio.IsScanning ? "In Multi Monitor, each row in the window has its own Avoid"
@@ -635,6 +664,33 @@ public sealed partial class MainViewModel
         }
         ShowStreams();      // the page sees the change at its next look
         return string.IsNullOrEmpty(why) ? null : why;
+    }
+
+    private static string? SetTrunk(RadioViewModel radio, bool on)
+    {
+        if (on)
+        {
+            if (radio.IsTrunking) return null;
+            if (!radio.Trunk.HasSystems) return "No trunked system is stored yet";
+            if (!radio.IsOn) return "The radio is off";
+            radio.ToggleTrunkCommand.Execute(null);
+            if (!radio.IsTrunking)
+                return string.IsNullOrEmpty(radio.Status) ? "Trunk mode could not start" : radio.Status;
+            return null;
+        }
+        if (radio.IsTrunking) radio.ToggleTrunkCommand.Execute(null);
+        return null;
+    }
+
+    private static async Task<string?> SetPowerAsync(RadioViewModel radio, bool on)
+    {
+        if (radio.IsOn == on) return null;          // already where it was asked to be: no toggle, no retry harm
+        if (radio.IsBusy) return "The radio is busy";
+        await radio.TogglePowerCommand.ExecuteAsync(null);
+        if (radio.IsOn == on) return null;
+        return string.IsNullOrEmpty(radio.Status)
+            ? (on ? "The radio could not be started" : "The radio could not be stopped")
+            : radio.Status;
     }
 
     private void StopStreams()

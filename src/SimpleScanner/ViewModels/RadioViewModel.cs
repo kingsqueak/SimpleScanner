@@ -24,7 +24,7 @@ public sealed partial class RadioViewModel : ObservableObject
     private readonly IReceiver _rx;
     private readonly MemoryStore _memories;
     private readonly Action<Action> _post;
-    private readonly double _levelOffsetDb;
+    private double _levelOffsetDb;
     private long _lastPasses;
     private double _passRate;
     private bool _searching;
@@ -119,14 +119,14 @@ public sealed partial class RadioViewModel : ObservableObject
             else if (SelectedWidth is not null) Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(ShownWidth)));
         }
     }
-    [ObservableProperty] private Choice _selectedStep;
+    [ObservableProperty] private Choice _selectedStep = null!;
     /// <summary>The radios that can be chosen for this receiver: the free ones and the one in use.</summary>
     [ObservableProperty] private IReadOnlyList<RadioInfo> _radios = [];
     [ObservableProperty] private RadioInfo? _selectedRadio;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowAntennaRow))]
-    private IReadOnlyList<string> _antennas;
-    [ObservableProperty] private string _selectedAntenna;
+    private IReadOnlyList<string> _antennas = [];
+    [ObservableProperty] private string _selectedAntenna = "";
     [ObservableProperty] private bool _biasT;
     [ObservableProperty] private bool _fmNotch;
     /// <summary>Frequency correction in parts per million; null while the box is empty.</summary>
@@ -291,38 +291,67 @@ public sealed partial class RadioViewModel : ObservableObject
             }
         };
         Slots = Enumerable.Range(0, SlotMixer.Seats).Select(k => new SlotViewModel(k, SkipSlot, AvoidSlot, LabelAt)).ToArray();
-        _loading = true;
-        MultiMonitor = settings.MultiMonitor;
-        Pan = double.IsFinite(settings.Pan) ? Math.Clamp(settings.Pan, -1, 1) : 0;
-        _antennas = _rx.Source.Antennas;
-        _selectedAntenna = _antennas.Contains(settings.Antenna) || _antennas.Count == 0 ? settings.Antenna : _antennas[0];
-        _selectedStep = Steps.FirstOrDefault(s => Math.Abs(s.Value - settings.StepHz) < 0.5) ?? Steps[0];
-        Volume = settings.Volume * 100;
-        ShapingOn = settings.ShapingOn;
-        SquelchDb = settings.SquelchOn ? Math.Max(settings.SquelchDb, SquelchOffDb) : SquelchOffDb;
-        SquelchOn = SquelchDb > SquelchOffDb;
-        AutoSquelch = settings.AutoSquelch;
-        ToneSquelch = settings.ToneSquelch;
-        StereoOn = settings.Stereo;
-        AutoGain = settings.AutoGain;
-        BiasT = Family == RadioFamily.Rtl ? settings.RtlBiasT : settings.BiasT;
-        FmNotch = settings.FmNotch;
-        Ppm = (decimal)Math.Clamp(double.IsFinite(settings.Ppm) ? settings.Ppm : 0, -MaxPpm, MaxPpm);
-        GainStep = settings.GainStep;
-        TunerAgc = settings.TunerAgc;
-        DigitalAgc = settings.DigitalAgc;
-        TunerBandwidthHz = double.IsFinite(settings.TunerBandwidthHz) && settings.TunerBandwidthHz > 0 ? settings.TunerBandwidthHz : 0;
-        HfMode = settings.HfMode ?? "";
-        OffsetTuning = settings.OffsetTuning;
-        Hdr = settings.Hdr;
-        HdrWidthKhz = SdrPlaySource.HdrWidthsKhz.Contains(settings.HdrWidthKhz) ? settings.HdrWidthKhz : SdrPlaySource.DefaultHdrWidthKhz;
-        SampleRate = settings.SampleRate is > 0 and var rate && double.IsFinite(rate) ? rate : 0;
-        AutoMode = settings.AutoMode;
-        Mode = settings.Mode;
-        FrequencyHz = Math.Clamp(settings.FrequencyHz, MinHz, MaxHz);
-        _loading = false;
+        LoadSettings(settings, initial: true);
+        _rx.Failed += why => _post(() =>
+        {
+            IsOn = false;
+            IsScanning = false;
+            DeviceText = "Off";
+            Status = why;
+        });
+    }
 
-        _rx.Source.Antenna = _selectedAntenna;
+    /// <summary>The serial number whose settings this view model currently holds (the requested radio until one opens).</summary>
+    internal string? SettingsSerial { get; private set; }
+
+    /// <summary>
+    /// Take up one radio's settings. Called for the radio a view model is made for, and again when the radio actually
+    /// opened turns out to be another one (a changeable helper fell back): the settings of the radio actually open
+    /// replace those that belonged to the missing radio, rather than being saved under the wrong serial.
+    /// </summary>
+    internal void LoadSettings(RadioSettings settings, bool initial = false)
+    {
+        SettingsSerial = Serial;
+        _loading = true;
+        try
+        {
+            _levelOffsetDb = settings.LevelOffsetDb;
+            _resumeTrunk = settings.Trunking;
+            if (!initial) Trunk.LoadSettings(settings);
+            MultiMonitor = settings.MultiMonitor;
+            Pan = double.IsFinite(settings.Pan) ? Math.Clamp(settings.Pan, -1, 1) : 0;
+            var antennas = _rx.Source.Antennas;
+            Antennas = antennas;
+            SelectedAntenna = antennas.Contains(settings.Antenna) || antennas.Count == 0 ? settings.Antenna : antennas[0];
+            SelectedStep = Steps.FirstOrDefault(s => Math.Abs(s.Value - settings.StepHz) < 0.5) ?? Steps[0];
+            Volume = settings.Volume * 100;
+            ShapingOn = settings.ShapingOn;
+            SquelchDb = settings.SquelchOn ? Math.Max(settings.SquelchDb, SquelchOffDb) : SquelchOffDb;
+            SquelchOn = SquelchDb > SquelchOffDb;
+            AutoSquelch = settings.AutoSquelch;
+            ToneSquelch = settings.ToneSquelch;
+            StereoOn = settings.Stereo;
+            AutoGain = settings.AutoGain;
+            BiasT = Family == RadioFamily.Rtl ? settings.RtlBiasT : settings.BiasT;
+            FmNotch = settings.FmNotch;
+            Ppm = (decimal)Math.Clamp(double.IsFinite(settings.Ppm) ? settings.Ppm : 0, -MaxPpm, MaxPpm);
+            GainStep = settings.GainStep;
+            TunerAgc = settings.TunerAgc;
+            DigitalAgc = settings.DigitalAgc;
+            TunerBandwidthHz = double.IsFinite(settings.TunerBandwidthHz) && settings.TunerBandwidthHz > 0 ? settings.TunerBandwidthHz : 0;
+            HfMode = settings.HfMode ?? "";
+            OffsetTuning = settings.OffsetTuning;
+            Hdr = settings.Hdr;
+            HdrWidthKhz = SdrPlaySource.HdrWidthsKhz.Contains(settings.HdrWidthKhz) ? settings.HdrWidthKhz : SdrPlaySource.DefaultHdrWidthKhz;
+            SampleRate = settings.SampleRate is > 0 and var rate && double.IsFinite(rate) ? rate : 0;
+            AutoMode = settings.AutoMode;
+            Mode = settings.Mode;
+            FrequencyHz = Math.Clamp(settings.FrequencyHz, MinHz, MaxHz);
+        }
+        finally { _loading = false; }
+
+        _biasTAside = false;
+        _rx.Source.Antenna = SelectedAntenna;
         _rx.Source.BiasT = BiasT;
         _rx.Source.FmNotch = FmNotch;
         _rx.Source.Ppm = (double)(Ppm ?? 0);
@@ -348,13 +377,6 @@ public sealed partial class RadioViewModel : ObservableObject
         _rx.LevelOffsetDb = settings.LevelOffsetDb;
         _rx.MultiMonitor = MultiMonitor;
         ApplyFrequency(settings.BandwidthHz);
-        _rx.Failed += why => _post(() =>
-        {
-            IsOn = false;
-            IsScanning = false;
-            DeviceText = "Off";
-            Status = why;
-        });
         RefreshCapabilities();
     }
 
@@ -1339,6 +1361,29 @@ public sealed partial class RadioViewModel : ObservableObject
             OnPropertyChanged(nameof(HasHfModes));
             OnPropertyChanged(nameof(ShownHfMode));
         }
+        UpdateBiasTProblem();
+    }
+
+    private string _biasTProblem = "";
+
+    // The bias T switch shows what is wanted. If the radio did not accept it (a failed disable leaves DC possibly on),
+    // say so where the radio's status is shown; the switch off is not to be trusted silently.
+    private void UpdateBiasTProblem()
+    {
+        string problem = IsOn && HasBiasT && BiasT != _rx.Source.BiasTApplied
+            ? BiasT
+                ? "The bias T did not switch on."
+                : "The bias T did not switch off: DC may still be on the antenna. Switch the radio off or on again to retry."
+            : "";
+        if (problem.Length == 0)
+        {
+            if (_biasTProblem.Length > 0 && Status == _biasTProblem) Status = "";
+        }
+        else if (Status.Length == 0 || Status == _biasTProblem)
+        {
+            Status = problem;
+        }
+        _biasTProblem = problem;
     }
 
     /// <summary>The words the sources use when they find no radio of their own kind.</summary>
@@ -1407,6 +1452,7 @@ public sealed partial class RadioViewModel : ObservableObject
         if (_loading) return;
         _biasTAside = false;
         _rx.Source.BiasT = value;
+        UpdateBiasTProblem();
         Dirty = true;
     }
 

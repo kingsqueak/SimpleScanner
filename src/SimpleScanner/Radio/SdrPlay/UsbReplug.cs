@@ -22,10 +22,14 @@ internal static partial class UsbReplug
 
     public enum State { Unknown, Gone, Free, Held }
 
+    private static bool Known(string? serial) => !string.IsNullOrWhiteSpace(serial);
+
     /// <summary>Whether the radio is on USB and whether SDRplay's service holds it, read from macOS, not
     /// from the API (which must be left alone while the service recovers from a jammed radio).</summary>
     public static State StateOf(string? serial)
     {
+        // A missing serial is not a request for every SDRplay radio: fail closed.
+        if (!Known(serial)) return State.Unknown;
         try
         {
             return UsbState(SdrPlayVendor, serial) switch { -1 => State.Gone, 0 => State.Free, 1 => State.Held, _ => State.Unknown };
@@ -36,6 +40,7 @@ internal static partial class UsbReplug
     /// <summary>Waits until the radio's state is one of those given, or the time is up; says the state it ended in.</summary>
     public static State WaitFor(string? serial, TimeSpan longest, params State[] wanted)
     {
+        if (!Known(serial)) return State.Unknown;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
@@ -48,11 +53,13 @@ internal static partial class UsbReplug
     private const int ExclusiveAccess = unchecked((int)0xe00002c5);
 
     /// <summary>
-    /// Replugs every SDRplay radio with this serial number; says how it went. While another program has the
+    /// Replugs the SDRplay radio with this serial number; says how it went. A null or empty serial is refused:
+    /// there is no all-device form of this operation. While another program has the
     /// radio for its own (the service, still letting go of it) it is tried again each second, up to <paramref name="longest"/>.
     /// </summary>
     public static (bool Done, string Text) Replug(string? serial, TimeSpan longest = default)
     {
+        if (!Known(serial)) return (false, "no serial number");
         var clock = System.Diagnostics.Stopwatch.StartNew();
         int r, tries = 0;
         try

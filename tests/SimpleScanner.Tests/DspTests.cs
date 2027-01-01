@@ -205,6 +205,41 @@ public class DspTests
     }
 
     [Fact]
+    public void BroadcastFmStereoReacquisitionStartsFromCurrentRightChannelFilters()
+    {
+        // The same 1 kHz tone on both channels. While stereo is disabled the left path keeps filtering; the
+        // right-channel filters must be advanced on the mono signal too, so enabling stereo does not start them stale.
+        var (re, im) = StereoBroadcast(0.8, t => Math.Sin(2 * Math.PI * 1000 * t), t => Math.Sin(2 * Math.PI * 1000 * t));
+        var rx = new ChannelReceiver(Fs);
+        rx.Configure(Mode.Wfm, BandPlan.Wfm);
+        rx.SetOffset(300000);
+        rx.StereoEnabled = false;
+        var l = new float[rx.MaxAudio(4096)];
+        var r = new float[rx.MaxAudio(4096)];
+        int mono = (int)(0.5 * Fs), pos = 0;
+        while (pos < mono)
+        {
+            int n = Math.Min(4096, mono - pos);
+            rx.Process(re.AsSpan(pos, n), im.AsSpan(pos, n), l, r);
+            pos += n;
+        }
+        Assert.False(rx.Stereo);
+        rx.StereoEnabled = true;
+        int got = rx.Process(re.AsSpan(pos, 4096), im.AsSpan(pos, 4096), l, r);
+        Assert.True(rx.Stereo);
+        Assert.True(got > 0);
+        double worst = 0;
+        int worstAt = 0;
+        for (int k = 0; k < Math.Min(got, 64); k++)
+        {
+            double d = Math.Abs(l[k] - r[k]);
+            if (d > worst) { worst = d; worstAt = k; }
+        }
+        string first = string.Join(" ", Enumerable.Range(0, Math.Min(got, 8)).Select(k => $"{l[k]:F3}/{r[k]:F3}"));
+        Assert.True(worst < 0.02, $"the right channel started stale: left/right differ by {worst:F4} at {worstAt} of {got}; first {first}");
+    }
+
+    [Fact]
     public void ASignalInTheNextChannelIsRejected()
     {
         // A strong carrier 12.5 kHz away must not show in a narrow channel's level.

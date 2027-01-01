@@ -37,7 +37,7 @@ public sealed partial class MainViewModel
     private void DismissUpdate()
     {
         _settings.UpdateDismissedVersion = _updateVersion;
-        _settings.Save();
+        SaveSettingsNow();
         UpdateNote = "";
     }
 }

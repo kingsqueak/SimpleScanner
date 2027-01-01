@@ -37,28 +37,28 @@ public class IndependentScanTests
             {
                 var main = new MainViewModel(settings, [rxA, rxB], MemoryStore.Load(db));
                 var (a, b) = (main.RadioList[0], main.RadioList[1]);
-                Assert.Equal("The radio is off", main.StreamControl(1, "scan"));
-                Assert.Equal("There is no such radio", main.StreamControl(3, "scan"));
+                Assert.Equal("The radio is off", main.StreamControl(1, "scan", true));
+                Assert.Equal("There is no such radio", main.StreamControl(3, "scan", true));
                 await main.StartAll();
                 main.Select(b);
 
                 // Radio 1 scans from the page while radio 2 stays the one the window works.
-                Assert.Contains("Nothing to skip", main.StreamControl(1, "skip"));
-                Assert.Null(main.StreamControl(1, "scan"));
+                Assert.Contains("Nothing to skip", main.StreamControl(1, "skip", null));
+                Assert.Null(main.StreamControl(1, "scan", true));
                 Assert.True(rxA.Scanning);
                 Assert.Equal(2, rxA.ScanWindows);
                 Assert.Same(b, main.Radio);
-                Assert.Null(main.StreamControl(1, "skip"));
-                Assert.Null(main.StreamControl(1, "avoid"));
+                Assert.Null(main.StreamControl(1, "skip", null));
+                Assert.Null(main.StreamControl(1, "avoid", null));
 
                 // Multi Monitor: Avoid is on each row in the window, not on the page.
                 a.MultiMonitor = true;
-                Assert.Contains("Multi Monitor", main.StreamControl(1, "avoid"));
-                Assert.Null(main.StreamControl(1, "scan"));
+                Assert.Contains("Multi Monitor", main.StreamControl(1, "avoid", null));
+                Assert.Null(main.StreamControl(1, "scan", false));
                 Assert.False(rxA.Scanning);
 
                 // A radio with no groups ticked says why it did not start.
-                Assert.Contains("No groups are ticked", main.StreamControl(2, "scan"));
+                Assert.Contains("No groups are ticked", main.StreamControl(2, "scan", true));
                 Assert.False(rxB.Scanning);
                 main.Shutdown();
             }

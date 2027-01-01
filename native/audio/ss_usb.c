@@ -34,7 +34,8 @@ static int int_property(io_service_t svc, CFStringRef key)
 
 static int serial_matches(io_service_t svc, const char *serial)
 {
-    if (!serial || !*serial) return 1;
+    // Fail closed: a missing serial matches nothing, never every SDRplay device.
+    if (!serial || !*serial) return 0;
     CFTypeRef v = IORegistryEntryCreateCFProperty(svc, CFSTR(kUSBSerialNumberString), kCFAllocatorDefault, 0);
     if (!v) return 0;
     char buf[128] = {0};
@@ -45,10 +46,12 @@ static int serial_matches(io_service_t svc, const char *serial)
     return ok;
 }
 
-// Re-enumerates every device with this vendor id and (when given) serial number.
+// Re-enumerates the one device with this vendor id and serial number. A missing/empty serial is refused
+// (matches nothing); there is deliberately no all-device wildcard here.
 // Returns 0 when at least one was re-enumerated, 1 when none was found, else the first IOReturn error.
 EXPORT int ss_usb_reenumerate(int vendor, const char *serial)
 {
+    if (!serial || !*serial) return 1;
     // USB matching takes a vendor only together with a product, so every device is listed and sorted here.
     CFMutableDictionaryRef match = IOServiceMatching(kIOUSBDeviceClassName);
     if (!match) return -1;
@@ -84,9 +87,11 @@ EXPORT int ss_usb_reenumerate(int vendor, const char *serial)
 
 // Whether the device with this vendor id and serial number is on USB, and whether a program (SDRplay's
 // service, while a program streams from the radio) holds it, or one of its interfaces, for exclusive use.
-// Returns -1 when it is not on USB, 0 when it is there and free, 1 when it is held.
+// Returns -1 when it is not on USB, 0 when it is there and free, 1 when it is held,
+// and -2 when no serial was given (refused rather than matching every device).
 EXPORT int ss_usb_state(int vendor, const char *serial)
 {
+    if (!serial || !*serial) return -2;
     CFMutableDictionaryRef match = IOServiceMatching(kIOUSBDeviceClassName);
     if (!match) return -1;
     io_iterator_t it;

@@ -38,24 +38,54 @@ public static class AppFiles
     /// is renamed) and the channels of memories.json (read in, and the file put aside under another name).
     /// </summary>
     /// <returns>The stored channels.</returns>
-    public static MemoryStore OpenStore()
+    public static MemoryStore OpenStore() => OpenStore(Database, OldDatabase, OldChannels, OldChannelsKept);
+
+    internal static MemoryStore OpenStore(string database, string oldDatabase, string oldChannels, string oldChannelsKept)
     {
         try
         {
-            if (!File.Exists(Database) && File.Exists(OldDatabase)) File.Move(OldDatabase, Database);
+            if (!File.Exists(database) && File.Exists(oldDatabase)) File.Move(oldDatabase, database);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        var store = MemoryStore.Load();
+        var store = MemoryStore.Load(database);
         try
         {
-            if (File.Exists(OldChannels))
+            // Never migrate into a store whose database could not be read: it is faulted and refuses to save.
+            if (!store.LoadFailed && File.Exists(oldChannels))
             {
-                store.AddFromJson(OldChannels);
-                // Put aside only once the channels are safely in the database.
-                if (store.Save()) File.Move(OldChannels, OldChannelsKept, overwrite: true);
+                var read = store.AddFromJson(oldChannels);
+                if (!read.Succeeded)
+                {
+                    // Leave the unreadable file exactly where it is; it is not a successful migration.
+                    store.NoteLegacyImportError(read.Error ?? "The legacy channel file could not be read.");
+                    return store;
+                }
+                store.NoteLegacyImportError(null);
+                // Put aside only once the channels are safely in the database. Never overwrite a kept copy.
+                if (store.Save()) KeepLegacy(oldChannels, oldChannelsKept);
+                else store.NoteLegacyImportError("The legacy channels were read but could not be moved into the database: "
+                    + (store.SaveError ?? store.LoadError ?? "the database could not be written."));
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return store;
+    }
+
+    private static void KeepLegacy(string oldChannels, string keptPath)
+    {
+        string target = keptPath;
+        if (File.Exists(target) || Directory.Exists(target)) target = UniquePath(keptPath);
+        File.Move(oldChannels, target, overwrite: false);
+    }
+
+    private static string UniquePath(string path)
+    {
+        string folder = Path.GetDirectoryName(path)!;
+        string name = Path.GetFileName(path);
+        while (true)
+        {
+            string candidate = Path.Combine(folder, $"{name}-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
+            if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
+        }
     }
 }

@@ -97,6 +97,7 @@ public sealed partial class Receiver
             }
             EndScanLocked();
             EndTrunkLocked();
+            foreach (var s in _slots) s.Sound.Clear();
             if (IsRunning && !_disposed && _trunkChannel is { Decoder: not null } && site.ControlHz.Count > 0)
             {
                 _trunk = new TrunkController(site, filter, DateTime.UtcNow);
@@ -298,6 +299,7 @@ public sealed partial class Receiver
         {
             slot.State = SlotState.Free;
             slot.SquelchOpen = slot.CarrierOpen = false;
+            slot.Sound.Clear();
         }
     }
 
@@ -458,4 +460,16 @@ public sealed partial class Receiver
             lock (_cfg) return _slots[0].DigitalVoice.Phase2;
         }
     }
+
+    /// <summary>The first slot's expected Phase 2 channel. For tests.</summary>
+    internal P25Phase2Params? ExpectedPhase2ForTest
+    {
+        get
+        {
+            lock (_cfg) return _slots[0].DigitalVoice.Expected;
+        }
+    }
+
+    /// <summary>One slot as it is, for tests. Call from <see cref="ProcessHook"/> (DSP thread under _cfg) or while no worker runs.</summary>
+    internal MonitorSlot SlotForTest(int index) => _slots[index];
 }

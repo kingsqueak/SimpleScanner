@@ -275,6 +275,7 @@ public sealed partial class ChannelsViewModel : ObservableObject
     private readonly Queue<PendingImport> _queue = new();
     private bool _dirty, _loading;
     private int _seen;
+    private string _saveProblem = "";
 
     /// <summary>The channels have been changed and saved: other windows should show them again.</summary>
     public event Action? Edited;
@@ -325,6 +326,12 @@ public sealed partial class ChannelsViewModel : ObservableObject
     [ObservableProperty] private string _duplicateMode = DuplicateChoices[0];
     [ObservableProperty] private bool _showingDuplicates;
     [ObservableProperty] private string _duplicateText = "";
+    /// <summary>A persistent error when the stored channels could not be written; empty when there is none.</summary>
+    [ObservableProperty] private string _persistenceError = "";
+    /// <summary>The status line: a persistence error, while one stands, otherwise the ordinary status.</summary>
+    public string ShownStatus => PersistenceError.Length > 0 ? PersistenceError : Status;
+    partial void OnStatusChanged(string value) => OnPropertyChanged(nameof(ShownStatus));
+    partial void OnPersistenceErrorChanged(string value) => OnPropertyChanged(nameof(ShownStatus));
 
     /// <summary>The window should select these rows (the extras of every set), in place of what is selected.</summary>
     public event Action<IReadOnlyList<ChannelRow>>? SelectRequested;
@@ -366,6 +373,7 @@ public sealed partial class ChannelsViewModel : ObservableObject
         _seen = store.Version;
         ShowSort();
         Reload();
+        if (store.LoadFailed) PersistenceError = store.LoadError ?? "The stored channels could not be read.";
     }
 
     // ---- the list ---------------------------------------------------------------------------
@@ -373,14 +381,27 @@ public sealed partial class ChannelsViewModel : ObservableObject
     private void Touch() => _dirty = true;
 
     /// <summary>Write the changes made since the last call, and tell the other windows.</summary>
-    public void Flush()
+    public bool Flush()
     {
-        if (!_dirty) return;
+        if (!_dirty) return true;
+        if (!_store.Save())
+        {
+            _saveProblem = "The stored channels could not be written: " + (_store.SaveError ?? _store.LoadError ?? "the database cannot be written");
+            PersistenceError = _saveProblem;
+            Status = _saveProblem;
+            return false;
+        }
         _dirty = false;
-        _store.Save();
         _seen = _store.Version;
+        if (PersistenceError.Length > 0)
+        {
+            PersistenceError = "";
+            if (Status == _saveProblem) Status = "";
+            _saveProblem = "";
+        }
         RefreshGroupChoices();      // an edited tag can make or end a tag's group
         Edited?.Invoke();
+        return true;
     }
 
     /// <summary>Show the channels again if something else (the main window) has changed them.</summary>
@@ -618,7 +639,12 @@ public sealed partial class ChannelsViewModel : ObservableObject
         }
         _store.KeptGroups.Add(name);
         _dirty = true;
-        Flush();
+        if (!Flush())
+        {
+            GroupToMake = "";
+            RefreshTicks();
+            return;
+        }
         GroupToMake = "";
         GroupFilter = name;
         RefreshTicks();
@@ -657,6 +683,9 @@ public sealed partial class ChannelsViewModel : ObservableObject
         }
         if (!NameAllowed(name)) return;
         bool merged = _store.GroupNames().Contains(name);
+        bool wasDirty = _dirty;
+        var groupsBefore = _store.Channels.Select(c => (Channel: c, Groups: c.Groups.ToList())).ToList();
+        var keptBefore = _store.KeptGroups.ToList();
         int kept = _store.KeptGroups.IndexOf(old);
         if (kept >= 0)
         {
@@ -673,9 +702,25 @@ public sealed partial class ChannelsViewModel : ObservableObject
             n++;
         }
         _dirty = true;
-        _store.Save();
+        if (!_store.Save())
+        {
+            PersistenceError = "The stored channels could not be written: " + (_store.SaveError ?? _store.LoadError ?? "the database cannot be written");
+            _saveProblem = PersistenceError;
+            Status = PersistenceError;
+            foreach (var (channel, groups) in groupsBefore)
+            {
+                channel.Groups.Clear();
+                channel.Groups.AddRange(groups);
+            }
+            _store.KeptGroups.Clear();
+            _store.KeptGroups.AddRange(keptBefore);
+            _dirty = wasDirty;
+            return;
+        }
         _seen = _store.Version;
         _dirty = false;
+        PersistenceError = "";
+        _saveProblem = "";
         GroupRenamed?.Invoke(old, name);
         Edited?.Invoke();
         Status = merged
@@ -697,10 +742,27 @@ public sealed partial class ChannelsViewModel : ObservableObject
     {
         if (!IsGroupChosen) return;
         string old = GroupFilter;
-        int n = _store.Channels.Count(c => c.Groups.Remove(old));
-        _store.KeptGroups.Remove(old);
+        var removed = new List<(MemoryChannel Channel, int At)>();
+        foreach (var c in _store.Channels)
+        {
+            int at = c.Groups.IndexOf(old);
+            if (at < 0) continue;
+            c.Groups.RemoveAt(at);
+            removed.Add((c, at));
+        }
+        int n = removed.Count;
+        int keptAt = _store.KeptGroups.IndexOf(old);
+        if (keptAt >= 0) _store.KeptGroups.RemoveAt(keptAt);
+        bool wasDirty = _dirty;
         _dirty = true;
-        Flush();
+        if (!Flush())
+        {
+            for (int i = removed.Count - 1; i >= 0; i--)
+                removed[i].Channel.Groups.Insert(Math.Min(removed[i].At, removed[i].Channel.Groups.Count), old);
+            if (keptAt >= 0) _store.KeptGroups.Insert(Math.Min(keptAt, _store.KeptGroups.Count), old);
+            _dirty = wasDirty;
+            return;
+        }
         Status = $"Group \"{old}\" deleted; its {n} channel{(n == 1 ? " is" : "s are")} still stored";
         GroupFilter = AllGroups;
         ShowRows();                    // the filter may be at "All groups" already, from Flush
@@ -811,10 +873,25 @@ public sealed partial class ChannelsViewModel : ObservableObject
             return;
         }
         if (!NameAllowed(group)) return;
+        bool wasDirty = _dirty;
+        var beforeChannels = _store.Channels.ToList();
+        var beforeState = _store.Channels.Select(c => (Channel: c, Groups: c.Groups.ToList(), c.Location)).ToList();
         var result = RadioReferenceCsv.Import(_store, Pending.Channels, group);
-        Status = $"{Pending.FileName} into \"{group}\": {result}";
         _dirty = true;
-        Flush();
+        if (!Flush())
+        {
+            var keep = beforeChannels.ToHashSet();
+            _store.Channels.RemoveAll(c => !keep.Contains(c));
+            foreach (var (channel, groups, location) in beforeState)
+            {
+                channel.Groups.Clear();
+                channel.Groups.AddRange(groups);
+                channel.Location = location;
+            }
+            _dirty = wasDirty;
+            return;
+        }
+        Status = $"{Pending.FileName} into \"{group}\": {result}";
         NextImport();
         Reload();
     }
@@ -875,7 +952,7 @@ public sealed partial class ChannelsViewModel : ObservableObject
     private void TakeFile(bool replace)
     {
         if (PendingFile is not { } pending) return;
-        Flush();
+        if (!Flush()) return;
         string? backup = null;
         if (replace)
         {
@@ -894,12 +971,49 @@ public sealed partial class ChannelsViewModel : ObservableObject
             }
             LastBackup = backup;
         }
-        var result = pending.File.Import(_store, _trunks, replace);
+        ChannelsFile.Result result;
+        try { result = pending.File.Import(_store, _trunks, replace); }
+        catch (FormatException e)
+        {
+            Status = $"{pending.FileName}: {e.Message}";
+            return;
+        }
+        if (result.Failed)
+        {
+            // The transaction and the in-memory stores were rolled back; keep the pending file for a retry.
+            string error = "The import could not be written: " + (result.Error ?? _store.SaveError ?? _store.LoadError ?? "the database cannot be written");
+            _saveProblem = error;
+            PersistenceError = error;
+            Status = error;
+            SetSelection([]);
+            Reload();
+            return;
+        }
+        if (replace)
+        {
+            // Import wrote the channels and trunked systems together in one transaction.
+            _dirty = false;
+            _seen = _store.Version;
+            if (PersistenceError.Length > 0)
+            {
+                PersistenceError = "";
+                if (Status == _saveProblem) Status = "";
+                _saveProblem = "";
+            }
+            RefreshGroupChoices();
+            Edited?.Invoke();
+            PendingFile = null;
+            SetSelection([]);
+            Reload();
+            Status = $"{pending.FileName}: {result}" + (backup is null ? "" : $". What was stored before is in \"{backup}\"");
+            return;
+        }
         PendingFile = null;
         _dirty = true;
-        Flush();
+        bool saved = Flush();
         SetSelection([]);
         Reload();
+        if (!saved) return;
         Status = $"{pending.FileName}: {result}" + (backup is null ? "" : $". What was stored before is in \"{backup}\"");
     }
 }

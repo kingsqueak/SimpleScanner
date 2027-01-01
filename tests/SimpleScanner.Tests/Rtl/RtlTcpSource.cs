@@ -233,8 +233,18 @@ public class RtlTcpSource : RtlSourceBase
     protected override void DeviceSetRtlAgc(bool on) => Send(Cmd.RtlAgc, on ? 1u : 0u);
     /// <summary>The bias T as last sent to the "device".</summary>
     public bool? BiasTeeSent { get; private set; }
+    /// <summary>For failure tests: refuse the next N bias-Tee commands (both on and off).</summary>
+    public int FailBiasTeeCalls { get; set; }
+    /// <summary>For failure tests: refuse only commands switching the bias T off.</summary>
+    public bool FailBiasTeeOff { get; set; }
+    public int BiasTeeAttempts { get; private set; }
+    public int BiasTeeOffAttempts { get; private set; }
     protected override void DeviceSetBiasTee(bool on)
     {
+        BiasTeeAttempts++;
+        if (!on) BiasTeeOffAttempts++;
+        if (FailBiasTeeCalls > 0) { FailBiasTeeCalls--; throw new InvalidOperationException("the dongle refused the bias T (test)."); }
+        if (!on && FailBiasTeeOff) throw new InvalidOperationException("the dongle refused to switch the bias T off (test).");
         Send(Cmd.BiasTee, on ? 1u : 0u);
         BiasTeeSent = on;
     }

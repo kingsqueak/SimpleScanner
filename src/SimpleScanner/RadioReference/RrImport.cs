@@ -68,7 +68,8 @@ public static class RrImport
         var byRow = imported.GroupBy(Row).ToDictionary(g => g.Key, g => g.First());
         foreach (var c in channels)
         {
-            if (c.FrequencyHz is < 100_000 or > 2_000_000_000 || BandPlan.IsBlocked(c.FrequencyHz, c.BandwidthHz ?? 0))
+            if (c.InputHz is double input && !BandPlan.IsUsableFrequency(input)) c.InputHz = null;
+            if (!BandPlan.IsUsableFrequency(c.FrequencyHz, c.BandwidthHz ?? 0))
             {
                 skipped++;
                 continue;

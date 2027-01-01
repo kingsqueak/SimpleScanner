@@ -163,6 +163,12 @@ public sealed partial class RadioReferenceViewModel : ObservableObject
     [ObservableProperty] private string _accountText = "";
     [ObservableProperty] private bool _busy;
     [ObservableProperty] private string _status = "";
+    /// <summary>A persistent error when the stored channels could not be written or could not be loaded; empty when there is none.</summary>
+    [ObservableProperty] private string _persistenceError = "";
+    /// <summary>The status line: a persistence error, while one stands, otherwise the ordinary status.</summary>
+    public string ShownStatus => PersistenceError.Length > 0 ? PersistenceError : Status;
+    partial void OnStatusChanged(string value) => OnPropertyChanged(nameof(ShownStatus));
+    partial void OnPersistenceErrorChanged(string value) => OnPropertyChanged(nameof(ShownStatus));
 
     [ObservableProperty] private string _zip = "";
     [ObservableProperty] private IReadOnlyList<RrCountry> _countries = [];
@@ -195,6 +201,7 @@ public sealed partial class RadioReferenceViewModel : ObservableObject
         _logins = logins ?? (findKey is null ? RrLogins.ForThisComputer(AppFiles.Folder) : new MemoryLogins());
         _username = _place.Username ?? "";
         _zip = _place.Zip ?? "";
+        if (store.LoadFailed) PersistenceError = store.LoadError ?? "The stored channels could not be read.";
         // Distances are measured from the ZIP code last looked up, whichever county is shown.
         if (_place is { HomeLat: double lat, HomeLon: double lon }) _home = (lat, lon);
     }
@@ -238,9 +245,17 @@ public sealed partial class RadioReferenceViewModel : ObservableObject
     private void FillLocations()
     {
         if (_cache is null) return;
+        var before = _store.Channels.Select(c => (Channel: c, c.Location)).ToList();
         int filled = RrPlaces.FillFromCache(_store, _cache);
         if (filled == 0) return;
-        _store.Save();
+        if (!_store.Save())
+        {
+            foreach (var (channel, location) in before) channel.Location = location;
+            PersistenceError = "The stored channels could not be written: " + (_store.SaveError ?? _store.LoadError ?? "the database cannot be written");
+            Status = PersistenceError;
+            return;
+        }
+        PersistenceError = "";
         Loaded?.Invoke();
         Status = $"{filled} stored channel{(filled == 1 ? " was" : "s were")} given a location from what was fetched before";
     }
@@ -715,8 +730,24 @@ public sealed partial class RadioReferenceViewModel : ObservableObject
                 }
             });
             if (!ok) return;
+            var beforeChannels = _store.Channels.ToList();
+            var beforeState = _store.Channels.Select(c => (Channel: c, Groups: c.Groups.ToList(), c.Location)).ToList();
             var result = RrImport.Add(_store, channels, group);
-            _store.Save();
+            if (!_store.Save())
+            {
+                var keep = beforeChannels.ToHashSet();
+                _store.Channels.RemoveAll(c => !keep.Contains(c));
+                foreach (var (channel, groups, location) in beforeState)
+                {
+                    channel.Groups.Clear();
+                    channel.Groups.AddRange(groups);
+                    channel.Location = location;
+                }
+                PersistenceError = "The stored channels could not be written: " + (_store.SaveError ?? _store.LoadError ?? "the database cannot be written");
+                Status = PersistenceError;
+                return;
+            }
+            PersistenceError = "";
             said = $"{lists.Count} list{(lists.Count == 1 ? "" : "s")} into \"{group}\": {result}";
             Status = said;
             Loaded?.Invoke();

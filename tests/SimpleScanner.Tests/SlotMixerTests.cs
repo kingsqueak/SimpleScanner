@@ -590,4 +590,50 @@ public class SlotMixerTests
         Assert.Equal(0.2, Level(output.Right, 700), 4);
         for (int k = 300; k < output.Count; k++) Assert.Equal(a(k), output.Left[k]);
     }
+
+    [Fact]
+    public void AClearedSlotAfterASurveyGapDoesNotPlayStaleGainOrPendingAudio()
+    {
+        var voice = new Voice(_ => 0.5f) { Open = true };
+        voice.Sound.Take(0);
+        var mixer = new SlotMixer();
+        SlotSound[] sounds = [voice.Sound];
+        // Open the fade fully with a loud signal.
+        for (int k = 0; k < 40; k++)
+        {
+            voice.Give(480);
+            mixer.Mix(sounds, 1, 0);
+        }
+        Assert.True(voice.Sound.Gain > 0.99, $"gain {voice.Sound.Gain}");
+
+        // Leave samples queued, have no mix during a survey gap, then clear the slot (as freeing it and
+        // starting the next candidate do). The next candidate's first settle block must come out silent.
+        voice.Give(480);
+        Assert.True(voice.Sound.Pending > 0);
+        voice.Open = false;
+        voice.Sound.Clear();
+        voice.Give(480);
+        var output = new Output();
+        output.Add(mixer.Mix(sounds, 1, 0));
+        Assert.All(output.Left, x => Assert.Equal(0, x));
+        Assert.All(output.Right, x => Assert.Equal(0, x));
+        Assert.Equal(0, voice.Sound.Pending);
+        Assert.Equal(0f, voice.Sound.Gain);
+    }
+
+    [Fact]
+    public void AClearAfterTheBlockIsGivenDropsItBeforeTheMix()
+    {
+        var voice = new Voice(_ => 0.5f) { Open = true };
+        voice.Sound.Take(0);
+        voice.Give(480);
+        voice.Sound.Clear();
+        var mixer = new SlotMixer();
+        var output = new Output();
+        output.Add(mixer.Mix([voice.Sound], 1, 0));
+        Assert.All(output.Left, x => Assert.Equal(0, x));
+        Assert.All(output.Right, x => Assert.Equal(0, x));
+        Assert.Equal(0, voice.Sound.Pending);
+        Assert.Equal(0f, voice.Sound.Gain);
+    }
 }

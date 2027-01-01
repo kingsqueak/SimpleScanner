@@ -24,6 +24,14 @@ public sealed class TrunkStore
     public int Version { get; private set; }
     /// <summary>Counts the times the systems were read again after something else had changed them.</summary>
     public int Reloads { get; private set; }
+    /// <summary>The database file holding the systems and the stored channels.</summary>
+    public string FilePath => _path;
+    /// <summary>The database file exists but could not be read; the store is faulted and refuses writes until it is loaded.</summary>
+    public bool LoadFailed { get; private set; }
+    /// <summary>Why the database could not be read when this store was loaded, or null.</summary>
+    public string? LoadError { get; private set; }
+    /// <summary>Why the last write failed, or null when it succeeded.</summary>
+    public string? SaveError { get; private set; }
 
     public TrunkStore(string? path = null) => _path = path ?? AppFiles.Database;
 
@@ -36,7 +44,15 @@ public sealed class TrunkStore
             using var db = store.Open();
             store.Read(db);
         }
-        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            store.LoadFailed = true;
+            store.LoadError = $"The stored trunked systems could not be read: {e.Message}";
+            store.Systems = [];
+            store._sites = [];
+            store._talkgroups = [];
+            store._stamp = 0;
+        }
         return store;
     }
 
@@ -57,115 +73,130 @@ public sealed class TrunkStore
     /// <returns>The system's id here, or null when the database could not be written.</returns>
     public long? Upsert(TrunkSystem system, IEnumerable<TrunkSite> sites, IEnumerable<TrunkTalkgroup> talkgroups, bool takeTicks = false)
     {
+        SaveError = null;
+        if (RefuseWrites()) return null;
         try
         {
             using var db = Open();
             using var all = db.BeginTransaction();
-            long id;
-            using (var cmd = db.CreateCommand())
-            {
-                cmd.CommandText = """
-                    INSERT INTO trunk_systems (rr_sid, name, type, flavor, voice, sysid, wacn, location, imported)
-                        VALUES ($rr, $name, $type, $flavor, $voice, $sysid, $wacn, $location, $imported)
-                    ON CONFLICT(rr_sid) DO UPDATE SET name = excluded.name, type = excluded.type, flavor = excluded.flavor,
-                        voice = excluded.voice, sysid = excluded.sysid, wacn = excluded.wacn, location = excluded.location,
-                        imported = excluded.imported;
-                    SELECT id FROM trunk_systems WHERE rr_sid = $rr;
-                    """;
-                cmd.Parameters.AddWithValue("$rr", system.RrSid);
-                cmd.Parameters.AddWithValue("$name", system.Name);
-                cmd.Parameters.AddWithValue("$type", system.Type);
-                cmd.Parameters.AddWithValue("$flavor", system.Flavor);
-                cmd.Parameters.AddWithValue("$voice", system.Voice);
-                cmd.Parameters.AddWithValue("$sysid", (object?)system.SysId ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("$wacn", (object?)system.Wacn ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("$location", system.Location);
-                cmd.Parameters.AddWithValue("$imported", new DateTimeOffset(DateTime.SpecifyKind(system.Imported, DateTimeKind.Utc)).ToUnixTimeSeconds());
-                id = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
-            }
-
-            var keptSites = new HashSet<long>();
-            using (var site = db.CreateCommand())
-            using (var clear = db.CreateCommand())
-            using (var freq = db.CreateCommand())
-            {
-                site.CommandText = """
-                    INSERT INTO trunk_sites (system_id, rr_site_id, number, rfss, name, county, nac, modulation, tdma_cc, lat, lon)
-                        VALUES ($system, $rr, $number, $rfss, $name, $county, $nac, $modulation, $tdma, $lat, $lon)
-                    ON CONFLICT(system_id, rr_site_id) DO UPDATE SET number = excluded.number, rfss = excluded.rfss, name = excluded.name,
-                        county = excluded.county, nac = excluded.nac, modulation = excluded.modulation, tdma_cc = excluded.tdma_cc,
-                        lat = excluded.lat, lon = excluded.lon;
-                    SELECT id FROM trunk_sites WHERE system_id = $system AND rr_site_id = $rr;
-                    """;
-                string[] names = ["$system", "$rr", "$number", "$rfss", "$name", "$county", "$nac", "$modulation", "$tdma", "$lat", "$lon"];
-                var p = names.Select(n => site.Parameters.Add(n, SqliteType.Text)).ToArray();
-                clear.CommandText = "DELETE FROM trunk_site_freqs WHERE site_id = $site";
-                var clearSite = clear.Parameters.Add("$site", SqliteType.Integer);
-                freq.CommandText = "INSERT OR REPLACE INTO trunk_site_freqs (site_id, hz, lcn, use) VALUES ($site, $hz, $lcn, $use)";
-                var fSite = freq.Parameters.Add("$site", SqliteType.Integer);
-                var fHz = freq.Parameters.Add("$hz", SqliteType.Real);
-                var fLcn = freq.Parameters.Add("$lcn", SqliteType.Integer);
-                var fUse = freq.Parameters.Add("$use", SqliteType.Text);
-                foreach (var s in sites)
-                {
-                    object?[] row = [id, s.RrSiteId, s.Number, s.Rfss, s.Name, s.County, s.Nac, s.Modulation, s.TdmaControl ? 1 : 0, s.Lat, s.Lon];
-                    for (int i = 0; i < row.Length; i++)
-                    {
-                        p[i].ResetSqliteType();
-                        p[i].Value = row[i] ?? DBNull.Value;
-                    }
-                    long siteId = Convert.ToInt64(site.ExecuteScalar(), CultureInfo.InvariantCulture);
-                    keptSites.Add(siteId);
-                    // A site's frequencies carry nothing of the user's: they are put in afresh.
-                    clearSite.Value = siteId;
-                    clear.ExecuteNonQuery();
-                    foreach (var f in s.Freqs)
-                    {
-                        fSite.Value = siteId;
-                        fHz.Value = f.Hz;
-                        fLcn.Value = (object?)f.Lcn ?? DBNull.Value;
-                        fUse.Value = f.Use.ToString();
-                        freq.ExecuteNonQuery();
-                    }
-                }
-            }
-            // The sites no longer listed, and their frequencies.
-            foreach (long gone in Ids(db, "SELECT id FROM trunk_sites WHERE system_id = $system", id).Where(s => !keptSites.Contains(s)))
-                Run(db, "DELETE FROM trunk_site_freqs WHERE site_id = $id; DELETE FROM trunk_sites WHERE id = $id", gone);
-
-            var keptGroups = new HashSet<long>();
-            using (var tg = db.CreateCommand())
-            {
-                // The tick ("listen") is set only when the talkgroup is new, unless the ticks are taken.
-                tg.CommandText = """
-                    INSERT INTO trunk_talkgroups (system_id, dec, alpha, descr, mode, enc, tag, category, listen)
-                        VALUES ($system, $dec, $alpha, $descr, $mode, $enc, $tag, $category, $listen)
-                    ON CONFLICT(system_id, dec) DO UPDATE SET alpha = excluded.alpha, descr = excluded.descr, mode = excluded.mode,
-                        enc = excluded.enc, tag = excluded.tag, category = excluded.category
-                    """ + (takeTicks ? ", listen = excluded.listen" : "");
-                string[] names = ["$system", "$dec", "$alpha", "$descr", "$mode", "$enc", "$tag", "$category", "$listen"];
-                var p = names.Select(n => tg.Parameters.Add(n, SqliteType.Text)).ToArray();
-                foreach (var t in talkgroups)
-                {
-                    object?[] row = [id, t.Dec, t.Alpha, t.Descr, t.Mode, t.Enc, t.Tag, t.Category, t.Listen ? 1 : 0];
-                    for (int i = 0; i < row.Length; i++)
-                    {
-                        p[i].ResetSqliteType();
-                        p[i].Value = row[i] ?? DBNull.Value;
-                    }
-                    tg.ExecuteNonQuery();
-                    keptGroups.Add(t.Dec);
-                }
-            }
-            foreach (long gone in Ids(db, "SELECT dec FROM trunk_talkgroups WHERE system_id = $system", id).Where(d => !keptGroups.Contains(d)))
-                Run(db, "DELETE FROM trunk_talkgroups WHERE system_id = $system AND dec = $id", gone, id);
-
+            long id = UpsertOn(db, system, sites, talkgroups, takeTicks);
             all.Commit();
             Read(db);
+            LoadFailed = false;
+            LoadError = null;
             Version++;
             return id;
         }
-        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { return null; }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            SaveError = e.Message;
+            return null;
+        }
+    }
+
+    // The actual upsert on an open connection (inside the caller's transaction). Exceptions propagate
+    // so a shared channels+trunks transaction can roll both back together.
+    internal long UpsertOn(SqliteConnection db, TrunkSystem system, IEnumerable<TrunkSite> sites, IEnumerable<TrunkTalkgroup> talkgroups, bool takeTicks)
+    {
+        long id;
+        using (var cmd = db.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT INTO trunk_systems (rr_sid, name, type, flavor, voice, sysid, wacn, location, imported)
+                    VALUES ($rr, $name, $type, $flavor, $voice, $sysid, $wacn, $location, $imported)
+                ON CONFLICT(rr_sid) DO UPDATE SET name = excluded.name, type = excluded.type, flavor = excluded.flavor,
+                    voice = excluded.voice, sysid = excluded.sysid, wacn = excluded.wacn, location = excluded.location,
+                    imported = excluded.imported;
+                SELECT id FROM trunk_systems WHERE rr_sid = $rr;
+                """;
+            cmd.Parameters.AddWithValue("$rr", system.RrSid);
+            cmd.Parameters.AddWithValue("$name", system.Name);
+            cmd.Parameters.AddWithValue("$type", system.Type);
+            cmd.Parameters.AddWithValue("$flavor", system.Flavor);
+            cmd.Parameters.AddWithValue("$voice", system.Voice);
+            cmd.Parameters.AddWithValue("$sysid", (object?)system.SysId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$wacn", (object?)system.Wacn ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$location", system.Location);
+            cmd.Parameters.AddWithValue("$imported", new DateTimeOffset(DateTime.SpecifyKind(system.Imported, DateTimeKind.Utc)).ToUnixTimeSeconds());
+            id = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        var keptSites = new HashSet<long>();
+        using (var site = db.CreateCommand())
+        using (var clear = db.CreateCommand())
+        using (var freq = db.CreateCommand())
+        {
+            site.CommandText = """
+                INSERT INTO trunk_sites (system_id, rr_site_id, number, rfss, name, county, nac, modulation, tdma_cc, lat, lon)
+                    VALUES ($system, $rr, $number, $rfss, $name, $county, $nac, $modulation, $tdma, $lat, $lon)
+                ON CONFLICT(system_id, rr_site_id) DO UPDATE SET number = excluded.number, rfss = excluded.rfss, name = excluded.name,
+                    county = excluded.county, nac = excluded.nac, modulation = excluded.modulation, tdma_cc = excluded.tdma_cc,
+                    lat = excluded.lat, lon = excluded.lon;
+                SELECT id FROM trunk_sites WHERE system_id = $system AND rr_site_id = $rr;
+                """;
+            string[] names = ["$system", "$rr", "$number", "$rfss", "$name", "$county", "$nac", "$modulation", "$tdma", "$lat", "$lon"];
+            var p = names.Select(n => site.Parameters.Add(n, SqliteType.Text)).ToArray();
+            clear.CommandText = "DELETE FROM trunk_site_freqs WHERE site_id = $site";
+            var clearSite = clear.Parameters.Add("$site", SqliteType.Integer);
+            freq.CommandText = "INSERT OR REPLACE INTO trunk_site_freqs (site_id, hz, lcn, use) VALUES ($site, $hz, $lcn, $use)";
+            var fSite = freq.Parameters.Add("$site", SqliteType.Integer);
+            var fHz = freq.Parameters.Add("$hz", SqliteType.Real);
+            var fLcn = freq.Parameters.Add("$lcn", SqliteType.Integer);
+            var fUse = freq.Parameters.Add("$use", SqliteType.Text);
+            foreach (var s in sites)
+            {
+                object?[] row = [id, s.RrSiteId, s.Number, s.Rfss, s.Name, s.County, s.Nac, s.Modulation, s.TdmaControl ? 1 : 0, s.Lat, s.Lon];
+                for (int i = 0; i < row.Length; i++)
+                {
+                    p[i].ResetSqliteType();
+                    p[i].Value = row[i] ?? DBNull.Value;
+                }
+                long siteId = Convert.ToInt64(site.ExecuteScalar(), CultureInfo.InvariantCulture);
+                keptSites.Add(siteId);
+                // A site's frequencies carry nothing of the user's: they are put in afresh.
+                clearSite.Value = siteId;
+                clear.ExecuteNonQuery();
+                foreach (var f in s.Freqs)
+                {
+                    fSite.Value = siteId;
+                    fHz.Value = f.Hz;
+                    fLcn.Value = (object?)f.Lcn ?? DBNull.Value;
+                    fUse.Value = f.Use.ToString();
+                    freq.ExecuteNonQuery();
+                }
+            }
+        }
+        // The sites no longer listed, and their frequencies.
+        foreach (long gone in Ids(db, "SELECT id FROM trunk_sites WHERE system_id = $system", id).Where(s => !keptSites.Contains(s)))
+            Run(db, "DELETE FROM trunk_site_freqs WHERE site_id = $id; DELETE FROM trunk_sites WHERE id = $id", gone);
+
+        var keptGroups = new HashSet<long>();
+        using (var tg = db.CreateCommand())
+        {
+            // The tick ("listen") is set only when the talkgroup is new, unless the ticks are taken.
+            tg.CommandText = """
+                INSERT INTO trunk_talkgroups (system_id, dec, alpha, descr, mode, enc, tag, category, listen)
+                    VALUES ($system, $dec, $alpha, $descr, $mode, $enc, $tag, $category, $listen)
+                ON CONFLICT(system_id, dec) DO UPDATE SET alpha = excluded.alpha, descr = excluded.descr, mode = excluded.mode,
+                    enc = excluded.enc, tag = excluded.tag, category = excluded.category
+                """ + (takeTicks ? ", listen = excluded.listen" : "");
+            string[] names = ["$system", "$dec", "$alpha", "$descr", "$mode", "$enc", "$tag", "$category", "$listen"];
+            var p = names.Select(n => tg.Parameters.Add(n, SqliteType.Text)).ToArray();
+            foreach (var t in talkgroups)
+            {
+                object?[] row = [id, t.Dec, t.Alpha, t.Descr, t.Mode, t.Enc, t.Tag, t.Category, t.Listen ? 1 : 0];
+                for (int i = 0; i < row.Length; i++)
+                {
+                    p[i].ResetSqliteType();
+                    p[i].Value = row[i] ?? DBNull.Value;
+                }
+                tg.ExecuteNonQuery();
+                keptGroups.Add(t.Dec);
+            }
+        }
+        foreach (long gone in Ids(db, "SELECT dec FROM trunk_talkgroups WHERE system_id = $system", id).Where(d => !keptGroups.Contains(d)))
+            Run(db, "DELETE FROM trunk_talkgroups WHERE system_id = $system AND dec = $id", gone, id);
+        return id;
     }
 
     /// <summary>Tick or untick one talkgroup.</summary>
@@ -187,6 +218,8 @@ public sealed class TrunkStore
 
     private bool Change(string sql, long systemId, bool listen, int dec, Action<List<TrunkTalkgroup>> here)
     {
+        SaveError = null;
+        if (RefuseWrites()) return false;
         try
         {
             using var db = Open();
@@ -207,29 +240,64 @@ public sealed class TrunkStore
             Version++;
             return true;
         }
-        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            SaveError = e.Message;
+            return false;
+        }
     }
 
     /// <summary>Remove a system with its sites, their frequencies and its talkgroups.</summary>
     public bool Delete(long systemId)
     {
+        SaveError = null;
+        if (RefuseWrites()) return false;
         try
         {
             using var db = Open();
             using var all = db.BeginTransaction();
-            Run(db, """
-                DELETE FROM trunk_site_freqs WHERE site_id IN (SELECT id FROM trunk_sites WHERE system_id = $id);
-                DELETE FROM trunk_sites WHERE system_id = $id;
-                DELETE FROM trunk_talkgroups WHERE system_id = $id;
-                DELETE FROM trunk_systems WHERE id = $id;
-                """, systemId);
+            DeleteOn(db, systemId);
             all.Commit();
             Read(db);
+            LoadFailed = false;
+            LoadError = null;
             Version++;
             return true;
         }
-        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            SaveError = e.Message;
+            return false;
+        }
     }
+
+    internal void DeleteOn(SqliteConnection db, long systemId) =>
+        Run(db, """
+            DELETE FROM trunk_site_freqs WHERE site_id IN (SELECT id FROM trunk_sites WHERE system_id = $id);
+            DELETE FROM trunk_sites WHERE system_id = $id;
+            DELETE FROM trunk_talkgroups WHERE system_id = $id;
+            DELETE FROM trunk_systems WHERE id = $id;
+            """, systemId);
+
+    internal void RefreshAfterTransaction(SqliteConnection db)
+    {
+        try
+        {
+            Read(db);
+            LoadFailed = false;
+            LoadError = null;
+            SaveError = null;
+            Version++;
+        }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            LoadFailed = true;
+            LoadError = $"The stored trunked systems could not be read: {e.Message}";
+            SaveError = e.Message;
+        }
+    }
+
+    internal void RecordSaveError(string error) => SaveError = error;
 
     /// <summary>
     /// Read the systems again if the tables are not as this program left them: changed with another tool,
@@ -242,8 +310,11 @@ public sealed class TrunkStore
         {
             if (!File.Exists(_path)) return false;
             using var db = Open();
-            if (Changes(db) == _stamp) return false;
+            if (!LoadFailed && Changes(db) == _stamp) return false;
             Read(db);
+            LoadFailed = false;
+            LoadError = null;
+            SaveError = null;
         }
         catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { return false; }
         Version++;
@@ -286,9 +357,7 @@ public sealed class TrunkStore
         try
         {
             db.Open();
-            using var cmd = db.CreateCommand();
-            cmd.CommandText = Schema + Triggers;
-            cmd.ExecuteNonQuery();
+            EnsureSchema(db);
             return db;
         }
         catch
@@ -296,6 +365,20 @@ public sealed class TrunkStore
             db.Dispose();
             throw;
         }
+    }
+
+    internal static void EnsureSchema(SqliteConnection db)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = Schema + Triggers;
+        cmd.ExecuteNonQuery();
+    }
+
+    private bool RefuseWrites()
+    {
+        if (!LoadFailed) return false;
+        SaveError = LoadError ?? "The stored trunked systems could not be read, so the database is not being overwritten.";
+        return true;
     }
 
     private static long Changes(SqliteConnection db)

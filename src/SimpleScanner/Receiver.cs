@@ -137,7 +137,7 @@ public sealed partial class Receiver : IReceiver
     private readonly IIqSource _source;
     private readonly bool _playAudio;
     private readonly double _rate;
-    private readonly object _cfg = new(), _audioLock = new();
+    private readonly object _cfg = new(), _audioLock = new(), _lifecycle = new(), _workerLock = new();
     // One slot, or four once Multi Monitor has been switched on. The first is the channel being received when
     // no Multi Monitor scan is going. The array is replaced, and its slots change places, only under _cfg.
     private volatile MonitorSlot[] _slots;
@@ -145,7 +145,14 @@ public sealed partial class Receiver : IReceiver
     private readonly SlotMixer _mixer = new();
     private volatile bool _multi, _disposed;
     private SampleQueue? _queue;
+    // The DSP worker. Kept until Run has actually left Process and clears it in its finally; a timed-out join
+    // must not drop it. Guarded by _workerLock.
     private Thread? _thread;
+    // A stop that could not take _cfg leaves the slot/trunk reset for the next lock holder (Process's next
+    // block, Run's finally, Start or Dispose); a dispose that could not join leaves freeing the decoders to
+    // Run's finally.
+    private volatile bool _stopCleanupPending, _disposePending;
+    private volatile bool _decodersDisposed;
     private AudioOut? _audio;
     private string? _audioDevice;
     private double _volume = 0.5, _pan, _level = -140;
@@ -228,6 +235,23 @@ public sealed partial class Receiver : IReceiver
     public IIqSource Source => _source;
     public double SampleRate => _rate;
     public bool IsRunning { get; private set; }
+    // For tests: shorten the join/lock windows to simulate a worker that outlives a stop deterministically, and
+    // run a hook inside Process while the DSP thread holds _cfg.
+    internal int StopJoinMs { get; set; } = 1000;
+    internal int StartJoinMs { get; set; } = 1000;
+    internal int DisposeJoinMs { get; set; } = 2000;
+    internal int StopLockMs { get; set; } = 200;
+    internal Action? ProcessHook { get; set; }
+    /// <summary>The DSP worker thread is still alive. For tests.</summary>
+    internal bool WorkerAliveForTest
+    {
+        get
+        {
+            lock (_workerLock) return _thread is { IsAlive: true };
+        }
+    }
+    /// <summary>The native decoders have been disposed. For tests.</summary>
+    internal bool DecodersDisposedForTest => _decodersDisposed;
     /// <summary>The radio stopped by itself; the text says why.</summary>
     public event Action<string>? Failed;
     /// <summary>The audio as it goes to the speaker (48 kHz stereo, left and right interleaved, after squelch and volume), on the DSP thread.</summary>
@@ -1109,6 +1133,7 @@ public sealed partial class Receiver : IReceiver
                 slot.State = SlotState.Free;
                 slot.ScanIndex = -1;
                 slot.SquelchOpen = slot.CarrierOpen = false;
+                slot.Sound.Clear();
             }
             else if (slot.State != SlotState.Leaving || retune) FreeLocked(slot);     // one still fading goes on where the radio has not moved
         }
@@ -1313,6 +1338,7 @@ public sealed partial class Receiver : IReceiver
         slot.Channel.SetOffset(slot.OffsetHz);
         slot.ResetSquelch();
         slot.ResetDigital();
+        slot.Sound.Clear();
         // In Multi Monitor a slot has a seat only once it holds the channel: one that is only trying moves nobody.
         if (_multi) slot.Sound.Leave();
         _scan = ScanState.Stay;
@@ -1384,6 +1410,7 @@ public sealed partial class Receiver : IReceiver
         slot.Quiet = false;
         slot.Level = -140;
         slot.Sound.Leave();
+        slot.Sound.Clear();
         slot.DigitalVoice.ClearStatus();
     }
 
@@ -1577,84 +1604,144 @@ public sealed partial class Receiver : IReceiver
 
     public void Start()
     {
-        if (IsRunning) return;
-        _mixer.Shaper.Restart();
-        lock (_audioLock) _audio = _playAudio ? new AudioOut(ChannelReceiver.AudioRate, 2, _audioDevice) : null;
-        try
+        lock (_lifecycle)
         {
-            _queue = new SampleQueue((long)(_rate * QueueSeconds));
-            var slot = _slots[0];
-            double center = ScanPlan.SingleCenterFor(slot.FrequencyHz, _source.HdrBelowHz);
-            slot.OffsetHz = slot.FrequencyHz - center;
-            slot.Channel.SetOffset(slot.OffsetHz);
-            _flushUntilRetuned = false;
-            slot.ResetSquelch();
-            IdleSlots();
-            _source.Start(_rate, center);
+            if (_disposed) throw new ObjectDisposedException(nameof(Receiver));
+            if (IsRunning) return;
+            // A worker that outlived a timed-out stop still owns the slots and decoders. Wait for it, or
+            // refuse: a second worker over it could enter Process on the same decoders.
+            Thread? old;
+            lock (_workerLock) old = _thread;
+            if (old is not null)
+            {
+                if (old == Thread.CurrentThread || !JoinWorker(old, StartJoinMs))
+                    throw new InvalidOperationException("The previous receiver worker has not stopped.");
+                lock (_workerLock)
+                    if (ReferenceEquals(_thread, old)) _thread = null;
+            }
+            lock (_cfg) ApplyPendingStopCleanupLocked();
+            _mixer.Shaper.Restart();
+            lock (_audioLock) _audio = _playAudio ? new AudioOut(ChannelReceiver.AudioRate, 2, _audioDevice) : null;
+            try
+            {
+                _queue = new SampleQueue((long)(_rate * QueueSeconds));
+                var slot = _slots[0];
+                double center = ScanPlan.SingleCenterFor(slot.FrequencyHz, _source.HdrBelowHz);
+                slot.OffsetHz = slot.FrequencyHz - center;
+                slot.Channel.SetOffset(slot.OffsetHz);
+                _flushUntilRetuned = false;
+                slot.ResetSquelch();
+                IdleSlots();
+                _source.Start(_rate, center);
+            }
+            catch
+            {
+                lock (_audioLock)
+                {
+                    _audio?.Dispose();
+                    _audio = null;
+                }
+                throw;
+            }
+            IsRunning = true;
+            var queue = _queue;
+            var thread = new Thread(() => Run(queue)) { IsBackground = true, Name = "receiver DSP", Priority = ThreadPriority.AboveNormal };
+            lock (_workerLock) _thread = thread;
+            try { thread.Start(); }
+            catch
+            {
+                lock (_workerLock)
+                    if (ReferenceEquals(_thread, thread)) _thread = null;
+                IsRunning = false;
+                throw;
+            }
+            if (_source.HdrBelowHz > 0) PlaceAgain();       // known only now, the first time
         }
-        catch
+    }
+
+    public void Stop()
+    {
+        lock (_lifecycle)
         {
+            if (!IsRunning) return;
+            IsRunning = false;
+            _mixer.Shaper.Restart();
+            _source.Stop();
+            _queue?.Blocks.CompleteAdding();
+            Thread? worker;
+            lock (_workerLock) worker = _thread;
+            if (worker is not null && worker != Thread.CurrentThread) JoinWorker(worker, StopJoinMs);
+            // The worker reference stays until Run has actually exited: a timed-out join does not mean it has.
             lock (_audioLock)
             {
                 _audio?.Dispose();
                 _audio = null;
             }
-            throw;
+            // Back on one channel, as after StopScan. The DSP thread has ended, or is stuck in a radio that does
+            // not answer and may hold the lock: then do not touch its state; the next lock holder finishes it.
+            if (Monitor.TryEnter(_cfg, StopLockMs))
+            {
+                try
+                {
+                    _stopCleanupPending = false;
+                    FinishStopLocked();
+                }
+                finally { Monitor.Exit(_cfg); }
+            }
+            else
+            {
+                // No state under _cfg is changed outside it. A background waiter, the next Process block,
+                // Run's finally, Start or Dispose completes the reset once the lock is available.
+                _stopCleanupPending = true;
+                DeferStopCleanup();
+            }
         }
-        IsRunning = true;
-        var queue = _queue;
-        _thread = new Thread(() => Run(queue)) { IsBackground = true, Name = "receiver DSP", Priority = ThreadPriority.AboveNormal };
-        _thread.Start();
-        if (_source.HdrBelowHz > 0) PlaceAgain();       // known only now, the first time
     }
 
-    public void Stop()
+    private static bool JoinWorker(Thread thread, int milliseconds)
     {
-        if (!IsRunning) return;
-        IsRunning = false;
-        _mixer.Shaper.Restart();
+        try { return thread.Join(milliseconds); }
+        catch (ThreadStateException) { return false; }      // never started: do not assume it is gone
+    }
+
+    // A stop that timed out on _cfg must not block the caller (the DSP thread may be stuck in the radio). Wait
+    // for the lock on a background thread so the decoder/trunk/slot state is still restored once it is free.
+    private void DeferStopCleanup()
+    {
+        new Thread(() =>
+        {
+            lock (_cfg) ApplyPendingStopCleanupLocked();
+        }) { IsBackground = true, Name = "receiver stop cleanup" }.Start();
+    }
+
+    // The end of a stop: everything the DSP thread or a scan held, back to one plain channel. Caller holds _cfg.
+    private void FinishStopLocked()
+    {
         _scan = ScanState.Off;
-        _source.Stop();
-        _queue?.Blocks.CompleteAdding();
-        if (Thread.CurrentThread != _thread) _thread?.Join(1000);
-        _thread = null;
-        lock (_audioLock)
-        {
-            _audio?.Dispose();
-            _audio = null;
-        }
-        // Back on one channel, as after StopScan. The DSP thread has ended, or is stuck in a radio that does
-        // not answer and may hold the lock: then the slots are left as they are rather than waited for.
-        if (Monitor.TryEnter(_cfg, 200))
-        {
-            try
-            {
-                EndHitsLocked();
-                EndTrunkLocked();
-                OneChannelLocked(fade: false);
-            }
-            finally { Monitor.Exit(_cfg); }
-        }
-        else
-        {
-            _trunk = null;
-            foreach (var s in _slots)
-            {
-                s.DigitalVoice.DigitalOnly = false;
-                s.DigitalVoice.P25Only = false;
-            }
-            IdleSlots();
-        }
+        EndHitsLocked();
+        EndTrunkLocked();
+        OneChannelLocked(fade: false);
         foreach (var s in _slots)
         {
+            OrdinaryLocked(s);
+            s.ResetDigital();
+            s.Sound.Clear();
             s.SquelchOpen = s.CarrierOpen = false;
             s.DigitalVoice.ClearStatus();
         }
         Volatile.Write(ref _level, -140);
     }
 
+    // A stop that could not take _cfg leaves its cleanup for the next holder of the lock.
+    private void ApplyPendingStopCleanupLocked()
+    {
+        if (!_stopCleanupPending) return;
+        _stopCleanupPending = false;
+        FinishStopLocked();
+    }
+
     // No slot is part of a scan, and only the first has a seat: the state a receiver that is not scanning is in.
-    // Without the lock, for when it cannot be had (Stop) and when no DSP thread is running (Start).
+    // Without the lock, for when no DSP thread is running (Start).
     private void IdleSlots()
     {
         var slots = _slots;
@@ -1662,6 +1749,7 @@ public sealed partial class Receiver : IReceiver
         {
             slots[k].State = SlotState.Free;
             slots[k].Quiet = false;
+            slots[k].Sound.Clear();
             if (k > 0) slots[k].Sound.Leave();
         }
         TakeCentreLocked(slots[0]);
@@ -1670,21 +1758,54 @@ public sealed partial class Receiver : IReceiver
     // Stops, and gives back the decoders' memory. The receiver cannot be started again after this.
     public void Dispose()
     {
-        var thread = _thread;
-        _disposed = true;           // no more slots are made
-        Stop();
-        // The stream ends without the lock, which a DSP thread stuck in the radio may still hold (see Stop).
-        // A block that thread still gives the old feed only fills its queue.
-        _mixer.Feeds = [];
-        foreach (var f in Interlocked.Exchange(ref _feeds, [])) f.Dispose();
-        // The decoders belong to the DSP thread: free them only once it has ended. If it will not end
-        // (or this is that thread), they are left: a small leak, not a call into freed memory.
-        if (thread is not null && (thread == Thread.CurrentThread || !thread.Join(2000))) return;
-        lock (_cfg)
+        lock (_lifecycle)
         {
-            foreach (var s in _slots) s.Dispose();
-            _trunkChannel?.Dispose();
+            _disposed = true;           // no more slots are made, and Start refuses
+            Stop();
+            // The stream ends without the lock, which a DSP thread stuck in the radio may still hold (see Stop).
+            // A block that thread still gives the old feed only fills its queue.
+            _mixer.Feeds = [];
+            foreach (var f in Interlocked.Exchange(ref _feeds, [])) f.Dispose();
+            // The decoders belong to the DSP thread: free them only once it has ended. If it has not, its Run
+            // finally frees them when it does; a small leak until then, not a call into freed memory.
+            Thread? worker;
+            bool disposeHere = false;
+            lock (_workerLock)
+            {
+                _disposePending = true;
+                worker = _thread;
+                if (worker is null)
+                {
+                    _disposePending = false;
+                    disposeHere = true;
+                }
+            }
+            if (disposeHere)
+            {
+                lock (_cfg)
+                {
+                    ApplyPendingStopCleanupLocked();
+                    DisposeDecodersLocked();
+                }
+                return;
+            }
+            if (worker == Thread.CurrentThread) return;     // Run's finally frees them on this thread
+            if (!JoinWorker(worker!, DisposeJoinMs)) return; // the worker's finally frees them when it exits
+            lock (_cfg)
+            {
+                ApplyPendingStopCleanupLocked();
+                DisposeDecodersLocked();
+            }
         }
+    }
+
+    // Caller holds _cfg and the worker has ended: frees the native decoders once.
+    private void DisposeDecodersLocked()
+    {
+        if (_decodersDisposed) return;
+        _decodersDisposed = true;
+        foreach (var s in _slots) s.Dispose();
+        _trunkChannel?.Dispose();
     }
 
     // Blocks of samples thrown away because the DSP thread had fallen QueueSeconds behind (since the start).
@@ -1721,15 +1842,33 @@ public sealed partial class Receiver : IReceiver
 
     private void Run(SampleQueue queue)
     {
-        foreach (var block in queue.Blocks.GetConsumingEnumerable())
+        try
         {
-            queue.Taken(block);
-            long start = Stopwatch.GetTimestamp();
-            try { Process(block); }
-            finally { ArrayPool<float>.Shared.Return(block.Data); }
-            long took = Stopwatch.GetTimestamp() - start;
-            Interlocked.Add(ref _busyTicks, took);
-            if (took > Volatile.Read(ref _slowestTicks)) Volatile.Write(ref _slowestTicks, took);
+            foreach (var block in queue.Blocks.GetConsumingEnumerable())
+            {
+                queue.Taken(block);
+                long start = Stopwatch.GetTimestamp();
+                try { Process(block); }
+                finally { ArrayPool<float>.Shared.Return(block.Data); }
+                long took = Stopwatch.GetTimestamp() - start;
+                Interlocked.Add(ref _busyTicks, took);
+                if (took > Volatile.Read(ref _slowestTicks)) Volatile.Write(ref _slowestTicks, took);
+            }
+        }
+        finally
+        {
+            // A stop that timed out on _cfg is completed here once this worker can no longer enter Process;
+            // a dispose that timed out joining this thread is also left for here.
+            lock (_cfg) ApplyPendingStopCleanupLocked();
+            lock (_workerLock)
+            {
+                if (_disposePending)
+                {
+                    _disposePending = false;
+                    lock (_cfg) DisposeDecodersLocked();
+                }
+                if (ReferenceEquals(_thread, Thread.CurrentThread)) _thread = null;
+            }
         }
     }
 
@@ -1753,6 +1892,11 @@ public sealed partial class Receiver : IReceiver
         SlotSound[] sounds;
         lock (_cfg)
         {
+            var hook = ProcessHook;
+            hook?.Invoke();
+            ApplyPendingStopCleanupLocked();
+            // A stop has completed adding to the queue: drain the rest without touching the stopped state.
+            if (!IsRunning) return;
             var slots = _slots;
             // After a retune, blocks already queued are from the old frequency.
             if (block.Retuned)

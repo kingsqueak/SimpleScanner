@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
 using System.Text.Json;
+using System.Text;
 using SimpleScanner.Dsp;
 
 namespace SimpleScanner;
@@ -263,25 +264,103 @@ public sealed class Settings
 
     private static string FilePath => Path.Combine(AppFiles.Folder, "settings.json");
     private string _path = FilePath;
+    private bool _saveBlocked;
+
+    /// <summary>The settings file could not be read when this copy was loaded; its contents were preserved (see the message).</summary>
+    public string? LoadError { get; private set; }
+    /// <summary>Why the last <see cref="Save"/> failed, or null when it succeeded.</summary>
+    public string? LastSaveError { get; private set; }
+    public bool LoadFailed => LoadError is not null;
 
     /// <param name="path">The file, when it is not the usual one (for trying things on a copy).</param>
     public static Settings Load(string? path = null)
     {
-        Settings s;
-        try { s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path ?? FilePath)) ?? new(); }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { s = new(); }
-        s._path = path ?? FilePath;
+        string file = path ?? FilePath;
+        Settings? s = null;
+        string? error = null;
+        string? preserved = null;
+        bool blocked = false;
+        if (File.Exists(file))
+        {
+            try
+            {
+                s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(file));
+                if (s is null) throw new JsonException("The file holds no settings.");
+            }
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException or NotSupportedException)
+            {
+                error = e.Message;
+                s = new();
+                string folder = Path.GetDirectoryName(Path.GetFullPath(file)) ?? ".";
+                preserved = Path.Combine(folder, Path.GetFileName(file) + $".corrupt-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
+                try { File.Move(file, preserved); }
+                catch (Exception move) when (move is IOException or UnauthorizedAccessException)
+                {
+                    // Could not move it aside: keep a copy instead if that is possible; if neither
+                    // works, refuse to overwrite the unreadable file with defaults.
+                    try { File.Copy(file, preserved, overwrite: false); }
+                    catch (Exception copy) when (copy is IOException or UnauthorizedAccessException)
+                    {
+                        preserved = null;
+                        blocked = true;
+                    }
+                }
+            }
+        }
+        s ??= new();
+        s._path = file;
+        s._saveBlocked = blocked;
+        if (error is not null)
+            s.LoadError = preserved is null
+                ? $"The settings file could not be read ({error}) and could not be preserved, so it will not be overwritten."
+                : $"The settings file could not be read ({error}). Its contents were kept as {Path.GetFileName(preserved)}; the defaults are being used.";
         s.Lift();
         return s;
     }
 
-    public void Save()
+    /// <summary>
+    /// Write the settings to a temp file in the same folder, flush it to disk, then replace the
+    /// settings file atomically, keeping the previous file as settings.json.bak.
+    /// </summary>
+    /// <returns>True when the settings were written.</returns>
+    public bool Save()
     {
+        LastSaveError = null;
+        if (_saveBlocked)
+        {
+            LastSaveError = "The unreadable settings file could not be preserved, so it is not being overwritten.";
+            return false;
+        }
+        string? temp = null;
         try
         {
-            if (Path.GetDirectoryName(_path) is { Length: > 0 } folder) Directory.CreateDirectory(folder);
-            File.WriteAllText(_path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            string full = Path.GetFullPath(_path);
+            string folder = Path.GetDirectoryName(full) ?? ".";
+            Directory.CreateDirectory(folder);
+            temp = Path.Combine(folder, Path.GetFileName(full) + $".{Guid.NewGuid():N}.tmp");
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(flushToDisk: true);
+            }
+            if (File.Exists(full))
+                File.Replace(temp, full, full + ".bak", ignoreMetadataErrors: true);
+            else
+                File.Move(temp, full);
+            temp = null;
+            return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
+        {
+            LastSaveError = e.Message;
+            return false;
+        }
+        finally
+        {
+            if (temp is not null)
+                try { File.Delete(temp); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
     }
 }

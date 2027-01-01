@@ -271,10 +271,10 @@ public sealed class ChannelReceiver
             _pilot!.Process(_disc.AsSpan(0, w), _sub);
             count = _wfmAudio!.Process(_disc.AsSpan(0, w), audio);
             _wfmDiff!.Process(_sub.AsSpan(0, w), right);
+            var l = audio[..count];
+            var r = right[..count];
             if (Stereo)
             {
-                var l = audio[..count];
-                var r = right[..count];
                 for (int i = 0; i < count; i++)
                 {
                     float sum = l[i], diff = r[i];
@@ -292,6 +292,17 @@ public sealed class ChannelReceiver
                 }
                 return count;
             }
+            // Mono: advance the right-channel filters on the same mono signal so a later stereo lock starts
+            // from current filter memory rather than what was left from the last stereo block (or from zero).
+            l.CopyTo(r);
+            _highPassRight!.Process(r);
+            _deemphRight!.Process(r);
+            foreach (var f in _highPass) f.Process(l);
+            _deemph!.Process(l);
+            for (int i = 0; i < count; i++)
+                l[i] = Math.Clamp(l[i] * _audioGain, -1f, 1f);
+            l.CopyTo(r);
+            return count;
         }
         else
         {

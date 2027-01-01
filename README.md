@@ -60,7 +60,10 @@ talkgroups and the recent calls with what became of each.
 - Listening from another device: a built-in stream server (off until switched on) serves each
   radio's sound as joint stereo MP3 on your network, with a responsive desktop and phone web
   interface featuring 4-slot Multi Monitor LCD displays, separate per-receiver Last Heard pages,
-  per-receiver scan frequency/group/parameter controls, and stream titles for players such as VLC
+  per-receiver scan frequency/group/parameter controls, and stream titles for players such as VLC.
+  Without a password the browser checks keep other web sites out (Host/Origin and a per-run token),
+  but anyone on your network can still open the page and control the scanner; set a password on a
+  shared network.
 - Feeds to a server: send any radio to an Icecast server or to your Broadcastify feed (Broadcastify's
   16 kbps format fixed for you), with titles, reconnecting by itself
 - RTL-SDR dongles, alone or beside an RSP, from 0.8.0 (see "RTL-SDR dongles" below)

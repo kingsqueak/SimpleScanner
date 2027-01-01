@@ -63,6 +63,9 @@ public static class BandPlan
         new(1240e6, 1300e6, "23 cm amateur", Mode.Nfm, NfmWide, 25000),
     ];
 
+    /// <summary>The lowest and highest frequencies the receiver covers, in hertz.</summary>
+    public const double MinFrequencyHz = 100_000, MaxFrequencyHz = 2_000_000_000;
+
     public static Band Find(double hz)
     {
         foreach (var b in Bands)
@@ -73,4 +76,13 @@ public static class BandPlan
     /// <summary>True when any part of a channel this wide at this frequency is in a blocked band.</summary>
     public static bool IsBlocked(double hz, double bandwidthHz = 0) =>
         Find(hz - bandwidthHz / 2).Blocked || Find(hz + bandwidthHz / 2).Blocked || Find(hz).Blocked;
+
+    /// <summary>
+    /// True for a frequency value an import may store: finite, in the receiver's 0.1–2000 MHz range,
+    /// with a finite non-negative bandwidth, and not in a blocked band.
+    /// </summary>
+    public static bool IsUsableFrequency(double hz, double bandwidthHz = 0) =>
+        double.IsFinite(hz) && hz is >= MinFrequencyHz and <= MaxFrequencyHz
+        && double.IsFinite(bandwidthHz) && bandwidthHz >= 0
+        && !IsBlocked(hz, bandwidthHz);
 }

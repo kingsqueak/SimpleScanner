@@ -238,12 +238,27 @@ public class StreamTests
         public readonly StreamRadio Radio;
         public readonly HttpClient Http;
 
+        public string Token => Server.Token;
+
         public Served(string? password = null)
         {
             Server = new StreamServer(0, password, IPAddress.Loopback);
             Radio = new StreamRadio(1, "RSPdx", (int _, ref long _) => Mp3.TryDequeue(out var b) ? b : null) { Kbps = 16 };
             Server.Radios = [Radio];
             Http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{Server.Port}/"), Timeout = TimeSpan.FromSeconds(5) };
+        }
+
+        // A mutation from the page: the two headers it sends (with its per-run token) and its own Origin.
+        public HttpRequestMessage Post(string path, string body = "{}")
+        {
+            var m = new HttpRequestMessage(HttpMethod.Post, path)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            m.Headers.Add(StreamServer.ControlHeader, "1");
+            m.Headers.Add(StreamServer.TokenHeader, Server.Token);
+            m.Headers.Add("Origin", $"http://127.0.0.1:{Server.Port}");
+            return m;
         }
 
         public void Dispose()
@@ -276,23 +291,34 @@ public class StreamTests
     public async Task TheButtonsNeedThePagesOwnHeaderAndAskTheWindow()
     {
         using var s = new Served("s3cret");
-        var asked = new List<(int, string)>();
+        var asked = new List<(int, string, bool?)>();
         string? answer = null;
-        s.Server.Control = (n, action) => { asked.Add((n, action)); return Task.FromResult(answer); };
+        s.Server.Control = (n, action, on) => { asked.Add((n, action, on)); return Task.FromResult(answer); };
         var auth = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes("me:s3cret")));
-        HttpRequestMessage Post(string path, bool mark = true, bool password = true)
+        HttpRequestMessage Post(string path, bool mark = true, bool token = true, bool password = true, string body = "{}")
         {
-            var m = new HttpRequestMessage(HttpMethod.Post, path);
+            var m = new HttpRequestMessage(HttpMethod.Post, path)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
             if (mark) m.Headers.Add(StreamServer.ControlHeader, "1");
+            if (token) m.Headers.Add(StreamServer.TokenHeader, s.Server.Token);
             if (password) m.Headers.Authorization = auth;
             return m;
         }
 
-        // Without the password, or from somewhere other than the page (no header): nothing is done.
+        // Without the password, or from somewhere other than the page (no header or token): nothing is done.
         Assert.Equal(HttpStatusCode.Unauthorized, (await s.Http.SendAsync(Post("/radio1/skip", password: false))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(Post("/radio1/skip", mark: false))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(Post("/radio1/skip", token: false))).StatusCode);
+        var wrongToken = Post("/radio1/skip");
+        wrongToken.Headers.Remove(StreamServer.TokenHeader);
+        wrongToken.Headers.Add(StreamServer.TokenHeader, "not-the-token");
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(wrongToken)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await s.Http.SendAsync(Post("/radio1/trunk"))).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await s.Http.SendAsync(Post("/radio9/scan"))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await s.Http.SendAsync(Post("/radio9/scan", body: "{\"on\":true}"))).StatusCode);
+        // A scan is an explicit desired state, not a toggle.
+        Assert.Equal(HttpStatusCode.BadRequest, (await s.Http.SendAsync(Post("/radio1/scan"))).StatusCode);
         Assert.Empty(asked);
 
         var done = await s.Http.SendAsync(Post("/radio1/skip"));
@@ -300,12 +326,16 @@ public class StreamTests
         using (var j = JsonDocument.Parse(await done.Content.ReadAsStringAsync()))
             Assert.True(j.RootElement.GetProperty("ok").GetBoolean());
         answer = "The radio is off";
-        using (var j = JsonDocument.Parse(await (await s.Http.SendAsync(Post("/radio1/scan"))).Content.ReadAsStringAsync()))
+        using (var j = JsonDocument.Parse(await (await s.Http.SendAsync(Post("/radio1/scan", body: "{\"on\":true}"))).Content.ReadAsStringAsync()))
         {
             Assert.False(j.RootElement.GetProperty("ok").GetBoolean());
             Assert.Equal("The radio is off", j.RootElement.GetProperty("message").GetString());
         }
-        Assert.Equal([(1, "skip"), (1, "scan")], asked);
+        Assert.Equal(2, asked.Count);
+        Assert.Equal((1, "skip"), (asked[0].Item1, asked[0].Item2));
+        Assert.Null(asked[0].Item3);
+        Assert.Equal((1, "scan"), (asked[1].Item1, asked[1].Item2));
+        Assert.True(asked[1].Item3);
 
         // What the buttons can do is in the status.
         s.Radio.ShowControls(scanning: true, canSkip: true, canAvoid: false);
@@ -314,8 +344,163 @@ public class StreamTests
         using var status = JsonDocument.Parse(await (await s.Http.SendAsync(get)).Content.ReadAsStringAsync());
         var r = status.RootElement.GetProperty("radios")[0];
         Assert.True(r.GetProperty("scanning").GetBoolean());
-        Assert.True(r.GetProperty("canSkip").GetBoolean());
-        Assert.False(r.GetProperty("canAvoid").GetBoolean());
+            Assert.True(r.GetProperty("canSkip").GetBoolean());
+            Assert.False(r.GetProperty("canAvoid").GetBoolean());
+    }
+
+    [Fact]
+    public async Task HostOriginAndThePageTokenRefuseRebindingAndForeignPages()
+    {
+        using var s = new Served();
+        int asked = 0;
+        s.Server.Control = (n, action, on) => { asked++; return Task.FromResult<string?>(null); };
+
+        // The page carries the per-run token that the buttons send.
+        string page = await s.Http.GetStringAsync("/");
+        Assert.Contains("name=\"ss-token\"", page);
+        Assert.Contains(s.Server.Token, page);
+
+        // A DNS-rebinding Host name is refused for reads and mutations alike.
+        var get = new HttpRequestMessage(HttpMethod.Get, "/status");
+        get.Headers.Host = "rebind.example";
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(get)).StatusCode);
+        var post = s.Post("/radio1/skip");
+        post.Headers.Host = "rebind.example";
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(post)).StatusCode);
+        Assert.Equal(0, asked);
+
+        // The scanner's own names and addresses still work.
+        var local = new HttpRequestMessage(HttpMethod.Get, "/status");
+        local.Headers.Host = $"localhost:{s.Server.Port}";
+        Assert.Equal(HttpStatusCode.OK, (await s.Http.SendAsync(local)).StatusCode);
+
+        // Without the token, or with another origin, or a cross-site fetch, a mutation is refused.
+        var badToken = s.Post("/radio1/skip");
+        badToken.Headers.Remove(StreamServer.TokenHeader);
+        badToken.Headers.Add(StreamServer.TokenHeader, "not-the-token");
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(badToken)).StatusCode);
+        var foreign = s.Post("/radio1/skip");
+        foreign.Headers.Remove("Origin");
+        foreign.Headers.Add("Origin", "http://evil.example");
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(foreign)).StatusCode);
+        var wrongPort = s.Post("/radio1/skip");
+        wrongPort.Headers.Remove("Origin");
+        wrongPort.Headers.Add("Origin", $"http://127.0.0.1:{(s.Server.Port % 65535) + 1}");
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(wrongPort)).StatusCode);
+        var crossSite = s.Post("/radio1/skip");
+        crossSite.Headers.Add("Sec-Fetch-Site", "cross-site");
+        Assert.Equal(HttpStatusCode.Forbidden, (await s.Http.SendAsync(crossSite)).StatusCode);
+        Assert.Equal(0, asked);
+
+        // The page's own request (local Host and Origin, same-site, token) works.
+        Assert.Equal(HttpStatusCode.OK, (await s.Http.SendAsync(s.Post("/radio1/skip"))).StatusCode);
+        Assert.Equal(1, asked);
+    }
+
+    [Fact]
+    public async Task ASlowActionIsAcceptedAndContinuesInsteadOfFailing()
+    {
+        using var s = new Served();
+        s.Server.WaitTimeout = TimeSpan.FromMilliseconds(100);
+        var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        s.Server.Api = async (method, path, body) =>
+        {
+            await Task.Delay(400);
+            finished.TrySetResult(true);
+            return (200, JsonSerializer.SerializeToUtf8Bytes(new { ok = true }));
+        };
+        var res = await s.Http.SendAsync(s.Post("/api/radio/1/action", "{\"action\":\"scan\",\"on\":true}"));
+        Assert.Equal(HttpStatusCode.Accepted, res.StatusCode);
+        using (var j = JsonDocument.Parse(await res.Content.ReadAsStringAsync()))
+        {
+            Assert.True(j.RootElement.GetProperty("ok").GetBoolean());
+            Assert.True(j.RootElement.GetProperty("pending").GetBoolean());
+        }
+        Assert.Same(finished.Task, await Task.WhenAny(finished.Task, Task.Delay(3000)));
+        Assert.True(await finished.Task);
+    }
+
+    [Fact]
+    public async Task ADesiredStateActionIsIdempotentAndATimedOutRetryCannotDoubleToggle()
+    {
+        var (path, db) = Files();
+        try
+        {
+            var settings = Settings.Load(path);
+            settings.StreamPort = FreePort();
+            settings.Entry("A").Groups = ["NH"];
+            var store = new MemoryStore(db);
+            store.Channels.Add(new MemoryChannel { Name = "Fire 1", FrequencyHz = 154.25e6, Groups = ["NH"], Scan = true });
+            store.Save();
+            using var rx = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
+            var main = new MainViewModel(settings, [rx], store, streamLogins: new MemoryLogins());
+            await main.StartAll();
+            main.StreamServerOn = true;
+            Assert.False(main.StreamTrouble, main.StreamStatusText);
+            var radio = main.RadioList[0];
+            Assert.True(radio.IsOn);
+            var server = (StreamServer)typeof(MainViewModel).GetField("_server", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(main)!;
+            var api = main.StreamApiAsync;
+            int calls = 0;
+            server.WaitTimeout = TimeSpan.FromMilliseconds(100);
+            server.Api = async (method, p, body) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1 && method == "POST")
+                    await Task.Delay(400);      // the first action is slow enough to time out at the server
+                return await api(method, p, body);
+            };
+
+            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{main.StreamServerPort}/"), Timeout = TimeSpan.FromSeconds(10) };
+            HttpRequestMessage Post(string body)
+            {
+                var m = new HttpRequestMessage(HttpMethod.Post, "/api/radio/1/action")
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json"),
+                };
+                m.Headers.Add(StreamServer.ControlHeader, "1");
+                m.Headers.Add(StreamServer.TokenHeader, server.Token);
+                m.Headers.Add("Origin", $"http://127.0.0.1:{server.Port}");
+                return m;
+            }
+
+            // The first scan-on times out at the server: accepted and still running, not an error.
+            var first = await http.SendAsync(Post("{\"action\":\"scan\",\"on\":true}"));
+            Assert.Equal(HttpStatusCode.Accepted, first.StatusCode);
+            using (var j = JsonDocument.Parse(await first.Content.ReadAsStringAsync()))
+                Assert.True(j.RootElement.GetProperty("pending").GetBoolean());
+            Assert.True(Wait(() => radio.IsScanning, 3));
+
+            // Retrying the same desired state after the timeout must not toggle scan back off.
+            var retry = await http.SendAsync(Post("{\"action\":\"scan\",\"on\":true}"));
+            Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+            using (var j = JsonDocument.Parse(await retry.Content.ReadAsStringAsync()))
+                Assert.True(j.RootElement.GetProperty("ok").GetBoolean());
+            Assert.True(radio.IsScanning);
+            Assert.True(rx.Scanning);
+
+            // Explicit off is idempotent too.
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Post("{\"action\":\"scan\",\"on\":false}"))).StatusCode);
+            Assert.False(radio.IsScanning);
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Post("{\"action\":\"scan\",\"on\":false}"))).StatusCode);
+            Assert.False(radio.IsScanning);
+
+            // Multi and power are desired states, not toggles; the old toggle shape is refused.
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Post("{\"action\":\"multi\",\"on\":true}"))).StatusCode);
+            Assert.True(radio.MultiMonitor);
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Post("{\"action\":\"multi\",\"on\":true}"))).StatusCode);
+            Assert.True(radio.MultiMonitor);
+            Assert.Equal(HttpStatusCode.BadRequest, (await http.SendAsync(Post("{\"action\":\"multi\"}"))).StatusCode);
+            Assert.True(radio.MultiMonitor);
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Post("{\"action\":\"power\",\"on\":true}"))).StatusCode);
+            Assert.True(radio.IsOn);
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Post("{\"action\":\"power\",\"on\":false}"))).StatusCode);
+            Assert.False(radio.IsOn);
+            Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(Post("{\"action\":\"power\",\"on\":false}"))).StatusCode);
+            Assert.False(radio.IsOn);
+
+            main.Shutdown();
+        }
+        finally { Remove(path, db); }
     }
 
     [Fact]
@@ -348,7 +533,7 @@ public class StreamTests
         client.Connect(IPAddress.Loopback, s.Server.Port);
         client.ReceiveTimeout = 5000;
         var net = client.GetStream();
-        net.Write(Encoding.ASCII.GetBytes("GET /radio1 HTTP/1.1\r\nHost: x\r\nIcy-MetaData: 1\r\n\r\n"));
+        net.Write(Encoding.ASCII.GetBytes($"GET /radio1 HTTP/1.1\r\nHost: 127.0.0.1:{s.Server.Port}\r\nIcy-MetaData: 1\r\n\r\n"));
         var head = new List<byte>();
         while (!Encoding.Latin1.GetString(head.ToArray()).EndsWith("\r\n\r\n")) head.Add((byte)net.ReadByte());
         string headers = Encoding.Latin1.GetString(head.ToArray());
@@ -529,6 +714,89 @@ public class StreamTests
     }
 
     [Fact]
+    public void APasswordTypedWhileTheServerIsOffIsKeptThoughTheServerStaysOff()
+    {
+        var (path, db) = Files();
+        try
+        {
+            var settings = Settings.Load(path);
+            settings.StreamPort = FreePort();
+            var logins = new MemoryLogins();
+            using var rx = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
+            var main = new MainViewModel(settings, [rx], new MemoryStore(db), streamLogins: logins);
+            var restart = typeof(MainViewModel).GetMethod("RestartStreams", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+            main.StreamPassword = "typed while off";
+            restart.Invoke(main, null);
+            Assert.Equal("typed while off", logins.Read(RrLogins.StreamUser));
+            Assert.True(settings.StreamPasswordSet);
+            Assert.Null(main.StreamServerPort);
+            Assert.Empty(rx.StreamRates);
+            Assert.False(main.StreamTrouble, main.StreamStatusText);
+
+            // Emptying it while off forgets it and clears the "one is kept" state.
+            main.StreamPassword = "";
+            restart.Invoke(main, null);
+            Assert.Null(logins.Read(RrLogins.StreamUser));
+            Assert.False(settings.StreamPasswordSet);
+            Assert.Null(main.StreamServerPort);
+            main.Shutdown();
+        }
+        finally { Remove(path, db); }
+    }
+
+    [Fact]
+    public void APasswordTypedInTheLastMomentIsKeptOnShutdownAndSurvivesRestart()
+    {
+        var (path, db) = Files();
+        try
+        {
+            var settings = Settings.Load(path);
+            settings.StreamPort = FreePort();
+            var logins = new MemoryLogins();
+            using (var rx = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6))
+            {
+                var main = new MainViewModel(settings, [rx], new MemoryStore(db), streamLogins: logins);
+                main.StreamPassword = "last moment";
+                main.Shutdown();        // before the 1.5 s settle: closing must still keep it
+            }
+            Assert.Equal("last moment", logins.Read(RrLogins.StreamUser));
+            var next = Settings.Load(path);
+            Assert.True(next.StreamPasswordSet);
+            using var rx2 = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
+            var again = new MainViewModel(next, [rx2], new MemoryStore(db), streamLogins: logins);
+            Assert.Null(again.StreamServerPort);
+            again.StreamServerOn = true;
+            Assert.Equal("last moment", again.StreamPassword);
+            Assert.NotNull(again.StreamServerPort);
+            Assert.Contains("with a password", again.StreamStatusText);
+            Assert.False(again.StreamTrouble, again.StreamStatusText);
+            again.Shutdown();
+        }
+        finally { Remove(path, db); }
+    }
+
+    [Fact]
+    public void AnUnreadablePasswordIsStillNotForgottenOnShutdown()
+    {
+        var (path, db) = Files();
+        try
+        {
+            var settings = Settings.Load(path);
+            settings.StreamPort = FreePort();
+            settings.StreamServerOn = true;
+            settings.StreamPasswordSet = true;
+            using var rx = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
+            var main = new MainViewModel(settings, [rx], new MemoryStore(db), streamLogins: new BrokenLogins());
+            Assert.Null(main.StreamServerPort);
+            Assert.True(main.StreamTrouble);
+            main.Shutdown();
+            Assert.True(Settings.Load(path).StreamPasswordSet);
+        }
+        finally { Remove(path, db); }
+    }
+
+    [Fact]
     public void ABadPortStopsTheEncodersToo()
     {
         var (path, db) = Files();
@@ -579,7 +847,7 @@ public class StreamTests
             using var next = new TcpClient();
             next.Connect(IPAddress.Loopback, server.Port);
             var net = next.GetStream();
-            net.Write("GET /status HTTP/1.1\r\n\r\n"u8);
+            net.Write(Encoding.ASCII.GetBytes($"GET /status HTTP/1.1\r\nHost: 127.0.0.1:{server.Port}\r\n\r\n"));
             next.ReceiveTimeout = 3000;
             var buffer = new byte[64];
             int n = net.Read(buffer);
@@ -759,6 +1027,34 @@ public class StreamTests
     }
 
     [Fact]
+    public async Task TheManifestDeclaresTheActualIconSizeAndItsPathsAreServed()
+    {
+        using var s = new Served();
+        using var doc = JsonDocument.Parse(await s.Http.GetStringAsync("/manifest.json"));
+        var root = doc.RootElement;
+        string start = root.GetProperty("start_url").GetString()!;
+        Assert.Equal(HttpStatusCode.OK, (await s.Http.GetAsync(start)).StatusCode);
+
+        var icons = root.GetProperty("icons");
+        Assert.True(icons.GetArrayLength() > 0);
+        foreach (var icon in icons.EnumerateArray())
+        {
+            string src = icon.GetProperty("src").GetString()!;
+            Assert.StartsWith("/", src);
+            var res = await s.Http.GetAsync(src);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Equal("image/png", res.Content.Headers.ContentType!.MediaType);
+            byte[] png = await res.Content.ReadAsByteArrayAsync();
+            Assert.True(png.Length >= 24);
+            Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, png[..8]);
+            int width = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+            int height = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
+            Assert.Equal($"{width}x{height}", icon.GetProperty("sizes").GetString());
+            Assert.Equal("image/png", icon.GetProperty("type").GetString());
+        }
+    }
+
+    [Fact]
     public async Task WebApiEditsTargetRadioWithoutChangingOtherRadioOrDesktopSelection()
     {
         var (path, db) = Files();
@@ -792,6 +1088,7 @@ public class StreamTests
                 Content = new StringContent("{\"place\":1542500,\"scan\":false}", Encoding.UTF8, "application/json"),
             };
             req.Headers.Add(StreamServer.ControlHeader, "1");
+            req.Headers.Add(StreamServer.TokenHeader, server.Token);
             var res = await http.SendAsync(req);
             Assert.Equal(HttpStatusCode.OK, res.StatusCode);
             using (var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync()))
@@ -812,9 +1109,10 @@ public class StreamTests
             // Toggle Multi Monitor and update squelch via API on Radio 1.
             var multiReq = new HttpRequestMessage(HttpMethod.Post, "/api/radio/1/action")
             {
-                Content = new StringContent("{\"action\":\"multi\"}", Encoding.UTF8, "application/json"),
+                Content = new StringContent("{\"action\":\"multi\",\"on\":true}", Encoding.UTF8, "application/json"),
             };
             multiReq.Headers.Add(StreamServer.ControlHeader, "1");
+            multiReq.Headers.Add(StreamServer.TokenHeader, server.Token);
             Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(multiReq)).StatusCode);
             Assert.True(main.RadioList[0].MultiMonitor);
 
@@ -823,6 +1121,7 @@ public class StreamTests
                 Content = new StringContent("{\"squelchDb\":-88,\"autoSquelch\":true}", Encoding.UTF8, "application/json"),
             };
             paramsReq.Headers.Add(StreamServer.ControlHeader, "1");
+            paramsReq.Headers.Add(StreamServer.TokenHeader, server.Token);
             Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(paramsReq)).StatusCode);
             Assert.Equal(-88, main.RadioList[0].SquelchDb);
             Assert.True(main.RadioList[0].AutoSquelch);
@@ -833,6 +1132,7 @@ public class StreamTests
                 Content = new StringContent("{\"all\":false}", Encoding.UTF8, "application/json"),
             };
             grpReq.Headers.Add(StreamServer.ControlHeader, "1");
+            grpReq.Headers.Add(StreamServer.TokenHeader, server.Token);
             Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(grpReq)).StatusCode);
             using (var scanDoc = JsonDocument.Parse(await http.GetStringAsync("/api/radio/2/scan")))
                 Assert.Equal(0, scanDoc.RootElement.GetProperty("frequencies").GetArrayLength());

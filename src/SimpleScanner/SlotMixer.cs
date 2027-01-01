@@ -9,21 +9,22 @@ namespace SimpleScanner;
 /// One slot's sound on its way to the speakers: its seat, whether it holds a channel, its fade, where
 /// it is between the speakers now, and the few samples kept from one block to the next.
 ///
-/// <see cref="Take"/> and <see cref="Leave"/> may be called from any thread under the receiver's
-/// configuration lock. <see cref="Give"/> is called on the DSP thread under that lock and notes what
-/// they have set, so that the mixer, which works outside the lock, reads only what the DSP thread wrote.
+/// <see cref="Take"/>, <see cref="Leave"/> and <see cref="Clear"/> may be called from any thread under the
+/// receiver's configuration lock (or while no DSP worker runs). <see cref="Give"/> is called on the DSP
+/// thread under that lock and notes what they have set, so that the mixer, which works outside the lock,
+/// reads only what the DSP thread wrote.
 /// </summary>
 internal sealed class SlotSound
 {
     private const float FadeStep = 1f / 240;    // a few milliseconds from silence to full volume
 
     // Set under the receiver's lock.
-    private int _seat, _takes;
+    private int _seat, _takes, _clears;
     private bool _holding;
 
     // As they were when the block was given, and the mixer's own: on the DSP thread only.
     private float[] _left = [], _right = [];
-    private int _mixSeat, _mixTakes, _seenTakes;
+    private int _mixSeat, _mixTakes, _seenTakes, _appliedClears;
     private bool _mixHolding;
 
     /// <summary>The seat it was last given: 0 to 3, see <see cref="SlotMixer.SeatPosition"/>.</summary>
@@ -51,12 +52,32 @@ internal sealed class SlotSound
     public void Leave() => _holding = false;
 
     /// <summary>
+    /// Throw away what was left queued and reset the fade before the slot is next given a block. May be called
+    /// under the receiver's lock (or while no worker runs); the DSP thread applies it before the next sample is
+    /// queued or mixed.
+    /// </summary>
+    public void Clear() => Interlocked.Increment(ref _clears);
+
+    private void ApplyClears()
+    {
+        int clears = Volatile.Read(ref _clears);
+        if (clears == _appliedClears) return;
+        _appliedClears = clears;
+        Pending = 0;
+        InStep = false;
+        Gain = 0;
+        Open = false;
+        Position = 0;
+    }
+
+    /// <summary>
     /// One block of the slot's audio, and whether its squelch is open. To be called for every block the
     /// slot's channel was worked on, with no samples if the block gave none: a slot that is not given a
     /// block is out of the mix, and what was left of its sound is thrown away.
     /// </summary>
     public void Give(ReadOnlySpan<float> left, ReadOnlySpan<float> right, bool open)
     {
+        ApplyClears();
         int count = Math.Min(left.Length, right.Length);
         if (_left.Length < Pending + count)
         {
@@ -85,9 +106,11 @@ internal sealed class SlotSound
     /// <summary>It was not given this block: it is out of the mix.</summary>
     internal void Drop()
     {
+        ApplyClears();
         Pending = 0;
         InStep = false;
         Gain = 0;
+        Open = false;
     }
 
     /// <summary>
@@ -97,6 +120,7 @@ internal sealed class SlotSound
     /// </summary>
     internal void MixInto(Span<float> frames, int n, bool add, float target, double place)
     {
+        ApplyClears();
         int m = Math.Min(Pending, n);
         // A slot that has just taken a channel starts where it belongs. (If it can still be heard from
         // its last one, it glides there like any other.)

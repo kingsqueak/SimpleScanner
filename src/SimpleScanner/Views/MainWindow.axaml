@@ -1142,6 +1142,11 @@
       <!-- SETTINGS: for the whole app -->
       <TabItem Header="Settings">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="8">
+            <TextBlock Text="{Binding SettingsError}" Foreground="{DynamicResource WarnText}" FontSize="12" TextWrapping="Wrap"
+                       IsVisible="{Binding SettingsError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Text="{Binding StoreError}" Foreground="{DynamicResource WarnText}" FontSize="12" TextWrapping="Wrap"
+                       IsVisible="{Binding StoreError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           <!-- Two cards side by side, or one under the other in a narrow window -->
           <c:CardColumns Margin="0,10,0,0" MinColumnWidth="420">
             <Border Classes="card" VerticalAlignment="Top">
@@ -1309,6 +1314,7 @@
               </StackPanel>
             </Border>
           </c:CardColumns>
+          </StackPanel>
         </ScrollViewer>
       </TabItem>
     </TabControl>

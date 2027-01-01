@@ -314,4 +314,24 @@ public class RadioPageTests
         // Other trouble is never rewritten.
         Assert.Equal("The SDRplay API is not installed.", RadioViewModel.NoRadioText("The SDRplay API is not installed.", false));
     }
+
+    [Fact]
+    public async Task AFailedBiasTDisableIsVisibleInTheStatusLine()
+    {
+        var source = new FakeSource { HasBiasT = true };
+        var store = new MemoryStore(Path.Combine(Path.GetTempPath(), $"ss-page-{Guid.NewGuid():N}.db"));
+        using var rx = new Receiver(source, playAudio: false, sampleRate: 2.4e6);
+        var vm = new RadioViewModel(rx, new RadioSettings(), store, post: a => a());
+        await vm.TogglePowerCommand.ExecuteAsync(null);
+        Assert.True(vm.IsOn);
+        Assert.False(vm.BiasT);
+        source.BiasTApplied = true;               // the disable was refused: DC may still be on
+        vm.RefreshCapabilities();
+        Assert.False(vm.BiasT);                   // the switch still shows what was asked for
+        Assert.Contains("bias T", vm.Status);
+        Assert.Contains("DC may still be on", vm.Status);
+        source.BiasTApplied = false;
+        vm.RefreshCapabilities();
+        Assert.Equal("", vm.Status);
+    }
 }

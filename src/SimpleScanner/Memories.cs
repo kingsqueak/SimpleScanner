@@ -87,6 +87,23 @@ public sealed class MemoryChannel
     public string? ImportKey { get; set; }
 }
 
+/// <summary>What a legacy memories.json read did.</summary>
+public enum LegacyImportStatus
+{
+    /// <summary>The file was read and its channels added (possibly none new).</summary>
+    Imported,
+    /// <summary>The file could not be read (missing, permission or I/O error).</summary>
+    ReadFailed,
+    /// <summary>The file was read but is not a valid list of channels.</summary>
+    ParseFailed,
+}
+
+/// <summary>The result of <see cref="MemoryStore.AddFromJson"/>: success (with the number added) or a distinct read/parse failure.</summary>
+public sealed record LegacyImportResult(LegacyImportStatus Status, int Added, string? Error)
+{
+    public bool Succeeded => Status == LegacyImportStatus.Imported;
+}
+
 /// <summary>
 /// The stored channels, kept in the program's database (SQLite, table "channels") beside the
 /// settings: the same file that holds what was fetched from RadioReference.
@@ -108,6 +125,14 @@ public sealed class MemoryStore
     public List<string> KeptGroups { get; private set; } = [];
     /// <summary>Counts the saves, so a window can tell that another has changed the channels.</summary>
     public int Version { get; private set; }
+    /// <summary>The database file exists but could not be read; the store is faulted and refuses to save until it is loaded.</summary>
+    public bool LoadFailed { get; private set; }
+    /// <summary>Why the database could not be read when this store was loaded, or null.</summary>
+    public string? LoadError { get; private set; }
+    /// <summary>Why the last <see cref="Save"/> failed, or null when it succeeded.</summary>
+    public string? SaveError { get; private set; }
+    /// <summary>Why a legacy memories.json could not be read or imported, or null when there was no failure.</summary>
+    public string? LegacyImportError { get; private set; }
 
     public MemoryStore(string? path = null) => _path = path ?? AppFiles.Database;
 
@@ -125,69 +150,136 @@ public sealed class MemoryStore
             store.KeptGroups = ReadGroups(db);
             store._stamp = Changes(db);
         }
-        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            // Unlike a missing file, an existing database that cannot be read must not become an
+            // empty store that a later save would overwrite.
+            store.LoadFailed = true;
+            store.LoadError = $"The stored channels could not be read: {e.Message}";
+            store.Channels = [];
+            store.KeptGroups = [];
+        }
         return store;
     }
 
     /// <returns>True when the channels are in the database.</returns>
     public bool Save()
     {
-        Version++;
+        if (!PrepareRewrite()) return false;
         try
         {
-            using var db = Open();
+            using var db = OpenForRewrite();
             using var all = db.BeginTransaction();
-            using (var clear = db.CreateCommand())
-            {
-                clear.CommandText = "DELETE FROM channels";
-                clear.ExecuteNonQuery();
-            }
-            using (var add = db.CreateCommand())
-            {
-                string[] names = Columns.Split(", ");
-                add.CommandText = $"INSERT INTO channels (id, {Columns}) VALUES ($id, {string.Join(", ", names.Select(n => "$" + n))})";
-                var id = add.Parameters.Add("$id", SqliteType.Integer);
-                var values = names.Select(n => add.Parameters.Add("$" + n, SqliteType.Text)).ToArray();
-                int n = 0;
-                foreach (var c in Channels)
-                {
-                    // The row number keeps the channels in the order they are held in.
-                    id.Value = ++n;
-                    object?[] row =
-                    [
-                        c.Name, c.FrequencyHz, c.Scan ? 1 : 0, JsonSerializer.Serialize(c.Groups, Json), c.Mode?.ToString(), c.BandwidthHz,
-                        c.Agency, c.Description, c.Tag, c.Format, c.Tone, c.Callsign, c.InputHz, c.StationClass, c.Location, c.ImportKey,
-                        c.ToneSquelch ? 1 : 0, c.RadioScan is { Count: > 0 } own ? JsonSerializer.Serialize(own, Json) : null,
-                    ];
-                    for (int i = 0; i < row.Length; i++)
-                    {
-                        values[i].ResetSqliteType();
-                        values[i].Value = row[i] ?? DBNull.Value;
-                    }
-                    add.ExecuteNonQuery();
-                }
-            }
-            using (var clear = db.CreateCommand())
-            {
-                clear.CommandText = "DELETE FROM groups";
-                clear.ExecuteNonQuery();
-            }
-            using (var add = db.CreateCommand())
-            {
-                add.CommandText = "INSERT OR IGNORE INTO groups (name) VALUES ($name)";
-                var name = add.Parameters.Add("$name", SqliteType.Text);
-                foreach (string g in KeptGroups)
-                {
-                    name.Value = g;
-                    add.ExecuteNonQuery();
-                }
-            }
-            long stamp = Changes(db);
+            WriteOn(db);
+            long stamp = ChangesOn(db);
             all.Commit();
-            _stamp = stamp;
+            CompleteRewrite(stamp);
             return true;
         }
-        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            SaveError = e.Message;
+            return false;
+        }
+    }
+
+    // A full rewrite of the channels (also used by an atomic channels+trunks replace). The backup,
+    // transaction and memory commit are kept separate so one transaction can write both stores.
+    internal bool PrepareRewrite()
+    {
+        SaveError = null;
+        if (LoadFailed)
+        {
+            SaveError = LoadError ?? "The stored channels could not be read, so the database is not being overwritten.";
+            return false;
+        }
+        return BackupBeforeRewrite();
+    }
+
+    internal SqliteConnection OpenForRewrite() => Open();
+
+    internal void WriteOn(SqliteConnection db)
+    {
+        using (var clear = db.CreateCommand())
+        {
+            clear.CommandText = "DELETE FROM channels";
+            clear.ExecuteNonQuery();
+        }
+        using (var add = db.CreateCommand())
+        {
+            string[] names = Columns.Split(", ");
+            add.CommandText = $"INSERT INTO channels (id, {Columns}) VALUES ($id, {string.Join(", ", names.Select(n => "$" + n))})";
+            var id = add.Parameters.Add("$id", SqliteType.Integer);
+            var values = names.Select(n => add.Parameters.Add("$" + n, SqliteType.Text)).ToArray();
+            int n = 0;
+            foreach (var c in Channels)
+            {
+                // The row number keeps the channels in the order they are held in.
+                id.Value = ++n;
+                object?[] row =
+                [
+                    c.Name, c.FrequencyHz, c.Scan ? 1 : 0, JsonSerializer.Serialize(c.Groups, Json), c.Mode?.ToString(), c.BandwidthHz,
+                    c.Agency, c.Description, c.Tag, c.Format, c.Tone, c.Callsign, c.InputHz, c.StationClass, c.Location, c.ImportKey,
+                    c.ToneSquelch ? 1 : 0, c.RadioScan is { Count: > 0 } own ? JsonSerializer.Serialize(own, Json) : null,
+                ];
+                for (int i = 0; i < row.Length; i++)
+                {
+                    values[i].ResetSqliteType();
+                    values[i].Value = row[i] ?? DBNull.Value;
+                }
+                add.ExecuteNonQuery();
+            }
+        }
+        using (var clear = db.CreateCommand())
+        {
+            clear.CommandText = "DELETE FROM groups";
+            clear.ExecuteNonQuery();
+        }
+        using (var add = db.CreateCommand())
+        {
+            add.CommandText = "INSERT OR IGNORE INTO groups (name) VALUES ($name)";
+            var name = add.Parameters.Add("$name", SqliteType.Text);
+            foreach (string g in KeptGroups)
+            {
+                name.Value = g;
+                add.ExecuteNonQuery();
+            }
+        }
+    }
+
+    internal long ChangesOn(SqliteConnection db) => Changes(db);
+
+    internal void CompleteRewrite(long stamp)
+    {
+        _stamp = stamp;
+        SaveError = null;
+        Version++;
+    }
+
+    internal void RecordSaveError(string error) => SaveError = error;
+
+    internal void NoteLegacyImportError(string? error) => LegacyImportError = error;
+
+    // Keep the database as it was before a rewrite. The backup is made under a temp name and moved
+    // into place so a failed copy does not destroy the previous good backup.
+    private bool BackupBeforeRewrite()
+    {
+        if (!File.Exists(_path)) return true;
+        string backup = _path + ".bak";
+        string temp = backup + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(_path, temp, overwrite: false);
+            File.Move(temp, backup, overwrite: true);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            SaveError = $"The database could not be backed up before saving: {e.Message}";
+            try { File.Delete(temp); }
+            catch (Exception clean) when (clean is IOException or UnauthorizedAccessException) { }
+            return false;
+        }
     }
 
     // ---- the database -------------------------------------------------------------------------
@@ -311,14 +403,19 @@ public sealed class MemoryStore
     /// <summary>
     /// Add the channels of a memories.json file, as earlier versions kept them. One already held is
     /// left as it is: the same imported row, or the same frequency, name and description. Not saved here.
+    /// A read or JSON failure is reported distinctly from a successful read that added nothing.
     /// </summary>
-    /// <returns>How many were added.</returns>
-    public int AddFromJson(string file)
+    public LegacyImportResult AddFromJson(string file)
     {
         List<MemoryChannel>? read;
         try { read = JsonSerializer.Deserialize<List<MemoryChannel>>(File.ReadAllText(file), Json); }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return 0; }
-        if (read is null) return 0;
+        catch (JsonException e) { return new(LegacyImportStatus.ParseFailed, 0, $"The legacy channel file is not valid JSON: {e.Message}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return new(LegacyImportStatus.ReadFailed, 0, $"The legacy channel file could not be read: {e.Message}");
+        }
+        if (read is null || read.Any(c => c is null))
+            return new(LegacyImportStatus.ParseFailed, 0, "The legacy channel file is not a list of channels");
         // Into an empty store they go as they are, twins and all.
         if (Channels.Count > 0)
         {
@@ -327,7 +424,7 @@ public sealed class MemoryStore
             read = read.Where(c => !(c.ImportKey is not null && keys.Contains(c.ImportKey)) && !rows.Contains(RadioReference.RrImport.Row(c))).ToList();
         }
         Channels.AddRange(read);
-        return read.Count;
+        return new(LegacyImportStatus.Imported, read.Count, null);
     }
 
     // ---- the channels changed by something else -----------------------------------------------
@@ -351,10 +448,15 @@ public sealed class MemoryStore
             if (!File.Exists(_path)) return false;
             using var db = Open();
             long now = Changes(db);
-            if (now == _stamp) return false;
+            // A store whose load failed is retried even when the change counter looks unchanged:
+            // a successful read is what clears the fault.
+            if (!LoadFailed && now == _stamp) return false;
             Channels = Read(db);
             KeptGroups = ReadGroups(db);
             _stamp = now;
+            LoadFailed = false;
+            LoadError = null;
+            SaveError = null;
         }
         catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException) { return false; }
         Version++;

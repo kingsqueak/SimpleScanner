@@ -88,9 +88,14 @@ public sealed class TrunkController
     // Hunt, Lost, Control (on the control channel, whatever the lanes are doing) or Off.
     private TrunkState _state;
 
-    // Calls last finished, and until when a grant of one is the same call. Back from a hop the control channel's repeats of a
-    // call still going (one skipped, say) look new, because none were heard for a while: they are not followed again.
-    private readonly List<(int Talkgroup, double Hz, double Until)> _last = [];
+    // Calls last finished while the control channel was not heard (the radio was away on a hop), and until when a grant of
+    // one is the same call. Back from a hop the control channel's repeats of a call still going (one skipped, say) look new,
+    // because none were heard for a while: they are not followed again. A call that ends with the control channel being
+    // heard is not kept: a fresh grant of it right after the hang time is a new call. The key includes the TDMA slot and
+    // unit flag, so another call on the same carrier/talkgroup does not collide.
+    private readonly List<(int Talkgroup, double Hz, int Slot, bool Tdma, bool Unit, double Until)> _last = [];
+    // Whether the control channel was heard in the last Step (false while the radio is away on a hop).
+    private bool _controlHeard;
 
     /// <param name="origin">The time of day the clock's zero stands for: what the calls' start times are counted from.</param>
     public TrunkController(TrunkSiteDef def, TrunkFilter filter, DateTime origin)
@@ -195,6 +200,8 @@ public sealed class TrunkController
     public TrunkAction Start(double now)
     {
         _now = now;
+        _last.Clear();
+        _controlHeard = false;
         Site.Seed(_def);
         foreach (var l in _lanes) Clear(l);
         _state = TrunkState.Hunt;
@@ -275,6 +282,7 @@ public sealed class TrunkController
     public TrunkAction Step(double now, IReadOnlyList<P25Tsbk> tsbks, bool controlHeard, ReadOnlySpan<TrunkVoice> voices)
     {
         _now = now;
+        _controlHeard = controlHeard;
         if (_state == TrunkState.Off) return TrunkAction.None;
         int good = 0;
         for (int k = 0; k < tsbks.Count; k++)
@@ -480,7 +488,7 @@ public sealed class TrunkController
     {
         _last.RemoveAll(c => now >= c.Until);
         foreach (var c in _last)
-            if (c.Talkgroup == g.Talkgroup && c.Hz == g.Hz) return true;
+            if (c.Talkgroup == g.Talkgroup && c.Hz == g.Hz && c.Slot == g.Slot && c.Tdma == g.Tdma && c.Unit == g.Unit) return true;
         return false;
     }
 
@@ -527,8 +535,11 @@ public sealed class TrunkController
         double end = (l.Flags & TrunkCallFlags.Skipped) != 0 ? now : l.LastVoice;
         Log(new TrunkCall(0, g.Talkgroup, l.Source, g.Hz, g.Slot, g.Tdma ? 2 : 1, l.Flags, Time(l.CallStart), Math.Max(0, end - l.CallStart),
             outcome ?? ((l.Flags & TrunkCallFlags.Voice) != 0 ? TrunkOutcome.Heard : l.NoVoiceCodec ? TrunkOutcome.Phase2 : TrunkOutcome.Lost)));
-        _last.RemoveAll(c => c.Talkgroup == g.Talkgroup);
-        _last.Add((g.Talkgroup, g.Hz, now + TrunkSiteState.RepeatSeconds));
+        _last.RemoveAll(c => c.Talkgroup == g.Talkgroup && c.Hz == g.Hz && c.Slot == g.Slot && c.Tdma == g.Tdma && c.Unit == g.Unit);
+        // Only a call that ended while the control channel was not heard can be repeated as "new" on return. A call
+        // that ended with the control channel heard must not suppress a fresh grant of the same talkgroup.
+        if (!_controlHeard)
+            _last.Add((g.Talkgroup, g.Hz, g.Slot, g.Tdma, g.Unit, now + TrunkSiteState.RepeatSeconds));
         Clear(l);
         l.Version++;
     }

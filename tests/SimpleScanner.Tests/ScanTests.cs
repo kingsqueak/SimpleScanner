@@ -91,8 +91,11 @@ internal sealed class FakeSource : IIqSource
 #pragma warning restore CS0067
     public IReadOnlyList<string> Antennas { get; set; } = ["Antenna"];
     public string Antenna { get; set; } = "Antenna";
-    public bool HasBiasT => false;
+    public bool HasBiasT { get; set; }
     public bool BiasT { get; set; }
+    // By default what was asked for; a test can make it differ to act as a failed write.
+    private bool? _biasTApplied;
+    public bool BiasTApplied { get => _biasTApplied ?? BiasT; set => _biasTApplied = value; }
     public bool HasFmNotch => false;
     public bool FmNotch { get; set; }
     public double Ppm { get; set; }
@@ -763,5 +766,42 @@ public class ScanTests
         Assert.InRange(half / full, 0.2, 0.3);       // half the level is a quarter of the power
         rx.Pan = double.NaN;
         Assert.Equal(0, rx.Pan);
+    }
+
+    [Fact]
+    public void ANewCandidateAfterASurveyGapDoesNotStartWithStaleSlotGain()
+    {
+        var source = new FakeSource();
+        source.Add(121.65e6, 0.05, 700);
+        source.Add(130.0e6, 0.03, 1100);
+        using var rx = new Receiver(source, playAudio: false, sampleRate: 2.4e6) { SquelchDb = -60 };
+        bool record = false, sawSettle = false, previousSettle = false;
+        double maxSettleGain = 0;
+        // The hook runs on the DSP thread under _cfg: a block after the first sees the slot's gain after
+        // the previous settle block was mixed.
+        rx.ProcessHook = () =>
+        {
+            var slot = rx.SlotForTest(0);
+            if (record && slot.State == SlotState.Settle)
+            {
+                sawSettle = true;
+                if (previousSettle) maxSettleGain = Math.Max(maxSettleGain, slot.Sound.Gain);
+                previousSettle = true;
+            }
+            else if (slot.State != SlotState.Settle)
+            {
+                previousSettle = false;
+            }
+        };
+        rx.Start();
+        rx.StartScan([new("a", 121.65e6, Mode.Am, BandPlan.AmAir), new("b", 130.0e6, Mode.Am, BandPlan.AmAir)]);
+        Assert.True(Wait(() => rx.ScanListening && rx.ScanChannel?.Name == "a" && rx.Slots[0].SquelchOpen, 3));
+        Thread.Sleep(100);          // its sound has opened
+        record = true;
+        rx.SkipChannel();
+        Assert.True(Wait(() => rx.ScanListening && rx.ScanChannel?.Name == "b" && rx.Slots[0].SquelchOpen, 3),
+            "the second channel was not reached");
+        Assert.True(sawSettle, "the new candidate was never settling");
+        Assert.True(maxSettleGain < 0.001, $"stale gain {maxSettleGain:F3} remained in the settle blocks");
     }
 }

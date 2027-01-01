@@ -880,12 +880,84 @@ public sealed class RtlTcpSourceTests : IDisposable
     {
         var server = Server();
         // The server's address in capitals: the radio opened says another serial number than the one asked for.
-        var src = new RtlTcpSource { Serial = "RTL_TCP://" + server.Address, BiasT = true };
+        var src = new RtlTcpSource
+        {
+            Serial = "RTL_TCP://" + server.Address, BiasT = true, TunerAgc = true, DigitalAgc = true,
+            OffsetTuning = true, HfMode = "Direct Q", Ppm = 7, AutoGain = false, GainStep = 3,
+        };
         _cleanup.Add(src);
         src.Start(Rate, 162_400_000);
         Assert.True(WaitFor(() => BiasT(server) == 0));
         Assert.DoesNotContain(server.Commands, c => c == new FakeRtlTcpServer.Command(0x0e, 1));
         Assert.False(src.BiasT);
+        Assert.False(src.TunerAgc);
+        Assert.False(src.DigitalAgc);
+        Assert.False(src.OffsetTuning);
+        Assert.Equal(RtlSourceBase.HfAutomatic, src.HfMode);
+        Assert.Equal(0, src.Ppm);
+        Assert.True(src.AutoGain);
+        Assert.Equal(0, src.GainStep);
+        Assert.Equal(server.Address, src.Serial);       // the opened dongle is adopted
+    }
+
+    [Fact]
+    public void AFailedBiasTDisableStaysMaybeOnAndCanBeRetried()
+    {
+        var server = Server();
+        var src = Source(server);
+        src.Start(Rate, 162_400_000);
+        Assert.False(src.BiasTApplied);
+        src.BiasT = true;
+        Assert.True(WaitFor(() => BiasT(server) == 1));
+        Assert.True(src.BiasTApplied);
+
+        int offs = src.BiasTeeOffAttempts;
+        src.FailBiasTeeOff = true;
+        src.BiasT = false;
+        Assert.Equal(offs + 1, src.BiasTeeOffAttempts);
+        Assert.False(src.BiasT);                  // the user's setting is off...
+        Assert.True(src.BiasTApplied);            // ...but the dongle may still have DC on
+
+        // Setting off again retries even though it is already the wanted value.
+        src.BiasT = false;
+        Assert.Equal(offs + 2, src.BiasTeeOffAttempts);
+        Assert.True(src.BiasTApplied);
+        src.FailBiasTeeOff = false;
+        src.BiasT = false;
+        Assert.False(src.BiasTApplied);
+        Assert.False(src.BiasTeeSent);
+        src.Stop();
+    }
+
+    [Fact]
+    public void ClosingAnOpenDongleAlwaysAttemptsToDisableTheBiasT()
+    {
+        var server = Server();
+        var src = Source(server);
+        src.Start(Rate, 162_400_000);
+        Assert.False(src.BiasT);                  // wanted off and recorded off
+        Assert.False(src.BiasTApplied);
+        int offs = src.BiasTeeOffAttempts;
+        src.Stop();
+        Assert.Equal(offs + 1, src.BiasTeeOffAttempts);
+        Assert.False(src.BiasTApplied);
+        Assert.False(src.IsRunning);
+    }
+
+    [Fact]
+    public void AFailedBiasTDisableOnCloseIsNotRecordedAsOffAndDoesNotBlockClosing()
+    {
+        var server = Server();
+        var src = Source(server);
+        src.BiasT = true;
+        src.Start(Rate, 162_400_000);
+        Assert.True(src.BiasTApplied);
+        int offs = src.BiasTeeOffAttempts;
+        src.FailBiasTeeOff = true;
+        src.Stop();
+        Assert.Equal(offs + 1, src.BiasTeeOffAttempts);
+        Assert.True(src.BiasTApplied);            // may still be on: not recorded as off
+        Assert.False(src.IsRunning);
     }
 
     // ---- failures -------------------------------------------------------------------------

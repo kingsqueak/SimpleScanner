@@ -73,7 +73,7 @@ internal sealed class ReceiverHost
 
     private void Handle(WireMessage m)
     {
-        bool answered = m.Op is "start" or "stop" or "avoid" or "avoidSlot";
+        bool answered = m.Op is "start" or "stop" or "avoid" or "avoidSlot" or "ping";
         try
         {
             JsonElement? result = null;
@@ -101,6 +101,8 @@ internal sealed class ReceiverHost
                 case "setTrunkFilter": _rx.SetTrunkFilter(m.Arg!.Value.Deserialize<Trunk.TrunkFilter>(WireMessage.Json)!); break;
                 case "simulateStall":            // for testing the hand-over to a new helper
                     if (_rx.Source is Radio.SdrPlay.SdrPlaySource sdr) sdr.SimulateStall = true;
+                    break;
+                case "ping":                     // the parent's heartbeat: the reply below proves this loop is alive
                     break;
             }
             // An answer carries a report made after the work, so what is read next is already true.
@@ -247,6 +249,7 @@ internal sealed class ReceiverHost
             Antenna = src.Antenna,
             HasBiasT = src.HasBiasT,
             BiasT = src.BiasT,
+            BiasTApplied = src.BiasTApplied,
             HasFmNotch = src.HasFmNotch,
             FmNotch = src.FmNotch,
             Ppm = src.Ppm,

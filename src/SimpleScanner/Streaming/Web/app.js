@@ -2,7 +2,8 @@
 
 const LOW = -120;
 const HIGH = -30;
-const HEADERS_POST = { "X-SimpleScanner": "1", "Content-Type": "application/json" };
+const CSRF_TOKEN = (document.querySelector('meta[name="ss-token"]') || {}).content || "";
+const HEADERS_POST = { "X-SimpleScanner": "1", "X-SimpleScanner-Token": CSRF_TOKEN, "Content-Type": "application/json" };
 
 const state = {
   radios: [],           // latest brief radio records
@@ -18,7 +19,14 @@ const state = {
   freqFilter: "",
   groupFilter: "",
   scanData: null,
+  scanRadio: 0,
+  scanSeq: 0,
   paramsData: null,
+  paramsRadio: 0,
+  paramsSeq: 0,
+  heardSeq: 0,
+  powerPending: null,
+  pollSeq: 0,
   pollTimer: 0,
 };
 
@@ -168,17 +176,29 @@ function applyRoute() {
 
   clearInterval(state.heardTimer);
   state.heardTimer = 0;
+  state.heardSeq++;
+  if (view !== "setup") {
+    state.scanSeq++;
+    state.paramsSeq++;
+  }
 
   if (view === "heard") {
     renderHeardRadios();
+    state.heardData = [];
     state.heardKey = "";
+    renderHeardList();
     loadHeard();
     state.heardTimer = setInterval(loadHeard, 1000);
-  } else if (view === "setup") {
-    renderSetupRadios();
-    setSetupNote("");
-    if (subtab === "params") loadParams();
-    else loadScan();
+  } else {
+    state.heardData = [];
+    state.heardKey = "";
+    if (view === "setup") {
+      resetSetupData();
+      renderSetupRadios();
+      setSetupNote("");
+      if (subtab === "params") loadParams();
+      else loadScan();
+    }
   }
 }
 
@@ -247,8 +267,8 @@ function ensureCard(r) {
     const sAvoid = el("button", "", sActs, "Avoid");
     sSkip.type = "button";
     sAvoid.type = "button";
-    sSkip.onclick = () => sendAction(c, r.number, { action: "slotSkip", seat: i });
-    sAvoid.onclick = () => sendAction(c, r.number, { action: "slotAvoid", seat: i });
+    sSkip.onclick = () => sendAction(c, c.now.number, { action: "slotSkip", seat: i });
+    sAvoid.onclick = () => sendAction(c, c.now.number, { action: "slotAvoid", seat: i });
     slots.push({ row, sSeat, sFreq, sTitle, sDig, sFill, sSq, sBadge, sDetail, sInfo, sSkip, sAvoid });
   }
 
@@ -320,16 +340,18 @@ function ensureCard(r) {
     statusLine,
     noteTimer: 0,
     busy: false,
+    pending: null,
+    pendingAt: 0,
     now: r,
   };
 
   play.onclick = () => toggleAudio(r.path);
   vol.oninput = () => setAudioVolume(r.path, Number(vol.value));
-  scan.onclick = () => sendAction(c, r.number, { action: "scan" });
-  multi.onclick = () => sendAction(c, r.number, { action: "multi" });
-  trunk.onclick = () => sendAction(c, r.number, { action: "trunk" });
-  skip.onclick = () => sendAction(c, r.number, { action: "skip" });
-  avoid.onclick = () => sendAction(c, r.number, { action: "avoid" });
+  scan.onclick = () => sendAction(c, c.now.number, { action: "scan", on: !desiredState(c.now).scanning });
+  multi.onclick = () => sendAction(c, c.now.number, { action: "multi", on: !desiredState(c.now).multi });
+  trunk.onclick = () => sendAction(c, c.now.number, { action: "trunk", on: !desiredState(c.now).trunk });
+  skip.onclick = () => sendAction(c, c.now.number, { action: "skip" });
+  avoid.onclick = () => sendAction(c, c.now.number, { action: "avoid" });
 
   state.cards.set(r.path, c);
   syncAudioUi();
@@ -342,17 +364,71 @@ function cardNote(c, msg) {
   if (msg) c.noteTimer = setTimeout(() => { c.note.textContent = ""; }, 5000);
 }
 
+function desiredState(r) {
+  const d = r && r.display;
+  return {
+    on: !!(r && r.on),
+    scanning: !!(d ? d.scanning : (r && r.scanning)),
+    multi: !!(d ? d.multiMonitor : false),
+    trunk: !!(d ? d.trunking : false),
+  };
+}
+
+// A timed-out action keeps running on the scanner. Keep it busy until the poll sees the desired state (or gives up
+// after a minute), rather than presenting a failure that invites a second press.
+function pendingReached(c, pending) {
+  const s = desiredState(c.now);
+  switch (pending.action) {
+    case "scan": return s.scanning === pending.on;
+    case "multi": return s.multi === pending.on;
+    case "trunk": return s.trunk === pending.on;
+    case "power": return s.on === pending.on;
+    default: return false;
+  }
+}
+
+// Use the state fields the action returned for the radio that was asked, not another radio's stale record.
+function seedCardState(c, number, j) {
+  if (!c.now || c.now.number !== number) return;
+  if (typeof j.on === "boolean") c.now.on = j.on;
+  if (typeof j.scanning === "boolean") {
+    if (c.now.display) c.now.display.scanning = j.scanning;
+    else c.now.scanning = j.scanning;
+  }
+  if (c.now.display) {
+    if (typeof j.multiMonitor === "boolean") c.now.display.multiMonitor = j.multiMonitor;
+    if (typeof j.trunking === "boolean") c.now.display.trunking = j.trunking;
+  }
+  updateButtons(c);
+}
+
 async function sendAction(c, number, payload) {
   if (c.busy) return;
   c.busy = true;
+  c.pending = null;
   updateButtons(c);
+  let pending = false;
   try {
     const j = await apiPost("/api/radio/" + number + "/action", payload);
-    if (!j.ok) cardNote(c, j.message || "The scanner could not do that");
+    if (j.pending) {
+      pending = typeof payload.on === "boolean";
+      if (pending) {
+        c.pending = { action: payload.action, on: payload.on };
+        c.pendingAt = performance.now();
+      }
+      cardNote(c, j.message || "The scanner is still working on that");
+    } else if (!j.ok) {
+      cardNote(c, j.message || "The scanner could not do that");
+    } else {
+      seedCardState(c, number, j);
+    }
   } catch (e) {
     cardNote(c, "The scanner did not answer");
   }
-  c.busy = false;
+  if (!pending) {
+    c.pending = null;
+    c.busy = false;
+  }
   refreshNow();
 }
 
@@ -510,11 +586,15 @@ function renderHeardRadios() {
 async function loadHeard() {
   if (state.route.view !== "heard") return;
   const n = state.route.radio;
+  const seq = ++state.heardSeq;
   try {
     const j = await apiGet("/api/radio/" + n + "/calls");
+    if (seq !== state.heardSeq || state.route.view !== "heard" || state.route.radio !== n) return;
     state.heardData = j.calls || [];
-    const top = state.heardData[0];
-    const key = [n, state.heardData.length, top ? top.id + ":" + top.seconds + ":" + top.digital : "", state.heardFilter].join("|");
+    // Every row can tick or gain details while it is active, not just the newest call.
+    const key = [n, state.heardFilter, state.heardData.map((c) =>
+      [c.id, c.seconds, c.at, c.freq, c.title, c.detail, c.digital, c.seat, c.encrypted ? 1 : 0].join(":")
+    ).join(",")].join("|");
     if (key === state.heardKey) return;
     state.heardKey = key;
     renderHeardList();
@@ -524,6 +604,7 @@ async function loadHeard() {
 }
 
 function renderHeardList() {
+  const radioNumber = state.route.radio;
   const q = state.heardFilter.trim().toLowerCase();
   const list = q
     ? state.heardData.filter((c) =>
@@ -552,7 +633,7 @@ function renderHeardList() {
       const mhz = parseFloat(c.freq);
       if (!Number.isFinite(mhz)) return;
       try {
-        await apiPost("/api/radio/" + state.route.radio + "/tune", { mhz });
+        await apiPost("/api/radio/" + radioNumber + "/tune", { mhz });
         refreshNow();
       } catch (e) { }
     };
@@ -568,6 +649,65 @@ function setSetupNote(msg) {
   if (msg) setupNoteTimer = setTimeout(() => { document.getElementById("setup-note").textContent = ""; }, 5000);
 }
 
+const PARAM_CONTROLS = ["tune-mhz", "tune-submit", "step-down", "step-up", "param-step", "param-squelch",
+  "param-autosq", "param-tsql", "param-eq", "param-power", "param-avoid", "param-resume", "param-multihang"];
+
+function setParamsControlsDisabled(disabled) {
+  for (const id of PARAM_CONTROLS) {
+    const c = document.getElementById(id);
+    if (c) c.disabled = disabled;
+  }
+  for (const b of document.querySelectorAll("#param-mode button")) b.disabled = disabled;
+}
+
+function clearScanView() {
+  document.getElementById("freq-list").replaceChildren();
+  document.getElementById("groups-container").replaceChildren();
+  document.getElementById("freq-count").textContent = "";
+  document.getElementById("freq-empty").hidden = true;
+  document.getElementById("groups-all").disabled = true;
+  document.getElementById("groups-none").disabled = true;
+}
+
+function clearParamsView() {
+  document.getElementById("tune-mhz").value = "";
+  for (const id of ["param-step", "param-avoid", "param-resume", "param-multihang"]) {
+    document.getElementById(id).replaceChildren();
+  }
+  for (const b of document.querySelectorAll("#param-mode button")) b.classList.remove("on");
+  document.getElementById("param-squelch").value = "-140";
+  document.getElementById("param-squelch-val").textContent = "";
+  for (const id of ["param-autosq", "param-tsql", "param-eq"]) document.getElementById(id).classList.remove("on");
+  const pwr = document.getElementById("param-power");
+  pwr.textContent = "Power";
+  pwr.classList.remove("on");
+  document.getElementById("param-stream-info").textContent = "";
+  setParamsControlsDisabled(true);
+}
+
+// A radio switch drops the previous radio's lists and values and starts new request generations.
+function resetSetupData() {
+  state.scanSeq++;
+  state.paramsSeq++;
+  state.scanRadio = 0;
+  state.paramsRadio = 0;
+  state.scanData = null;
+  state.paramsData = null;
+  clearScanView();
+  clearParamsView();
+}
+
+function selectSetupRadio(n) {
+  if (state.route.radio !== n) {
+    state.route.radio = n;
+    resetSetupData();
+  }
+  renderSetupRadios();
+  setSetupNote("");
+  if (state.route.subtab === "params") loadParams();
+  else loadScan();
+}
+
 function renderSetupRadios() {
   const host = document.getElementById("setup-radios");
   host.replaceChildren();
@@ -575,31 +715,45 @@ function renderSetupRadios() {
   for (const r of state.radios) {
     const b = el("button", r.number === state.route.radio ? "active" : "", host, r.name);
     b.type = "button";
-    b.onclick = () => {
-      state.route.radio = r.number;
-      renderSetupRadios();
-      if (state.route.subtab === "params") loadParams();
-      else loadScan();
-    };
+    b.onclick = () => selectSetupRadio(r.number);
   }
 }
 
 async function loadScan() {
   const n = state.route.radio;
+  const seq = ++state.scanSeq;
+  if (state.scanRadio !== n) {
+    state.scanRadio = 0;
+    state.scanData = null;
+    clearScanView();
+  }
   try {
-    state.scanData = await apiGet("/api/radio/" + n + "/scan");
+    const j = await apiGet("/api/radio/" + n + "/scan");
+    if (seq !== state.scanSeq || state.route.view !== "setup" || state.route.radio !== n) return;
+    if (!j || !j.radio || Number(j.radio.number) !== n) return;
+    state.scanData = j;
+    state.scanRadio = n;
     renderFreqList();
     renderGroups();
   } catch (e) {
+    if (seq !== state.scanSeq || state.route.view !== "setup" || state.route.radio !== n) return;
+    state.scanRadio = 0;
+    state.scanData = null;
+    clearScanView();
     setSetupNote("Could not load scan list.");
   }
 }
 
+function currentScanData() {
+  return state.scanData && state.scanRadio === state.route.radio ? state.scanData : null;
+}
+
 function renderFreqList() {
-  if (!state.scanData) return;
+  const data = currentScanData();
+  if (!data) return;
   const q = state.freqFilter.trim().toLowerCase();
   const mode = state.freqMode;
-  const rows = (state.scanData.frequencies || []).filter((f) => {
+  const rows = (data.frequencies || []).filter((f) => {
     if (mode === "on" && !f.scan) return false;
     if (mode === "off" && f.scan) return false;
     if (!q) return true;
@@ -610,7 +764,7 @@ function renderFreqList() {
   host.replaceChildren();
   document.getElementById("freq-empty").hidden = rows.length > 0;
   document.getElementById("freq-count").textContent =
-    state.scanData.activeCount + " of " + state.scanData.frequencies.length + " enabled";
+    data.activeCount + " of " + data.frequencies.length + " enabled";
 
   for (const f of rows) {
     const row = el("div", "freq-row" + (f.tuned ? " tuned" : "") + (!f.scan ? " disabled" : ""), host);
@@ -619,24 +773,30 @@ function renderFreqList() {
     cb.checked = f.scan;
     cb.ariaLabel = "Scan " + f.freq + " " + f.name;
     cb.onchange = async () => {
+      const radio = state.scanRadio;
+      if (radio !== state.route.radio || state.scanData !== data) return;
       cb.disabled = true;
       try {
-        const j = await apiPost("/api/radio/" + state.route.radio + "/freq-scan", { place: f.place, scan: cb.checked });
+        const j = await apiPost("/api/radio/" + radio + "/freq-scan", { place: f.place, scan: cb.checked });
+        if (state.route.view !== "setup" || state.route.radio !== radio || state.scanRadio !== radio || state.scanData !== data) return;
         if (!j.ok) {
           cb.checked = !cb.checked;
           setSetupNote(j.message || "Could not update frequency.");
+          cb.disabled = false;
         } else {
           f.scan = cb.checked;
-          state.scanData.activeCount = j.activeCount;
+          data.activeCount = j.activeCount;
           row.classList.toggle("disabled", !f.scan);
           document.getElementById("freq-count").textContent =
-            state.scanData.activeCount + " of " + state.scanData.frequencies.length + " enabled";
+            data.activeCount + " of " + data.frequencies.length + " enabled";
+          cb.disabled = false;
         }
       } catch (e) {
+        if (state.route.view !== "setup" || state.route.radio !== radio || state.scanData !== data) return;
         cb.checked = !cb.checked;
         setSetupNote("The scanner did not answer.");
+        cb.disabled = false;
       }
-      cb.disabled = false;
     };
     el("span", "freq-mhz", row, f.freq);
     el("span", "freq-name", row, f.name);
@@ -644,11 +804,16 @@ function renderFreqList() {
     const tune = el("button", "heard-tune", row, "Tune");
     tune.type = "button";
     tune.onclick = async () => {
+      const radio = state.scanRadio;
+      if (radio !== state.route.radio || state.scanData !== data) return;
       try {
-        const j = await apiPost("/api/radio/" + state.route.radio + "/tune", { place: f.place });
-        if (!j.ok) setSetupNote(j.message || "Could not tune.");
+        const j = await apiPost("/api/radio/" + radio + "/tune", { place: f.place });
+        if (state.route.view !== "setup" || state.route.radio !== radio || state.scanRadio !== radio || state.scanData !== data) return;
+        if (j.pending) setSetupNote(j.message || "The scanner is still working on that");
+        else if (!j.ok) setSetupNote(j.message || "Could not tune.");
         else loadScan();
       } catch (e) {
+        if (state.route.view !== "setup" || state.route.radio !== radio || state.scanData !== data) return;
         setSetupNote("The scanner did not answer.");
       }
     };
@@ -656,14 +821,17 @@ function renderFreqList() {
 }
 
 function renderGroups() {
-  if (!state.scanData) return;
+  const data = currentScanData();
+  if (!data) return;
+  document.getElementById("groups-all").disabled = false;
+  document.getElementById("groups-none").disabled = false;
   const q = state.groupFilter.trim().toLowerCase();
   const host = document.getElementById("groups-container");
   host.replaceChildren();
   const sections = [
-    ["User Groups", state.scanData.groups.user || []],
-    ["Location", state.scanData.groups.location || []],
-    ["Tag", state.scanData.groups.tag || []],
+    ["User Groups", data.groups.user || []],
+    ["Location", data.groups.location || []],
+    ["Tag", data.groups.tag || []],
   ];
   for (const [heading, items] of sections) {
     const shown = q ? items.filter((g) => g.label.toLowerCase().includes(q)) : items;
@@ -676,20 +844,25 @@ function renderGroups() {
       cb.type = "checkbox";
       cb.checked = g.selected;
       cb.onchange = async () => {
+        const radio = state.scanRadio;
+        if (radio !== state.route.radio || state.scanData !== data) return;
         cb.disabled = true;
         try {
-          const j = await apiPost("/api/radio/" + state.route.radio + "/groups", { group: g.name, selected: cb.checked });
+          const j = await apiPost("/api/radio/" + radio + "/groups", { group: g.name, selected: cb.checked });
+          if (state.route.view !== "setup" || state.route.radio !== radio || state.scanRadio !== radio || state.scanData !== data) return;
           if (!j.ok) {
             cb.checked = !cb.checked;
             setSetupNote(j.message || "Could not update group.");
+            cb.disabled = false;
           } else {
             await loadScan();
           }
         } catch (e) {
+          if (state.route.view !== "setup" || state.route.radio !== radio || state.scanRadio !== radio || state.scanData !== data) return;
           cb.checked = !cb.checked;
           setSetupNote("The scanner did not answer.");
+          cb.disabled = false;
         }
-        cb.disabled = false;
       };
       el("span", "g-name", label, g.label);
       el("span", "g-count", label, g.count);
@@ -699,10 +872,24 @@ function renderGroups() {
 
 async function loadParams() {
   const n = state.route.radio;
+  const seq = ++state.paramsSeq;
+  if (state.paramsRadio !== n) {
+    state.paramsRadio = 0;
+    state.paramsData = null;
+    clearParamsView();
+  }
   try {
-    state.paramsData = await apiGet("/api/radio/" + n + "/params");
+    const j = await apiGet("/api/radio/" + n + "/params");
+    if (seq !== state.paramsSeq || state.route.view !== "setup" || state.route.radio !== n) return;
+    if (!j || !j.radio || Number(j.radio.number) !== n) return;
+    state.paramsData = j;
+    state.paramsRadio = n;
     renderParams();
   } catch (e) {
+    if (seq !== state.paramsSeq || state.route.view !== "setup" || state.route.radio !== n) return;
+    state.paramsRadio = 0;
+    state.paramsData = null;
+    clearParamsView();
     setSetupNote("Could not load parameters.");
   }
 }
@@ -718,7 +905,8 @@ function fillSelect(sel, choices, selectedValue) {
 
 function renderParams() {
   const p = state.paramsData;
-  if (!p) return;
+  if (!p || state.paramsRadio !== state.route.radio || !p.radio || Number(p.radio.number) !== state.route.radio) return;
+  setParamsControlsDisabled(false);
   document.getElementById("tune-mhz").value = p.freqText || "";
   fillSelect(document.getElementById("param-step"), p.steps, p.stepHz);
   fillSelect(document.getElementById("param-avoid"), p.avoidChoices, p.avoidMinutes);
@@ -740,19 +928,29 @@ function renderParams() {
   const pwr = document.getElementById("param-power");
   pwr.textContent = p.isOn ? "Power On" : "Power Off";
   pwr.classList.toggle("on", !!p.isOn);
-  pwr.disabled = !!p.isBusy;
+  const powerPending = state.powerPending && state.powerPending.number === state.paramsRadio;
+  pwr.disabled = !!p.isBusy || !!powerPending;
 
   document.getElementById("param-stream-info").textContent =
     (p.stereo ? "Joint stereo" : "Mono") + " · " + p.kbps + " kbps · " + (p.listeners || 0) + " listening";
 }
 
 async function postParams(patch) {
+  const n = state.paramsRadio;
+  if (!state.paramsData || n !== state.route.radio || state.route.view !== "setup") return;
   try {
-    const j = await apiPost("/api/radio/" + state.route.radio + "/params", patch);
-    if (!j.ok) setSetupNote(j.message || "Could not update setting.");
-    else await loadParams();
+    const j = await apiPost("/api/radio/" + n + "/params", patch);
+    if (state.route.view !== "setup" || state.route.radio !== n) return;
+    if (j.pending) {
+      setSetupNote(j.message || "The scanner is still working on that");
+      await loadParams();
+    } else if (!j.ok) {
+      setSetupNote(j.message || "Could not update setting.");
+    } else {
+      await loadParams();
+    }
   } catch (e) {
-    setSetupNote("The scanner did not answer.");
+    if (state.route.view === "setup" && state.route.radio === n) setSetupNote("The scanner did not answer.");
   }
 }
 
@@ -776,34 +974,60 @@ document.getElementById("group-filter").oninput = (e) => {
   state.groupFilter = e.target.value;
   renderGroups();
 };
-document.getElementById("groups-all").onclick = async () => {
-  await apiPost("/api/radio/" + state.route.radio + "/groups", { all: true });
-  await loadScan();
-};
-document.getElementById("groups-none").onclick = async () => {
-  await apiPost("/api/radio/" + state.route.radio + "/groups", { all: false });
-  await loadScan();
-};
+async function setAllGroups(all) {
+  const radio = state.scanRadio;
+  if (!state.scanData || radio !== state.route.radio || state.route.view !== "setup") return;
+  const buttons = [document.getElementById("groups-all"), document.getElementById("groups-none")];
+  for (const b of buttons) b.disabled = true;
+  try {
+    const j = await apiPost("/api/radio/" + radio + "/groups", { all });
+    if (state.route.view !== "setup" || state.route.radio !== radio || state.scanRadio !== radio) return;
+    if (j.pending) setSetupNote(j.message || "The scanner is still working on that");
+    else if (!j.ok) setSetupNote(j.message || "Could not update groups.");
+    await loadScan();
+  } catch (e) {
+    if (state.route.view !== "setup" || state.route.radio !== radio) return;
+    for (const b of buttons) b.disabled = false;
+    setSetupNote("The scanner did not answer.");
+  }
+}
+document.getElementById("groups-all").onclick = () => setAllGroups(true);
+document.getElementById("groups-none").onclick = () => setAllGroups(false);
 
 document.getElementById("tune-form").onsubmit = async (e) => {
   e.preventDefault();
+  const n = state.paramsRadio;
+  if (!state.paramsData || n !== state.route.radio || state.route.view !== "setup") return;
   const mhz = parseFloat(document.getElementById("tune-mhz").value.replace(",", "."));
   if (!Number.isFinite(mhz) || mhz <= 0) {
     setSetupNote("Enter a valid frequency in MHz.");
     return;
   }
-  const j = await apiPost("/api/radio/" + state.route.radio + "/tune", { mhz });
-  if (!j.ok) setSetupNote(j.message || "Could not tune.");
-  else loadParams();
+  try {
+    const j = await apiPost("/api/radio/" + n + "/tune", { mhz });
+    if (state.route.view !== "setup" || state.route.radio !== n) return;
+    if (j.pending) setSetupNote(j.message || "The scanner is still working on that");
+    else if (!j.ok) setSetupNote(j.message || "Could not tune.");
+    await loadParams();
+  } catch (err) {
+    if (state.route.view === "setup" && state.route.radio === n) setSetupNote("The scanner did not answer.");
+  }
 };
-document.getElementById("step-down").onclick = async () => {
-  await apiPost("/api/radio/" + state.route.radio + "/action", { action: "stepDown" });
-  loadParams();
-};
-document.getElementById("step-up").onclick = async () => {
-  await apiPost("/api/radio/" + state.route.radio + "/action", { action: "stepUp" });
-  loadParams();
-};
+async function stepParams(action) {
+  const n = state.paramsRadio;
+  if (!state.paramsData || n !== state.route.radio || state.route.view !== "setup") return;
+  try {
+    const j = await apiPost("/api/radio/" + n + "/action", { action });
+    if (state.route.view !== "setup" || state.route.radio !== n) return;
+    if (j.pending) setSetupNote(j.message || "The scanner is still working on that");
+    else if (!j.ok) setSetupNote(j.message || "Could not tune.");
+    await loadParams();
+  } catch (e) {
+    if (state.route.view === "setup" && state.route.radio === n) setSetupNote("The scanner did not answer.");
+  }
+}
+document.getElementById("step-down").onclick = () => stepParams("stepDown");
+document.getElementById("step-up").onclick = () => stepParams("stepUp");
 document.getElementById("param-step").onchange = (e) => postParams({ stepHz: Number(e.target.value) });
 for (const b of document.querySelectorAll("#param-mode button")) {
   b.onclick = () => {
@@ -821,10 +1045,33 @@ document.getElementById("param-autosq").onclick = () => postParams({ autoSquelch
 document.getElementById("param-tsql").onclick = () => postParams({ toneSquelch: !(state.paramsData && state.paramsData.toneSquelch) });
 document.getElementById("param-eq").onclick = () => postParams({ shapingOn: !(state.paramsData && state.paramsData.shapingOn) });
 document.getElementById("param-power").onclick = async () => {
-  if (state.paramsData && state.paramsData.isOn && !confirm("Turn off this receiver?")) return;
-  const j = await apiPost("/api/radio/" + state.route.radio + "/action", { action: "power" });
-  if (!j.ok) setSetupNote(j.message || "Could not change power state.");
-  await loadParams();
+  const n = state.route.radio;
+  const p = state.paramsData;
+  if (state.route.view !== "setup" || state.route.subtab !== "params") return;
+  if (!p || state.paramsRadio !== n || !p.radio || Number(p.radio.number) !== n) return;
+  if (p.isBusy) return;
+  if (state.powerPending && state.powerPending.number === n) return;
+  const on = !p.isOn;
+  if (!on && !confirm("Turn off this receiver?")) return;
+  if (state.route.radio !== n || state.paramsData !== p || state.paramsRadio !== n) return;
+  const pwr = document.getElementById("param-power");
+  pwr.disabled = true;
+  try {
+    const j = await apiPost("/api/radio/" + n + "/action", { action: "power", on });
+    if (state.route.view !== "setup" || state.route.radio !== n) return;
+    if (j.pending) {
+      state.powerPending = { number: n, on, at: performance.now() };
+      setSetupNote(j.message || "The scanner is still working on that");
+    } else if (!j.ok) {
+      setSetupNote(j.message || "Could not change power state.");
+    } else if (typeof j.on === "boolean") {
+      p.isOn = j.on;
+      p.isBusy = false;
+    }
+  } catch (e) {
+    if (state.route.view === "setup" && state.route.radio === n) setSetupNote("The scanner did not answer.");
+  }
+  if (state.route.view === "setup" && state.route.radio === n) await loadParams();
 };
 document.getElementById("param-avoid").onchange = (e) => postParams({ avoidMinutes: Number(e.target.value) });
 document.getElementById("param-resume").onchange = (e) => postParams({ resumeSeconds: Number(e.target.value) });
@@ -838,8 +1085,10 @@ function refreshNow() {
 }
 
 async function poll() {
+  const seq = ++state.pollSeq;
   try {
     const j = await apiGet("/status?brief=1");
+    if (seq !== state.pollSeq) return;
     const now = performance.now() / 1000;
     document.getElementById("gone").style.display = "none";
     const radios = j.radios || [];
@@ -850,11 +1099,38 @@ async function poll() {
     for (const r of radios) {
       const c = ensureCard(r);
       c.now = r;
+      c.number = r.number;
+      c.heard.href = "#/heard/" + r.number;
+      if (c.busy && c.pending) {
+        if (pendingReached(c, c.pending)) {
+          c.pending = null;
+          c.busy = false;
+        } else if (performance.now() - c.pendingAt > 60000) {
+          c.pending = null;
+          c.busy = false;
+          cardNote(c, "The scanner did not finish that; check its state before trying again.");
+        }
+      }
       updateButtons(c);
       let h = state.history.get(r.path);
       if (!h) { h = []; state.history.set(r.path, h); }
       h.push({ t: now, r });
       while (h.length > 2 && h[1].t < now - 30) h.shift();
+    }
+
+    const pendingPower = state.powerPending;
+    if (pendingPower) {
+      const r = radios.find((x) => x.number === pendingPower.number);
+      const reached = r && !!r.on === pendingPower.on;
+      const expired = performance.now() - pendingPower.at > 60000;
+      if (reached || expired) {
+        state.powerPending = null;
+        const current = state.route.view === "setup" && state.route.subtab === "params"
+          && state.route.radio === pendingPower.number;
+        if (expired && !reached && current)
+          setSetupNote("The scanner did not finish that; check its state before trying again.");
+        if (current) loadParams();
+      }
     }
 
     if (prevCount !== radios.length) {
@@ -863,7 +1139,7 @@ async function poll() {
       syncAudioUi();
     }
   } catch (e) {
-    document.getElementById("gone").style.display = "block";
+    if (seq === state.pollSeq) document.getElementById("gone").style.display = "block";
   }
   clearTimeout(state.pollTimer);
   state.pollTimer = setTimeout(poll, 500);

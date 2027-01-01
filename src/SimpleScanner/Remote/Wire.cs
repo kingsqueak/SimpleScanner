@@ -18,7 +18,7 @@ namespace SimpleScanner.Remote;
 //                  MultiMonitor, MultiHangSeconds, ShapingOn, Shaping, LogHits, Hunting and StreamRates among them)
 //                  setMode, startScan, stopScan, skip, skipSlot (Arg the slot, 0 to 3), clearAvoided,
 //                  startTrunk (Arg a TrunkArg: the site and the filter), stopTrunk, setTrunkFilter (Arg the filter),
-//                  simulateStall (testing) (not answered)
+//                  simulateStall (testing) (not answered), ping (answered by a reply: the parent's heartbeat)
 // From the helper: reply (Error is the reason when it failed; Arg any result; Status a report made after the work)
 //                  status (twenty times a second: everything the window shows, Multi Monitor's four slots and the
 //                  trunk engine's state and recent calls among it;
@@ -114,6 +114,8 @@ internal sealed record ReceiverStatus
     public string Antenna { get; init; } = "";
     public bool HasBiasT { get; init; }
     public bool BiasT { get; init; }
+    /// <summary>The bias T as the radio accepted it; conservatively on after a failed disable. May differ from <see cref="BiasT"/>.</summary>
+    public bool BiasTApplied { get; init; }
     public bool HasFmNotch { get; init; }
     public bool FmNotch { get; init; }
     public double Ppm { get; init; }

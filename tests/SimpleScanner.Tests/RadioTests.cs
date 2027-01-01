@@ -214,6 +214,111 @@ public unsafe class SdrPlayModelTests
         Assert.Equal((Update.Rsp2BiasTControl, UpdateExt1.None), Write(two, r, biasT: true, notch: false));
         Assert.Equal(1, r.A.Rsp2TunerParams.BiasTEnable);
     }
+
+    [Fact]
+    public void AFallbackRadioAdoptsTheOpenedSerialAndDoesNotInheritTheMissingRadiosSwitches()
+    {
+        using var src = new SdrPlaySource
+        {
+            Serial = "MISSING", BiasT = true, FmNotch = true, Hdr = true, Antenna = "Antenna B",
+        };
+        src.PretendOpened(Native.HwRspDx, "Antenna B");
+        Assert.True(src.AdoptOpenedRadio("ACTUAL"));
+        Assert.Equal("ACTUAL", src.Serial);
+        Assert.False(src.BiasT);
+        Assert.False(src.FmNotch);
+        Assert.False(src.Hdr);
+        Assert.Equal("Antenna A", src.Antenna);
+
+        var prm = new Params();
+        fixed (DevParamsT* dev = &prm.Dev)
+        fixed (RxChannelParamsT* a = &prm.A)
+        fixed (RxChannelParamsT* b = &prm.B)
+        {
+            var p = new DeviceParamsT { DevParams = dev, RxChannelA = a, RxChannelB = b };
+            src.WriteBiasT(&p, out var reason, out var ext);
+            Assert.Equal((Update.None, UpdateExt1.RspDxBiasTControl), (reason, ext));
+            Assert.Equal(0, prm.Dev.RspDxParams.BiasTEnable);
+            // Only the opened radio's own value is written, once its settings have been loaded.
+            src.BiasT = true;
+            src.WriteBiasT(&p, out reason, out ext);
+            Assert.Equal(1, prm.Dev.RspDxParams.BiasTEnable);
+        }
+    }
+
+    [Fact]
+    public void TheRequestedRadiosSettingsAreKeptWhenThatSerialOpened()
+    {
+        using var src = new SdrPlaySource
+        {
+            Serial = "SAME", BiasT = true, FmNotch = true, Antenna = "Antenna B",
+        };
+        src.PretendOpened(Native.HwRspDx, "Antenna B");
+        Assert.False(src.AdoptOpenedRadio("SAME"));
+        Assert.Equal("SAME", src.Serial);
+        Assert.True(src.BiasT);
+        Assert.True(src.FmNotch);
+        Assert.True(src.Hdr);
+        Assert.Equal("Antenna B", src.Antenna);
+    }
+
+    [Fact]
+    public unsafe void AFailedBiasTDisableStaysMaybeOnAndCanBeRetried()
+    {
+        using var src = new SdrPlaySource();
+        var prm = new Params();
+        int attempts = 0;
+        bool failOff = false;
+        fixed (DevParamsT* dev = &prm.Dev)
+        fixed (RxChannelParamsT* a = &prm.A)
+        fixed (RxChannelParamsT* b = &prm.B)
+        {
+            var p = new DeviceParamsT { DevParams = dev, RxChannelA = a, RxChannelB = b };
+            src.PretendRunning(Native.HwRspDx, "Antenna B", &p, (reason, ext) =>
+            {
+                if (ext != UpdateExt1.RspDxBiasTControl) return Err.Success;
+                attempts++;
+                return failOff && prm.Dev.RspDxParams.BiasTEnable == 0 ? Err.Fail : Err.Success;
+            });
+            src.BiasT = true;
+            Assert.True(src.BiasTApplied);
+            Assert.Equal(1, attempts);
+            Assert.Equal(1, prm.Dev.RspDxParams.BiasTEnable);
+            failOff = true;
+            src.BiasT = false;
+            Assert.Equal(2, attempts);
+            Assert.False(src.BiasT);          // wanted off...
+            Assert.True(src.BiasTApplied);    // ...but the refused update may have left it on
+            Assert.Equal(0, prm.Dev.RspDxParams.BiasTEnable);
+
+            // Same wanted value retries while the applied state still says on.
+            failOff = false;
+            src.BiasT = false;
+            Assert.Equal(3, attempts);
+            Assert.False(src.BiasTApplied);
+            Assert.False(src.BiasT);
+        }
+    }
+
+    [Fact]
+    public void InAHelperHandOverIsRaisedBeforeTheRadioIsStopped()
+    {
+        using var src = new SdrPlaySource { Serial = "HELPER", HandOverStalls = true };
+        var prm = new Params();
+        var handed = new ManualResetEventSlim();
+        bool runningWhenHanded = false;
+        src.HandOver += _ => { runningWhenHanded = src.IsRunning; handed.Set(); };
+        fixed (DevParamsT* dev = &prm.Dev)
+        fixed (RxChannelParamsT* a = &prm.A)
+        fixed (RxChannelParamsT* b = &prm.B)
+        {
+            var p = new DeviceParamsT { DevParams = dev, RxChannelA = a, RxChannelB = b };
+            src.PretendRunning(Native.HwRspDx, "Antenna B", &p, (_, _) => Err.Success);
+            src.SimulateApiEvent(removed: true);
+            Assert.True(handed.Wait(3000), "the helper did not hand over");
+        }
+        Assert.True(runningWhenHanded, "the hand over waited for StopRadio/Uninit first");
+    }
 }
 
 public class AutoGainStepTests

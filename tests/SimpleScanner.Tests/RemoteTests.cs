@@ -225,7 +225,7 @@ public class RemoteTests
             var downEnd = new AnonymousPipeClientStream(PipeDirection.In, down.ClientSafePipeHandle);
             var up = new AnonymousPipeServerStream(PipeDirection.Out);
             var upEnd = new AnonymousPipeClientStream(PipeDirection.In, up.ClientSafePipeHandle);
-            var source = new FakeSource();
+            var source = new FakeSource { Serial = "FAKE" };
             var real = new Receiver(source, playAudio: false, sampleRate: 2.4e6);
             int index = hosts.Count;
             var thread = new Thread(() =>

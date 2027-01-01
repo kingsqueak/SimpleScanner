@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Data.Sqlite;
 using SimpleScanner.Trunk;
 
 namespace SimpleScanner;
@@ -140,7 +141,72 @@ public sealed class ChannelsFile
         }
         file.Groups = (file.Groups ?? []).Where(g => !string.IsNullOrWhiteSpace(g) && !MemoryStore.IsAutoGroup(g)).Distinct().ToList();
         file.TrunkedSystems = (file.TrunkedSystems ?? []).Where(s => s is not null).ToList();
+        file.ValidateTrunkedSystems();
         return file;
+    }
+
+    /// <summary>
+    /// Reject a trunk payload before anything in the stores is changed: every system needs a positive,
+    /// unique RadioReference id; sites need sane identifiers, coordinates and an optional NAC; each site
+    /// frequency must be finite, in the receiver's range and not blocked; and talkgroups need a positive
+    /// unique decimal number, a recognisable mode and a sane encryption value.
+    /// </summary>
+    private void ValidateTrunkedSystems()
+    {
+        var sids = new HashSet<int>();
+        foreach (var s in TrunkedSystems)
+        {
+            string label = s.Name is { Length: > 0 } n ? $"\"{n}\"" : "(unnamed)";
+            if (s.RrSid <= 0)
+                throw new FormatException($"Trunked system {label} has no positive RadioReference id (RrSid {s.RrSid})");
+            if (!sids.Add(s.RrSid))
+                throw new FormatException($"Trunked system {label} appears more than once with RadioReference id {s.RrSid}");
+
+            var siteIds = new HashSet<int>();
+            foreach (var t in (s.Sites ?? []).Where(t => t is not null))
+            {
+                if (t.RrSiteId <= 0)
+                    throw new FormatException($"A site of trunked system {label} has no positive site id (RrSiteId {t.RrSiteId})");
+                if (!siteIds.Add(t.RrSiteId))
+                    throw new FormatException($"A site of trunked system {label} appears more than once with site id {t.RrSiteId}");
+                if (t.Number < 0 || t.Rfss < 0)
+                    throw new FormatException($"A site of trunked system {label} has a negative number or RFSS");
+                if (t.Nac is int nac && (nac < 0 || nac > 0xFFF))
+                    throw new FormatException($"A site of trunked system {label} has an out-of-range NAC");
+                if (t.Lat is double lat && (!double.IsFinite(lat) || lat is < -90 or > 90))
+                    throw new FormatException($"A site of trunked system {label} has an out-of-range latitude");
+                if (t.Lon is double lon && (!double.IsFinite(lon) || lon is < -180 or > 180))
+                    throw new FormatException($"A site of trunked system {label} has an out-of-range longitude");
+
+                var freqs = new HashSet<double>();
+                foreach (var f in (t.Freqs ?? []).Where(f => f is not null))
+                {
+                    if (!BandPlan.IsUsableFrequency(f.Hz))
+                        throw new FormatException($"A site frequency of trunked system {label} is not a finite frequency in 0.1–2000 MHz outside a blocked band");
+                    if (!freqs.Add(f.Hz))
+                        throw new FormatException($"A site of trunked system {label} lists the same frequency more than once");
+                    if (f.Lcn is int lcn && lcn <= 0)
+                        throw new FormatException($"A site frequency of trunked system {label} has a non-positive channel number");
+                    if (!Enum.IsDefined(f.Use))
+                        throw new FormatException($"A site frequency of trunked system {label} has an unknown use");
+                }
+            }
+
+            var decs = new HashSet<int>();
+            foreach (var g in (s.Talkgroups ?? []).Where(g => g is not null))
+            {
+                if (g.Dec <= 0)
+                    throw new FormatException($"A talkgroup of trunked system {label} has a non-positive decimal number ({g.Dec})");
+                if (!decs.Add(g.Dec))
+                    throw new FormatException($"A talkgroup of trunked system {label} appears more than once with number {g.Dec}");
+                if (g.Enc is < 0 or > 2)
+                    throw new FormatException($"A talkgroup of trunked system {label} has an out-of-range encryption value");
+                string mode = g.Mode ?? "";
+                bool saneMode = mode.Length == 0 || (mode.Length is 1 or 2 && mode[0] is 'D' or 'T' && (mode.Length == 1 || mode[1] is 'E' or 'e'));
+                if (!saneMode)
+                    throw new FormatException($"A talkgroup of trunked system {label} has an unknown mode \"{mode}\"");
+            }
+        }
     }
 
     /// <summary>
@@ -171,8 +237,14 @@ public sealed class ChannelsFile
     public sealed record Result(int Added, int AlreadyStored, int Skipped, int GroupsAdded, int SystemsAdded, int SystemsReplaced,
         int SystemsKept, int SystemsRemoved, int SystemsFailed, bool Replaced)
     {
+        /// <summary>True when the database write failed and the in-memory stores were left as they were.</summary>
+        public bool Failed { get; init; }
+        /// <summary>Why a write failed, when <see cref="Failed"/> is true.</summary>
+        public string? Error { get; init; }
+
         public override string ToString()
         {
+            if (Failed) return Error ?? "could not be written";
             var parts = new List<string>
             {
                 Replaced ? $"{Added} channel{(Added == 1 ? "" : "s")} now stored" : $"{Added} channel{(Added == 1 ? "" : "s")} added",
@@ -190,8 +262,11 @@ public sealed class ChannelsFile
     }
 
     /// <summary>
-    /// Put the file's channels, groups and trunked systems into the stores. The trunked systems are written
-    /// here; the channels are not saved here.
+    /// Put the file's channels, groups and trunked systems into the stores. The trunk payload is validated
+    /// before anything changes. In replacing mode channels, groups and trunked systems are written in one
+    /// SQLite transaction (with the database backed up first); a failure rolls the transaction and the
+    /// in-memory stores back together and returns <see cref="Result.Failed"/>. In adding mode the trunked
+    /// systems are written here and the channels are saved by the caller (as before).
     /// <para>Adding: a channel already stored (the same imported row, or the same frequency, name and description)
     /// is kept as it is and joins the groups it has in the file; into an empty store every channel goes as it is.
     /// A trunked system already stored (the same RadioReference number) is left as it is.</para>
@@ -200,26 +275,21 @@ public sealed class ChannelsFile
     /// </summary>
     public Result Import(MemoryStore channels, TrunkStore? trunks, bool replace)
     {
+        ValidateTrunkedSystems();
         int added = 0, had = 0, skipped = 0;
         var take = new List<MemoryChannel>();
         foreach (var c in Channels)
         {
-            if (c.FrequencyHz is < 100_000 or > 2_000_000_000 || BandPlan.IsBlocked(c.FrequencyHz, c.BandwidthHz ?? 0)) skipped++;
+            if (c is null) { skipped++; continue; }
+            if (c.InputHz is double input && !BandPlan.IsUsableFrequency(input)) c.InputHz = null;
+            if (!BandPlan.IsUsableFrequency(c.FrequencyHz, c.BandwidthHz ?? 0)) skipped++;
             else take.Add(c);
         }
+        if (replace) return ImportReplace(channels, trunks, take, skipped);
+
         int groupsBefore = channels.KeptGroups.Count;
-        if (replace || channels.Channels.Count == 0)
+        if (channels.Channels.Count == 0)
         {
-            if (replace)
-            {
-                // The ticks that are one radio's own are not in a file: a channel that was stored keeps its.
-                var own = channels.Channels.Where(c => c.RadioScan is not null).GroupBy(RadioReference.RrImport.Row).ToDictionary(g => g.Key, g => g.First().RadioScan);
-                foreach (var c in take)
-                    if (own.TryGetValue(RadioReference.RrImport.Row(c), out var ticks)) c.RadioScan = new(ticks!);
-                channels.Channels.Clear();
-                channels.KeptGroups.Clear();
-                groupsBefore = 0;
-            }
             channels.Channels.AddRange(take);
             added = take.Count;
         }
@@ -250,29 +320,108 @@ public sealed class ChannelsFile
             foreach (var s in TrunkedSystems)
             {
                 bool stored = trunks.ByRadioReference(s.RrSid) is not null;
-                if (stored && !replace)
+                if (stored)
                 {
                     sysKept++;
                     continue;
                 }
-                var system = new TrunkSystem(0, s.RrSid, s.Name ?? "", s.Type ?? "", s.Flavor ?? "", s.Voice ?? "", s.SysId, s.Wacn,
-                    s.Location ?? "", DateTime.SpecifyKind(s.Imported, DateTimeKind.Utc));
-                var sites = (s.Sites ?? []).Where(t => t is not null).Select(t => new TrunkSite(0, 0, t.RrSiteId, t.Number, t.Rfss, t.Name ?? "",
-                    t.County ?? "", t.Nac, t.Modulation ?? "", t.TdmaControl, t.Lat, t.Lon, (t.Freqs ?? []).Where(f => f is not null).ToList()));
-                var talkgroups = (s.Talkgroups ?? []).Where(g => g is not null).Select(g => new TrunkTalkgroup(0, g.Dec, g.Alpha ?? "", g.Descr ?? "",
-                    g.Mode ?? "", g.Enc, g.Tag ?? "", g.Category ?? "", g.Listen));
+                var (system, sites, talkgroups) = ToTrunk(s);
                 if (trunks.Upsert(system, sites, talkgroups, takeTicks: true) is null) sysFailed++;
-                else if (stored) sysReplaced++;
                 else sysAdded++;
             }
-            if (replace)
-            {
-                var inFile = TrunkedSystems.Select(s => s.RrSid).ToHashSet();
-                foreach (var gone in trunks.Systems.Where(s => !inFile.Contains(s.RrSid)).ToList())
-                    if (trunks.Delete(gone.Id)) sysRemoved++;
-                    else sysFailed++;
-            }
         }
-        return new Result(added, had, skipped, groupsAdded, sysAdded, sysReplaced, sysKept, sysRemoved, sysFailed, replace);
+        return new Result(added, had, skipped, groupsAdded, sysAdded, sysReplaced, sysKept, sysRemoved, sysFailed, false);
+    }
+
+    private Result ImportReplace(MemoryStore channels, TrunkStore? trunks, List<MemoryChannel> take, int skipped)
+    {
+        if (channels.LoadFailed)
+            return Failed(skipped, channels.LoadError ?? "The stored channels could not be read, so the database is not being overwritten.");
+        if (trunks is not null)
+        {
+            if (!SameDatabase(channels.FilePath, trunks.FilePath))
+                return Failed(skipped, "The channel and trunk stores are not in the same database; replace them together in one database.");
+            if (trunks.LoadFailed)
+                return Failed(skipped, trunks.LoadError ?? "The stored trunked systems could not be read, so the database is not being overwritten.");
+        }
+
+        // Everything that can fail validation or conversion is done before the stores are touched.
+        var payloads = TrunkedSystems.Select(ToTrunk).ToList();
+        var existingSids = trunks is null ? [] : trunks.Systems.Select(s => s.RrSid).ToHashSet();
+        var inFile = TrunkedSystems.Select(s => s.RrSid).ToHashSet();
+        var gone = trunks is null ? [] : trunks.Systems.Where(s => !inFile.Contains(s.RrSid)).Select(s => s.Id).ToList();
+        var oldChannels = channels.Channels.ToList();
+        var oldGroups = channels.KeptGroups.ToList();
+        // The ticks that are one radio's own are not in a file: a channel that was stored keeps its.
+        var own = oldChannels.Where(c => c.RadioScan is not null)
+            .GroupBy(RadioReference.RrImport.Row).ToDictionary(g => g.Key, g => g.First().RadioScan);
+        foreach (var c in take)
+            if (own.TryGetValue(RadioReference.RrImport.Row(c), out var ticks)) c.RadioScan = new(ticks!);
+
+        if (!channels.PrepareRewrite())
+            return Failed(skipped, channels.SaveError ?? channels.LoadError ?? "The database could not be prepared for saving.");
+
+        channels.Channels.Clear();
+        channels.KeptGroups.Clear();
+        channels.Channels.AddRange(take);
+        foreach (string g in Groups.Where(g => !channels.KeptGroups.Contains(g))) channels.KeptGroups.Add(g);
+        int groupsAdded = channels.KeptGroups.Count;
+
+        bool committed = false;
+        try
+        {
+            using var db = channels.OpenForRewrite();
+            if (trunks is not null) TrunkStore.EnsureSchema(db);
+            using var all = db.BeginTransaction();
+            channels.WriteOn(db);
+            if (trunks is not null)
+            {
+                foreach (var (system, sites, talkgroups) in payloads)
+                    trunks.UpsertOn(db, system, sites, talkgroups, takeTicks: true);
+                foreach (long id in gone) trunks.DeleteOn(db, id);
+            }
+            long stamp = channels.ChangesOn(db);
+            all.Commit();
+            committed = true;
+            channels.CompleteRewrite(stamp);
+            trunks?.RefreshAfterTransaction(db);
+        }
+        catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            string error = e.Message;
+            channels.RecordSaveError(error);
+            trunks?.RecordSaveError(error);
+            if (!committed)
+            {
+                channels.Channels.Clear();
+                channels.Channels.AddRange(oldChannels);
+                channels.KeptGroups.Clear();
+                channels.KeptGroups.AddRange(oldGroups);
+            }
+            return new Result(0, 0, skipped, 0, 0, 0, 0, 0, 0, true) { Failed = true, Error = error };
+        }
+
+        int sysAdded = trunks is null ? 0 : payloads.Count(p => !existingSids.Contains(p.System.RrSid));
+        int sysReplaced = trunks is null ? 0 : payloads.Count - sysAdded;
+        return new Result(take.Count, 0, skipped, groupsAdded, sysAdded, sysReplaced, 0, gone.Count, 0, true);
+    }
+
+    private static Result Failed(int skipped, string error) =>
+        new(0, 0, skipped, 0, 0, 0, 0, 0, 0, true) { Failed = true, Error = error };
+
+    private static bool SameDatabase(string a, string b) =>
+        string.Equals(Path.GetFullPath(a), Path.GetFullPath(b),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private static (TrunkSystem System, List<TrunkSite> Sites, List<TrunkTalkgroup> Talkgroups) ToTrunk(SystemEntry s)
+    {
+        var system = new TrunkSystem(0, s.RrSid, s.Name ?? "", s.Type ?? "", s.Flavor ?? "", s.Voice ?? "", s.SysId, s.Wacn,
+            s.Location ?? "", DateTime.SpecifyKind(s.Imported, DateTimeKind.Utc));
+        var sites = (s.Sites ?? []).Where(t => t is not null).Select(t => new TrunkSite(0, 0, t.RrSiteId, t.Number, t.Rfss, t.Name ?? "",
+            t.County ?? "", t.Nac, t.Modulation ?? "", t.TdmaControl, t.Lat, t.Lon,
+            (t.Freqs ?? []).Where(f => f is not null).ToList())).ToList();
+        var talkgroups = (s.Talkgroups ?? []).Where(g => g is not null).Select(g => new TrunkTalkgroup(0, g.Dec, g.Alpha ?? "", g.Descr ?? "",
+            g.Mode ?? "", g.Enc, g.Tag ?? "", g.Category ?? "", g.Listen)).ToList();
+        return (system, sites, talkgroups);
     }
 }

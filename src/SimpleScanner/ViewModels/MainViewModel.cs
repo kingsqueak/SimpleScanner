@@ -133,6 +133,10 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly DispatcherTimer _timer;
     private bool _loading, _dirty;
     private int _ticks;
+    /// <summary>Settings could not be loaded (a copy of the bad file was kept) or the last save failed; empty when all is well.</summary>
+    [ObservableProperty] private string _settingsError = "";
+    /// <summary>The channel database could not be loaded or written; empty when all is well.</summary>
+    [ObservableProperty] private string _storeError = "";
     // The groups ticked for each radio. Those of the radio the controls work are the rows' ticks; this holds them between whiles.
     private readonly Dictionary<RadioViewModel, List<string>> _groups = [];
 
@@ -290,7 +294,7 @@ public sealed partial class MainViewModel : ObservableObject
         var list = QuickRange.Clean(ranges);
         _settings.SearchRanges = list;
         SearchRanges = list;
-        _settings.Save();
+        SaveSettingsNow();
     }
 
     /// <summary>The deck's "Controls for" buttons: make this radio the one the controls work, as clicking its display does.</summary>
@@ -321,6 +325,8 @@ public sealed partial class MainViewModel : ObservableObject
         _feedLogins = feedLogins;
         _memories = memories;
         _trunks = trunks ?? new Trunk.TrunkStore(memories.FilePath);
+        SettingsError = settings.LoadError ?? "";
+        StoreError = memories.LoadError ?? memories.SaveError ?? memories.LegacyImportError ?? "";
         var radios = new List<RadioViewModel>();
         foreach (var rx in receivers)
         {
@@ -335,6 +341,8 @@ public sealed partial class MainViewModel : ObservableObject
         RadioList = radios;
         _radio = radios[0];
         _radio.IsSelected = true;
+        if (StoreError.Length > 0) _radio.Status = StoreError;
+        else if (SettingsError.Length > 0) _radio.Status = SettingsError;
         foreach (var r in radios)
         {
             r.PropertyChanged += (_, e) =>
@@ -499,7 +507,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (ShownSerial is not { Length: > 0 } serial || value == ShownUse) return;
             _settings.Entry(serial).Use = value;
-            _settings.Save();
+            SaveSettingsNow();
             OnPropertyChanged();
             Radio.Status = !value && !_settings.Radios.Values.Any(r => r.Use)
                 ? "With no radio marked for use, you are asked at the next start"
@@ -515,7 +523,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (value == _settings.AskAtStart) return;
             _settings.AskAtStart = value;
-            _settings.Save();
+            SaveSettingsNow();
             OnPropertyChanged();
         }
     }
@@ -533,7 +541,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (value is null || value == SelectedRspDriver) return;
             var driver = RspDrivers.Named(value);
             _settings.RspDriver = driver;
-            _settings.Save();
+            SaveSettingsNow();
             OnPropertyChanged();
             Radio.Status = driver == RspDrivers.Current ? "" : "Takes effect when the app is next started";
         }
@@ -577,21 +585,30 @@ public sealed partial class MainViewModel : ObservableObject
     // the ticks belong to the radio: those of the one before are kept for it, and the new one's own are taken up.
     private void FollowSerial(RadioViewModel r)
     {
+        // The radio actually opened is authoritative. A changeable helper may open another than the one asked for, or
+        // the first radio may not have had a serial yet: take up the opened radio's own settings and stop treating the
+        // missing radio's settings as if they belonged to it.
+        string? now = r.Serial is { Length: > 0 } serial ? serial : null;
+        bool changed = now is not null && _serials[r] != now;
+        if (changed)
+        {
+            string? was = _serials[r];
+            _serials[r] = now!;
+            if (was is { Length: > 0 })
+            {
+                KeepGroups(_settings.Entry(was), GroupsOf(r));
+                _dirty = true;
+            }
+            var kept = _settings.ForFirstRadio(now);
+            r.LoadSettings(kept);
+            _groups[r] = PickedGroups(kept);
+            if (r == Radio) RefreshMemories(_groups[r]);
+            _dirty = true;
+            if (r == RadioList[0]) _settings.RadioSerial = now;
+        }
         // Until it is done changing over, the serial number is still the one before.
         if (!r.IsBusy && r.Serial is { Length: > 0 } open) r.TakeBiasT(_settings.Radios.GetValueOrDefault(open));
-        if (r.Serial is not { Length: > 0 } now || _serials[r] == now) return;
-        string? was = _serials[r];
-        _serials[r] = now;
-        if (was is { Length: > 0 })
-        {
-            KeepGroups(_settings.Entry(was), GroupsOf(r));
-            if (_settings.Radios.TryGetValue(now, out var kept) && kept.Groups is not null)
-            {
-                _groups[r] = PickedGroups(kept);
-                if (r == Radio) RefreshMemories(_groups[r]);
-            }
-            _dirty = true;
-        }
+        if (!changed) return;
         if (r != Radio) return;
         foreach (var m in Memories) m.ScanChanged();
         RefreshActive();
@@ -707,7 +724,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void ScanTicksChanged()
     {
         if (_ticking) return;
-        _memories.Save();
+        SaveMemories();
         Rescan();
         RefreshActive();
     }
@@ -789,7 +806,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (value == _settings.Window) return;
             _settings.Window = value;
-            _settings.Save();
+            SaveSettingsNow();
         }
     }
 
@@ -801,7 +818,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (value == _settings.MiniWindow) return;
             _settings.MiniWindow = value;
-            _settings.Save();
+            SaveSettingsNow();
         }
     }
 
@@ -812,14 +829,38 @@ public sealed partial class MainViewModel : ObservableObject
         set
         {
             _settings.ChannelColumns = value;
-            _settings.Save();
+            SaveSettingsNow();
         }
     }
 
     /// <summary>The RadioReference browser's account name and place, kept with the settings.</summary>
     public Settings.RrPlace RadioReferencePlace => _settings.RadioReference ??= new Settings.RrPlace();
 
-    public void SaveSettings() => _settings.Save();
+    public void SaveSettings() => SaveSettingsNow();
+
+    private bool SaveSettingsNow()
+    {
+        if (_settings.Save())
+        {
+            SettingsError = _settings.LoadError ?? "";
+            return true;
+        }
+        SettingsError = (_settings.LoadError is { Length: > 0 } load ? load + " " : "")
+            + (_settings.LastSaveError ?? "The settings could not be written.");
+        return false;
+    }
+
+    private bool SaveMemories()
+    {
+        if (_memories.Save())
+        {
+            if (!_memories.LoadFailed) StoreError = _memories.LegacyImportError ?? "";
+            return true;
+        }
+        StoreError = _memories.SaveError ?? _memories.LoadError ?? "The stored channels could not be written.";
+        Radio.Status = StoreError;
+        return false;
+    }
 
     /// <summary>The settings themselves, for windows that keep a few of their own there (the hunter's fill-in).</summary>
     internal Settings Settings => _settings;
@@ -843,6 +884,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         RefreshMemories();
         foreach (var r in RadioList) r.StoreReloaded();
+        if (!_memories.LoadFailed) StoreError = "";
         Radio.Status = RadioList.Any(r => r.IsScanning)
             ? "The stored channels were changed outside the program and read again; the scan goes on with the ones it began with"
             : "The stored channels were changed outside the program and read again";
@@ -1092,8 +1134,12 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
         // A channel already stored here is renamed and keeps what else is known about it.
+        var oldPicked = radio.Picked;
         var all = _memories.FindAll(radio.FrequencyHz);
         var channel = radio.Picked is not null && all.Contains(radio.Picked) ? radio.Picked : all.FirstOrDefault();
+        bool added = channel is null;
+        (string Name, Mode? Mode, double? BandwidthHz, List<string> Groups)? previous = channel is null ? null
+            : (channel.Name, channel.Mode, channel.BandwidthHz, channel.Groups.ToList());
         if (channel is null)
         {
             channel = new MemoryChannel { FrequencyHz = radio.FrequencyHz };
@@ -1107,7 +1153,21 @@ public sealed partial class MainViewModel : ObservableObject
         string? group = SelectedGroups is [var only] && !MemoryStore.IsAutoGroup(only) ? only : channel.Groups.Count == 0 ? "My channels" : null;
         if (group is not null && !channel.Groups.Contains(group)) channel.Groups.Add(group);
         radio.Picked = channel;
-        _memories.Save();
+        if (!SaveMemories())
+        {
+            if (added) _memories.Channels.Remove(channel);
+            else if (previous is { } p)
+            {
+                channel.Name = p.Name;
+                channel.Mode = p.Mode;
+                channel.BandwidthHz = p.BandwidthHz;
+                channel.Groups.Clear();
+                channel.Groups.AddRange(p.Groups);
+            }
+            radio.Picked = oldPicked;
+            radio.Status = StoreError;
+            return;
+        }
         NewName = "";
         radio.Status = "";
         RefreshMemories();
@@ -1118,9 +1178,16 @@ public sealed partial class MainViewModel : ObservableObject
     private void DeleteChannel()
     {
         if (SelectedMemory is null) return;
+        var channel = SelectedMemory.Channel;
+        int at = _memories.Channels.IndexOf(channel);
+        if (at < 0) return;
         StopScans();
-        _memories.Channels.Remove(SelectedMemory.Channel);
-        _memories.Save();
+        _memories.Channels.RemoveAt(at);
+        if (!SaveMemories())
+        {
+            _memories.Channels.Insert(Math.Min(at, _memories.Channels.Count), channel);
+            return;
+        }
         RefreshMemories();
     }
 
@@ -1144,7 +1211,12 @@ public sealed partial class MainViewModel : ObservableObject
             if (_memories.ReloadIfChangedOnDisk()) MemoriesReloaded();
             _trunks.ReloadIfChangedOnDisk();
         }
-        foreach (var r in RadioList) r.Tick();
+        foreach (var r in RadioList)
+        {
+            r.Tick();
+            // A helper restarted mid-run may also have opened a different radio in place of the one asked for.
+            FollowSerial(r);
+        }
         Sound.RadioName = Radio.Name;
         Sound.RadioOn = Radio.ShapingOn;
         Sound.ReductionDb = Math.Round(Radio.ShapingReductionDb, 1);
@@ -1178,13 +1250,14 @@ public sealed partial class MainViewModel : ObservableObject
         _settings.Groups = GroupsOf(first);       // the shared ones of before, for a build from before
         _settings.Group = null;
         _settings.AudioDevice = SelectedAudioDevice == DefaultDevice ? null : SelectedAudioDevice;
-        _settings.Save();
+        SaveSettingsNow();
     }
 
     public void Shutdown()
     {
         _timer.Stop();
         KeepFeedPasswords();        // one typed in the last moment, before the settings say whether one is kept
+        KeepStreamPassword();       // likewise for the stream server's password
         Save();
         StopFeeds();
         StopStreams();

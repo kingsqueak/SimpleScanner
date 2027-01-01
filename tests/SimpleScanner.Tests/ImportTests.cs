@@ -89,7 +89,9 @@ public class ImportTests
             // As written before a channel could be in several groups, and before the database.
             File.WriteAllText(old, """[{"Name":"Tower","FrequencyHz":121300000,"Group":"Manchester (KMHT)","Scan":true,"Mode":"Am"}]""");
             var store = MemoryStore.Load(path);
-            Assert.Equal(1, store.AddFromJson(old));
+            var firstRead = store.AddFromJson(old);
+            Assert.True(firstRead.Succeeded);
+            Assert.Equal(1, firstRead.Added);
             Assert.Equal(["Manchester (KMHT)"], store.Channels[0].Groups);
 
             RadioReferenceCsv.Import(store, RadioReferenceCsv.Parse(Csv), "Hillsborough");
@@ -111,8 +113,12 @@ public class ImportTests
             Assert.Equal(["Fire", "Hillsborough", "Manchester (KMHT)"], back.GroupNames());
 
             // The same old file again adds nothing; into an empty store it goes whole.
-            Assert.Equal(0, back.AddFromJson(old));
-            Assert.Equal(0, back.AddFromJson(old + ".missing"));
+            var again = back.AddFromJson(old);
+            Assert.True(again.Succeeded);
+            Assert.Equal(0, again.Added);
+            var missing = back.AddFromJson(old + ".missing");
+            Assert.False(missing.Succeeded);
+            Assert.Equal(LegacyImportStatus.ReadFailed, missing.Status);
         }
         finally { File.Delete(path); File.Delete(old); }
     }

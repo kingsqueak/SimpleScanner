@@ -64,7 +64,7 @@ public static class RadioReferenceCsv
                 Format = format.Length > 0 ? format : null,
                 Tone = Opt(cTone)?.Replace("|", " "),
                 Callsign = Opt(cCall),
-                InputHz = TryMHz(Cell(cIn), out double input) && input > 0 ? input : null,
+                InputHz = TryMHz(Cell(cIn), out double input) && BandPlan.IsUsableFrequency(input) ? input : null,
                 StationClass = Opt(cClass),
                 ImportKey = string.Join('|', (hz / 1e6).ToString("0.#####", CultureInfo.InvariantCulture), agency, desc, alpha),
             });
@@ -87,7 +87,8 @@ public static class RadioReferenceCsv
             .GroupBy(c => c.ImportKey!).ToDictionary(g => g.Key, g => g.First());
         foreach (var c in channels)
         {
-            if (c.FrequencyHz is < 100_000 or > 2_000_000_000 || BandPlan.IsBlocked(c.FrequencyHz, c.BandwidthHz ?? 0))
+            if (c.InputHz is double input && !BandPlan.IsUsableFrequency(input)) c.InputHz = null;
+            if (!BandPlan.IsUsableFrequency(c.FrequencyHz, c.BandwidthHz ?? 0))
             {
                 skipped++;
                 continue;
@@ -130,8 +131,13 @@ public static class RadioReferenceCsv
     private static bool TryMHz(string text, out double hz)
     {
         bool ok = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v);
+        if (!ok || !double.IsFinite(v))
+        {
+            hz = 0;
+            return false;
+        }
         hz = Math.Round(v * 1e6 / 10) * 10;
-        return ok;
+        return double.IsFinite(hz);
     }
 
     /// <summary>CSV as RFC 4180 has it: quoted cells may hold commas, line breaks and doubled quotes.</summary>

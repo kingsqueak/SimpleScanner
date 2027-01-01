@@ -60,6 +60,9 @@ public interface IIqSource : IDisposable
     bool HasBiasT { get; }
     /// <summary>DC on the antenna socket that has it. Off unless asked for; may be set before the radio is started.</summary>
     bool BiasT { get; set; }
+    /// <summary>Whether DC may be on the antenna socket now: the bias T as the radio last accepted it (conservatively on
+    /// after a failed disable). False before the radio is opened; may differ from <see cref="BiasT"/> after a failed write.</summary>
+    bool BiasTApplied => BiasT;
     /// <summary>The radio has a notch filter for the FM broadcast band (known once started).</summary>
     bool HasFmNotch { get; }
     /// <summary>Cut the FM broadcast band ahead of the tuner, so strong stations there cannot overload it.</summary>

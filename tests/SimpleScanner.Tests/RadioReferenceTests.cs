@@ -588,6 +588,37 @@ public class RadioReferenceTests
     }
 
     [Fact]
+    public async Task A_load_that_cannot_be_saved_is_rolled_back_reported_and_retryable()
+    {
+        var (vm, _, store, _) = await Browser();
+        vm.Zip = "03101";
+        await vm.FindZipCommand.ExecuteAsync(null);
+        int told = 0;
+        vm.Loaded += () => told++;
+        string path = StorePath(store);
+        // A directory at the database path makes saving fail even though the store was fresh.
+        Directory.CreateDirectory(path);
+        try
+        {
+            vm.Roots[0].Children[0].IsChecked = true;                 // Police: Manchester and Nashua
+            await vm.LoadCommand.ExecuteAsync(null);
+            Assert.Equal(0, told);                                    // no success callback
+            Assert.Empty(store.Channels);                             // rolled back, not shown as saved
+            Assert.False(string.IsNullOrEmpty(vm.PersistenceError));
+            Assert.Contains("could not be written", vm.PersistenceError);
+            Assert.Contains("could not be written", vm.ShownStatus);
+        }
+        finally { Directory.Delete(path, true); }
+
+        // Once the database can be written, loading again succeeds.
+        await vm.LoadCommand.ExecuteAsync(null);
+        Assert.Equal(1, told);
+        Assert.Equal("", vm.PersistenceError);
+        Assert.Equal(["Manch PD 1", "Manch PD 2", "Nashua PD"], store.Channels.Select(c => c.Name));
+        Assert.Equal(3, MemoryStore.Load(path).Channels.Count);
+    }
+
+    [Fact]
     public async Task Lists_not_tied_to_a_town_are_located_by_county_state_or_country_and_telemetry_is_not_ticked()
     {
         var (vm, _, store, _) = await Browser();

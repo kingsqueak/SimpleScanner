@@ -125,6 +125,8 @@ public abstract class RtlSourceBase : IIqSource
     private volatile bool _upconverts;
     private volatile int _gainStep, _activeStep;
     private volatile bool _autoGain = true, _tunerAgc, _digitalAgc, _offsetTuning, _biasT;
+    // Whether the dongle may have DC on its antenna now. A failed disable leaves this true; only a successful off clears it.
+    private volatile bool _biasTApplied;
     private double _ppm, _bandwidthHz;
     private string _hfMode = HfAutomatic;
     private volatile int _direct;                       // 0 the tuner, 1 the I branch, 2 the Q branch
@@ -380,6 +382,14 @@ public abstract class RtlSourceBase : IIqSource
             _tuner = opened.Tuner;
             _gains = opened.Gains.Length > 0 ? opened.Gains : [0];
             _upconverts = opened.Upconverts;
+            // Another dongle opened in place of the one asked for must not inherit its switches.
+            if (Serial is { Length: > 0 } wanted && wanted != opened.Radio.Serial)
+            {
+                ResetForAnotherRadio();
+                RadioLog.Write($"rtl: asked for {wanted}, opened {opened.Radio.Serial} instead; switches are off until its settings are loaded");
+            }
+            Serial = opened.Radio.Serial;
+            _biasTApplied = true;             // unknown until the off/on request below is accepted
             _gainStep = Math.Clamp(_gainStep, 0, _gains.Length - 1);
             Volatile.Write(ref _rate, rate);
 
@@ -412,14 +422,17 @@ public abstract class RtlSourceBase : IIqSource
             ApplyGainLocked();
             ApplyFilterLocked();
             DeviceSetRtlAgc(_digitalAgc);
-            // DC only on the dongle it was switched on for, never on another opened because that one is not there.
-            if (_biasT && Serial is { } wanted && wanted != opened.Radio.Serial)
-            {
-                _biasT = false;
-                RadioLog.Write($"rtl: the bias T was on for {wanted}; off for {opened.Radio.Serial}, opened in its place");
-            }
             // Always, off too: it stays on in a dongle whose last program ended without switching it off.
-            DeviceSetBiasTee(_biasT);
+            try
+            {
+                DeviceSetBiasTee(_biasT);
+                _biasTApplied = _biasT;
+            }
+            catch
+            {
+                if (!_biasT) _biasTApplied = true;    // an off that was refused may have left DC on
+                throw;
+            }
             double reach = Math.Min(hz, TunerMaxHz);
             DeviceSetCenter((uint)reach);
             _appliedHz = reach;
@@ -439,11 +452,32 @@ public abstract class RtlSourceBase : IIqSource
         }
     }
 
+    // Called when a different dongle than the one asked for was opened: nothing of the other's configuration is kept.
+    private void ResetForAnotherRadio()
+    {
+        _biasT = false;
+        _tunerAgc = false;
+        _digitalAgc = false;
+        _offsetTuning = false;
+        _hfMode = HfAutomatic;
+        _bandwidthHz = 0;
+        _ppm = 0;
+        _autoGain = true;
+        _gainStep = 0;
+        _activeStep = 0;
+        _manualGainSent = null;
+    }
+
     // Under _ctl.
     private void CloseQuietly()
     {
-        // The dongle would keep the DC on for as long as it has power.
-        try { if (_open && _biasT) DeviceSetBiasTee(false); } catch (Exception ex) { RadioLog.Write($"rtl: switching the bias T off: {ex.Message}"); }
+        // The dongle would keep the DC on for as long as it has power. On every open dongle always try to switch it
+        // off, whatever was last wanted or recorded: an earlier disable may have failed and left it on.
+        if (_open)
+        {
+            try { DeviceSetBiasTee(false); _biasTApplied = false; }
+            catch (Exception ex) { _biasTApplied = true; RadioLog.Write($"rtl: switching the bias T off: {ex.Message}"); }
+        }
         try { DeviceStopStream(); } catch (Exception ex) { RadioLog.Write($"rtl: stopping the stream: {ex.Message}"); }
         try { if (_open) CloseDevice(); } catch (Exception ex) { RadioLog.Write($"rtl: closing: {ex.Message}"); }
         _open = false;
@@ -524,6 +558,8 @@ public abstract class RtlSourceBase : IIqSource
     /// <summary>Offered on every dongle: some have the parts for it (RTL-SDR Blog's, some of Nooelec's) and nothing tells which.</summary>
     public bool HasBiasT => true;
     /// <summary>DC on the antenna socket. It belongs to the dongle it was set for: where another is opened in its place it is off.</summary>
+    public bool BiasTApplied => _biasTApplied;
+
     public bool BiasT
     {
         get => _biasT;
@@ -531,11 +567,21 @@ public abstract class RtlSourceBase : IIqSource
         {
             lock (_ctl)
             {
-                if (_biasT == value) return;
+                bool changed = _biasT != value;
                 _biasT = value;
-                if (_open) Try(() => DeviceSetBiasTee(value), "the bias T");
+                if (!_open) return;
+                // Setting the value already wanted still retries when it was not applied (a failed disable leaves DC possibly on).
+                if (!changed && _biasTApplied == value) return;
+                ApplyBiasTLocked(value);
             }
         }
+    }
+
+    // Under _ctl. Only an accepted device call changes what is recorded as applied; a failed disable remains possibly on.
+    private void ApplyBiasTLocked(bool on)
+    {
+        if (TryDevice(() => DeviceSetBiasTee(on), "the bias T")) _biasTApplied = on;
+        else if (!on) _biasTApplied = true;
     }
     public bool HasFmNotch => false;
     public bool FmNotch { get => false; set { } }
@@ -745,19 +791,22 @@ public abstract class RtlSourceBase : IIqSource
 
     // Under _ctl. The same failure is said once in ten seconds, with how often it came: a slider moved would otherwise fill the log.
     private readonly Dictionary<string, (long Said, int Since)> _tryFailures = [];
-    private void Try(Action a, string what)
+    private void Try(Action a, string what) => TryDevice(a, what);
+
+    private bool TryDevice(Action a, string what)
     {
-        try { a(); }
+        try { a(); return true; }
         catch (Exception ex)
         {
             bool known = _tryFailures.TryGetValue(what, out var was);
             if (known && Stopwatch.GetElapsedTime(was.Said) < TimeSpan.FromSeconds(10))
             {
                 _tryFailures[what] = (was.Said, was.Since + 1);
-                return;
+                return false;
             }
             _tryFailures[what] = (Stopwatch.GetTimestamp(), 0);
             RadioLog.Write($"rtl: setting {what} failed: {ex.Message}{(was.Since > 0 ? $" ({was.Since} more since the last such line)" : "")}");
+            return false;
         }
     }
 

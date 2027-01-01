@@ -89,6 +89,8 @@ public sealed unsafe class SdrPlaySource : IIqSource
     private readonly AutoGainStep _auto = new();
     private float[] _i = [], _q = [];
     private bool _running, _autoGain = true, _biasT, _fmNotch, _hdr = true;
+    // The bias T as the radio has accepted it; after a failed disable it stays on (may be on).
+    private volatile bool _biasTApplied;
     private double _ppm;
     private int _gainStep, _activeStep, _ifGr = 40;
     private string _antenna = "Antenna A";
@@ -311,7 +313,10 @@ public sealed unsafe class SdrPlaySource : IIqSource
                     throw new InvalidOperationException("No SDRplay radio found. Check that it is plugged in and that no other program is using it.");
                 _device = devices[pick];
                 _tuner = Native.TunerA;
-                if (_device.HwVer == Native.HwRspDuo) ChooseDuoMode(SerialOf(&devices[pick]));
+                string openedSerial = SerialOf(&devices[pick]);
+                // A radio opened in place of the one asked for must not inherit the missing radio's switches.
+                AdoptOpenedRadio(openedSerial);
+                if (_device.HwVer == Native.HwRspDuo) ChooseDuoMode(openedSerial);
                 _device.Tuner = _tuner;
                 fixed (DeviceT* d = &_device) Check(Native.SelectDevice(d), "open the radio");
             }
@@ -326,6 +331,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
             if (!Antennas.Contains(_antenna)) _antenna = Antennas[0];
             _refused.Clear();
 
+            bool biasTSupported = false;
             try
             {
                 DeviceParamsT* p;
@@ -341,7 +347,8 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 TakePower();
                 p->DevParams->FsFreq.FsHz = sampleRate;
                 if (isDx) p->DevParams->RspDxParams.AntennaSel = Antennas.ToList().IndexOf(_antenna);
-                WriteBiasT(p, out _, out _);
+                WriteBiasT(p, out Update biasReason, out UpdateExt1 biasExt);
+                biasTSupported = biasReason != Update.None || biasExt != UpdateExt1.None;
                 WriteFmNotch(p, out _, out _);
                 p->DevParams->Ppm = _ppm;
                 WriteHdr(p);
@@ -380,6 +387,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 throw;
             }
             _running = true;
+            _biasTApplied = biasTSupported && _biasT;
             TuningStarted(centerHz);
             Volatile.Write(ref _lastStream, Stopwatch.GetTimestamp());
             _started = Stopwatch.GetTimestamp();
@@ -405,6 +413,20 @@ public sealed unsafe class SdrPlaySource : IIqSource
 
     private void StopRadio()
     {
+        if (_pretending)
+        {
+            lock (_gate)
+            {
+                if (!_running) return;
+                _running = false;
+                _housekeeping?.Dispose();
+                _housekeeping = null;
+                _params = null;
+                _pretending = false;
+                UpdateDeviceForTest = null;
+            }
+            return;
+        }
         lock (_lifecycle)
         {
             Timer? timer;
@@ -417,16 +439,36 @@ public sealed unsafe class SdrPlaySource : IIqSource
             }
             timer?.Dispose();
             ReportStats();
-            // Uninit waits for the stream callback to return, so it is called outside _gate,
-            // which the callback's listeners may want.
-            var err = Native.Uninit(_device.Dev);
-            lock (_gate)
+            // In a helper a native stop that does not return must not keep the helper alive for ever:
+            // ask the parent for a replacement from here while Uninit is still blocked.
+            int stopState = 0;
+            Timer? handOver = null;
+            if (HandOverStalls && HandOver is not null)
             {
-                Release();
-                _params = null;
-                // If the API would not stop, a callback may still arrive: leave it a live handle
-                // to find (a small leak) rather than a freed one.
-                if (err == Err.Success && _self.IsAllocated) _self.Free();
+                handOver = new Timer(_ =>
+                {
+                    if (Interlocked.CompareExchange(ref stopState, 2, 0) == 0)
+                        HandingOver("the radio stop did not return");
+                }, null, StopHandOverMs, Timeout.Infinite);
+            }
+            try
+            {
+                // Uninit waits for the stream callback to return, so it is called outside _gate,
+                // which the callback's listeners may want.
+                var err = Native.Uninit(_device.Dev);
+                lock (_gate)
+                {
+                    Release();
+                    _params = null;
+                    // If the API would not stop, a callback may still arrive: leave it a live handle
+                    // to find (a small leak) rather than a freed one.
+                    if (err == Err.Success && _self.IsAllocated) _self.Free();
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref stopState, 1);
+                handOver?.Dispose();
             }
         }
     }
@@ -764,6 +806,53 @@ public sealed unsafe class SdrPlaySource : IIqSource
         _antenna = Antennas.Contains(antenna) ? antenna : Antennas[0];
         _tuner = hwVer == Native.HwRspDuo ? DuoTunerFor(_antenna) : Native.TunerA;
     }
+
+    /// <summary>
+    /// The radio actually opened is authoritative. When it is not the serial asked for, the switches that belong to
+    /// that requested radio are put back to safe defaults (bias T off) before anything is written; the caller adopts
+    /// the opened serial so the next start targets this radio. Returns true when another radio was opened.
+    /// </summary>
+    internal bool AdoptOpenedRadio(string openedSerial)
+    {
+        bool fallback = Serial is { Length: > 0 } wanted && wanted != openedSerial;
+        if (fallback)
+        {
+            ResetForAnotherRadio();
+            RadioLog.Write($"{Description}: asked for {Serial}, opened {openedSerial} instead; switches are off until its settings are loaded");
+        }
+        Serial = openedSerial;
+        return fallback;
+    }
+
+    private void ResetForAnotherRadio()
+    {
+        _biasT = false;
+        _biasTApplied = false;
+        _fmNotch = false;
+        _hdr = false;
+        _hdrWidthKhz = DefaultHdrWidthKhz;
+        _hdrDirty = false;
+        _ppm = 0;
+        _autoGain = true;
+        _gainStep = 0;
+        _ifGr = 40;
+        _grCmd = 40;
+        _antenna = AntennasFor(_device.HwVer)[0];
+    }
+
+    // Test seam: make a model look running with these parameters and updates handled by `update`, without the API.
+    private bool _pretending;
+    internal Func<Update, UpdateExt1, Err>? UpdateDeviceForTest { get; set; }
+
+    internal unsafe void PretendRunning(byte hwVer, string antenna, DeviceParamsT* p, Func<Update, UpdateExt1, Err> update)
+    {
+        PretendOpened(hwVer, antenna);
+        _params = p;
+        _running = true;
+        _pretending = true;
+        _biasTApplied = false;
+        UpdateDeviceForTest = update;
+    }
     private bool OnHiZ => IsDuo && _antenna == DuoTuner1HiZ;
 
     // The settings of the tuner in use: tuner B's are a channel of their own (API spec, the example in section 4).
@@ -847,16 +936,19 @@ public sealed unsafe class SdrPlaySource : IIqSource
     private Err Send(Update reason, UpdateExt1 ext, string what)
     {
         long start = Stopwatch.GetTimestamp();
-        var err = Native.UpdateDevice(_device.Dev, _tuner, reason, ext);
+        var hook = UpdateDeviceForTest;
+        var err = hook is not null ? hook(reason, ext) : Native.UpdateDevice(_device.Dev, _tuner, reason, ext);
         _stats.Other(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         if (err != Err.Success && _refused.Add(what))
-            Log($"the API refused a change of {what} (update 0x{(uint)reason:x8}, ext 0x{(uint)ext:x8}): {Native.ErrorText(err)}");
+            Log($"the API refused a change of {what} (update 0x{(uint)reason:x8}, ext 0x{(uint)ext:x8}): {(hook is not null ? err.ToString() : Native.ErrorText(err))}");
         return err;
     }
 
     // No bias T on the RSP1. The RSPdx and RSP2 have it on Antenna B, the RSPduo on Tuner 2: it is switched on
     // only there. Before the radio is found the model is not known (0), and the answer is yes.
     public bool HasBiasT => _device.HwVer is not Native.HwRsp1;
+
+    public bool BiasTApplied => _biasTApplied;
 
     public bool BiasT
     {
@@ -865,14 +957,29 @@ public sealed unsafe class SdrPlaySource : IIqSource
         {
             lock (_gate)
             {
-                if (value == _biasT) return;
+                bool changed = value != _biasT;
                 _biasT = value;
                 if (!_running) return;
-                WriteBiasT(_params, out Update reason, out UpdateExt1 ext);
-                if (reason != Update.None || ext != UpdateExt1.None)
-                    Send(reason, ext, "bias T");
+                // A retry of the value already wanted is still made when it was not applied: a failed disable leaves
+                // the radio possibly on, so setting off again must try again.
+                if (!changed && _biasTApplied == value) return;
+                ApplyBiasTLocked();
             }
         }
+    }
+
+    // Under _gate. Only a successful update changes the applied state; a failed disable leaves it possibly on.
+    private void ApplyBiasTLocked()
+    {
+        WriteBiasT(_params, out Update reason, out UpdateExt1 ext);
+        if (reason == Update.None && ext == UpdateExt1.None)
+        {
+            _biasTApplied = false;
+            return;
+        }
+        var err = Send(reason, ext, "bias T");
+        if (err == Err.Success) _biasTApplied = _biasT;
+        else if (!_biasT) _biasTApplied = true;
     }
 
     /// <summary>Puts the bias T switch into the radio's settings, in the place this model keeps it,
@@ -1207,6 +1314,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
     // No samples for this long and the stream is taken as dead. The callback runs every millisecond
     // or so; retunes and gain changes do not pause it.
     private const double StallSeconds = 3, RecoveryWindowSeconds = 60;
+    private const int StopHandOverMs = 5000;
 
     private enum Trouble { Stalled, Removed, Failure }
 
@@ -1239,11 +1347,17 @@ public sealed unsafe class SdrPlaySource : IIqSource
             string? serial = Serial;
             bool only = OnlyThisRadio;
             string? target = Radio?.Serial ?? serial;
-            StopRadio();
-            _simulateStall = false;
             string giveUp = trouble == Trouble.Stalled
                 ? $"The {name} stopped sending samples"
                 : trouble == Trouble.Removed ? $"The {name} dropped off USB" : $"The {name} reported a failure";
+            // In a helper, a jammed radio's Uninit can block for ever. The helper is about to be sacrificed
+            // anyway, so tell the parent before any native stop it may wait for.
+            if (HandOverStalls && HandOver is not null)
+            {
+                if (HandingOver(again ? $"{what} again" : what)) return;
+            }
+            StopRadio();
+            _simulateStall = false;
             if (again)
             {
                 Failed?.Invoke($"{giveUp} again. Unplug it, plug it back in, then switch it on.");

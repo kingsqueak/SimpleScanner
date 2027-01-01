@@ -75,10 +75,10 @@ public class TrunkControllerTests
                 case "status": Note(One([Rfss(1), Iden, IdenTdma])); break;
                 case "other": Note(One([Rfss(9)])); break;
                 case "bad": Note(One([Rfss(1) with { CrcOk = false }])); break;
-                case "quiet": For(arg, true, default); break;
+                case "quiet": For(arg, true, default(TrunkVoice)); break;
                 case "voice": For(arg, true, talking); break;
                 case "away": For(arg, false, talking); break;
-                case "awayquiet": For(arg, false, default); break;
+                case "awayquiet": For(arg, false, default(TrunkVoice)); break;
                 case "envoice": Note(One(null, true, new TrunkVoice(true, true, 0, false))); break;
                 case "end": Note(One()); break;
                 case "grant": Note(One([Sent(Grant(ch, tg))], voice: during)); break;
@@ -493,5 +493,85 @@ public class TrunkControllerTests
         Assert.Equal(100, r.C.Active?.Talkgroup);
         Assert.Equal(TrunkOutcome.Heard, r.Logged(300)?.Outcome);
         Assert.Null(r.C.LaneCall(2));
+    }
+
+    // ---- M1: a fresh grant is not suppressed just because a call ended recently -------------------------------------
+
+    [Fact]
+    public void AFreshGrantImmediatelyAfterTheHangTimeIsFollowed()
+    {
+        var rig = new Rig();
+        rig.Run("start", 0);
+        rig.Run("status", 0);
+        Assert.Equal(TrunkAction.Follow, rig.Run("grant", 100));
+        rig.Run("voice", 2.5);
+        rig.Run("end", 0);
+        rig.Run("quiet", 1.1);
+        Assert.Equal(TrunkState.Control, rig.C.State);
+        Assert.Single(rig.C.Calls);
+        Assert.Equal(TrunkOutcome.Heard, rig.C.Calls[0].Outcome);
+
+        // The control channel was heard all through the call, so this is a new call, not a repeat from a hop.
+        Assert.Equal(TrunkAction.Follow, rig.Run("grant", 100));
+        Assert.Equal(100, rig.C.Active?.Talkgroup);
+        Assert.Equal(TrunkOutcome.Following, rig.C.Active?.Outcome);
+    }
+
+    [Fact]
+    public void ARepeatedGrantAfterAHopIsStillSuppressed()
+    {
+        var c = new TrunkController(Def, Filter, new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc));
+        c.Start(0);
+        double now = 0.02;
+        c.Step(now, [Rfss(1), Iden, IdenTdma], true, default(TrunkVoice));
+        Assert.Equal(TrunkState.Control, c.State);
+        now += 0.02;
+        Assert.Equal(TrunkAction.Follow, c.Step(now, [Grant(0x302C, 100)], true, default(TrunkVoice)));
+        c.MarkHop(0);
+        now += 0.02;
+        c.Step(now, [], false, new TrunkVoice(true, false, 0, true));
+        now += 2.2;
+        c.Step(now, [], false, new TrunkVoice(true, false, 0, true));
+        now += 0.02;
+        c.Step(now, [], false, default(TrunkVoice));
+        now += 1.05;
+        Assert.Equal(TrunkAction.WatchControl, c.Step(now, [], false, default(TrunkVoice)));
+        Assert.Equal(TrunkState.Control, c.State);
+        Assert.Single(c.Calls);
+        // Back from the hop: the control channel repeats the call we left; it is not followed again.
+        now += 0.02;
+        Assert.Equal(TrunkAction.None, c.Step(now, [Grant(0x302C, 100)], true, default(TrunkVoice)));
+        Assert.Null(c.Active);
+        Assert.Single(c.Calls);
+    }
+
+    [Fact]
+    public void AGrantForTheOtherTdmaSlotIsNotSuppressedByTheCallJustEndedAway()
+    {
+        var c = new TrunkController(Def, Filter, new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc));
+        c.Start(0);
+        double now = 0.02;
+        c.Step(now, [Rfss(1), Iden, IdenTdma], true, default(TrunkVoice));
+        now += 0.02;
+        // Slot 0 of carrier 22, on 851.14375 MHz.
+        Assert.Equal(TrunkAction.Follow, c.Step(now, [Grant(0x302C, 100)], true, default(TrunkVoice)));
+        Assert.Equal(0, c.Active!.Slot);
+        c.MarkHop(0);
+        now += 0.02;
+        c.Step(now, [], false, new TrunkVoice(true, false, 0, true));
+        now += 2.2;
+        c.Step(now, [], false, new TrunkVoice(true, false, 0, true));
+        now += 0.02;
+        c.Step(now, [], false, default(TrunkVoice));
+        now += 1.05;
+        Assert.Equal(TrunkAction.WatchControl, c.Step(now, [], false, default(TrunkVoice)));
+        Assert.Equal(TrunkState.Control, c.State);
+        Assert.Single(c.Calls);
+
+        // The other slot of the same carrier and talkgroup is another call, not a repeat of the one left.
+        now += 0.02;
+        Assert.Equal(TrunkAction.Follow, c.Step(now, [Grant(0x302D, 100)], true, default(TrunkVoice)));
+        Assert.Equal(1, c.Active!.Slot);
+        Assert.Equal(851_006_250 + 22 * 6250, c.Active.Hz);
     }
 }

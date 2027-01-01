@@ -66,7 +66,8 @@ public sealed partial class RadioChooserViewModel : ObservableObject
             _driver = RspDrivers.Named(value);
             _driverChanged = true;
             _settings.RspDriver = _driver;
-            _settings.Save();
+            if (!_settings.Save())
+                Status = "The settings could not be written: " + (_settings.LastSaveError ?? "the settings file is not writable");
             OnPropertyChanged();
             SearchCommand.Execute(null);
         }
@@ -186,7 +187,11 @@ public sealed partial class RadioChooserViewModel : ObservableObject
         var chosen = Chosen;
         _settings.AskAtStart = !DontAsk;
         _settings.Choose([.. Radios.Select(r => r.Radio)], chosen);
-        _settings.Save();
+        if (!_settings.Save())
+        {
+            Status = "The settings could not be written: " + (_settings.LastSaveError ?? "the settings file is not writable");
+            return;
+        }
         Starting = true;
         Status = chosen.Count == 0 ? "Opening…" : "Starting…";
         Done?.Invoke(chosen);

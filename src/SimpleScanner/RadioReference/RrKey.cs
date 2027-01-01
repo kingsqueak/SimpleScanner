@@ -123,15 +123,64 @@ public sealed class FileLogins(string folder, string fileName = FileLogins.Radio
     }
 }
 
-/// <summary>The macOS login keychain, as a generic password of the service "SimpleScanner RadioReference".</summary>
-public sealed class KeychainLogins(string service = RrLogins.Service) : IRrLogins
+internal enum KeychainUpdate { Updated, NotFound, Failed }
+
+/// <summary>The keychain operations, behind an internal seam so failure handling can be tested without touching the user's keychain.</summary>
+internal interface IKeychainBackend
 {
-    private const string Security = "/System/Library/Frameworks/Security.framework/Security";
-    private const string CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
+    string? Read(string service, string username);
+    KeychainUpdate Update(string service, string username, string password);
+    bool Add(string service, string username, string password);
+    void Delete(string service, string username);
+}
+
+/// <summary>The macOS login keychain, as a generic password of the service "SimpleScanner RadioReference".</summary>
+public sealed class KeychainLogins : IRrLogins
+{
+    private readonly string _service;
+    private readonly IKeychainBackend _backend;
+
+    public KeychainLogins(string service = RrLogins.Service) : this(service, new MacKeychainBackend()) { }
+
+    internal KeychainLogins(string service, IKeychainBackend backend)
+    {
+        _service = service;
+        _backend = backend;
+    }
 
     public string Where => "the macOS keychain";
 
-    public string? Read(string username)
+    public string? Read(string username) => username.Length == 0 ? null : _backend.Read(_service, username);
+
+    /// <summary>
+    /// Replace the password in place when an item already exists; only add when there is none.
+    /// The old password is never deleted first, so a failed update leaves the stored one intact.
+    /// </summary>
+    public bool Keep(string username, string password)
+    {
+        if (username.Length == 0) return false;
+        return _backend.Update(_service, username, password) switch
+        {
+            KeychainUpdate.Updated => true,
+            KeychainUpdate.NotFound => _backend.Add(_service, username, password),
+            _ => false,
+        };
+    }
+
+    public void Forget(string username)
+    {
+        if (username.Length > 0) _backend.Delete(_service, username);
+    }
+}
+
+/// <summary>The real macOS keychain calls behind <see cref="IKeychainBackend"/>.</summary>
+internal sealed class MacKeychainBackend : IKeychainBackend
+{
+    private const string Security = "/System/Library/Frameworks/Security.framework/Security";
+    private const string CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
+    private const int ErrSecItemNotFound = -25300;
+
+    public string? Read(string service, string username)
     {
         if (!OperatingSystem.IsMacOS() || username.Length == 0) return null;
         try
@@ -149,10 +198,28 @@ public sealed class KeychainLogins(string service = RrLogins.Service) : IRrLogin
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
 
-    public bool Keep(string username, string password)
+    public KeychainUpdate Update(string service, string username, string password)
+    {
+        if (!OperatingSystem.IsMacOS() || username.Length == 0) return KeychainUpdate.Failed;
+        try
+        {
+            byte[] s = Encoding.UTF8.GetBytes(service), a = Encoding.UTF8.GetBytes(username);
+            int found = SecKeychainFindGenericPassword(0, (uint)s.Length, s, (uint)a.Length, a, 0, 0, out nint item);
+            if (found != 0 || item == 0)
+                return found == ErrSecItemNotFound ? KeychainUpdate.NotFound : KeychainUpdate.Failed;
+            try
+            {
+                byte[] p = Encoding.UTF8.GetBytes(password);
+                return SecKeychainItemModifyContent(item, 0, (uint)p.Length, p) == 0 ? KeychainUpdate.Updated : KeychainUpdate.Failed;
+            }
+            finally { CFRelease(item); }
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return KeychainUpdate.Failed; }
+    }
+
+    public bool Add(string service, string username, string password)
     {
         if (!OperatingSystem.IsMacOS() || username.Length == 0) return false;
-        Forget(username);
         try
         {
             byte[] s = Encoding.UTF8.GetBytes(service), a = Encoding.UTF8.GetBytes(username), p = Encoding.UTF8.GetBytes(password);
@@ -161,7 +228,7 @@ public sealed class KeychainLogins(string service = RrLogins.Service) : IRrLogin
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { return false; }
     }
 
-    public void Forget(string username)
+    public void Delete(string service, string username)
     {
         if (!OperatingSystem.IsMacOS() || username.Length == 0) return;
         try
@@ -185,6 +252,9 @@ public sealed class KeychainLogins(string service = RrLogins.Service) : IRrLogin
     [DllImport(Security)]
     private static extern int SecKeychainFindGenericPassword(nint keychain, uint serviceLength, byte[] service,
         uint accountLength, byte[] account, nint passwordLength, nint passwordData, out nint itemRef);
+
+    [DllImport(Security)]
+    private static extern int SecKeychainItemModifyContent(nint itemRef, nint attrList, uint length, byte[] data);
 
     [DllImport(Security)]
     private static extern int SecKeychainItemFreeContent(nint attributes, nint data);

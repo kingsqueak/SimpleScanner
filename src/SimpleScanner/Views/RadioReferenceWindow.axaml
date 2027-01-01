@@ -70,7 +70,7 @@
               ToolTip.Tip="What is fetched is kept on this computer for a week. This asks RadioReference for the county afresh." />
     </StackPanel>
 
-    <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" Foreground="{DynamicResource WarnText}" FontSize="12"
+    <TextBlock DockPanel.Dock="Bottom" Text="{Binding ShownStatus}" Foreground="{DynamicResource WarnText}" FontSize="12"
                TextWrapping="Wrap" Margin="2,8,0,0" MinHeight="16" />
 
     <!-- Loading what is ticked -->

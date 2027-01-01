@@ -67,7 +67,8 @@ public sealed class RemoteReceiver : IReceiver
     // before it was told to scan again would say the scan had ended.
     private volatile bool _holdReports;
     // A start may replug a radio that was left jammed (SdrPlaySource.Start): three waits of up to ten seconds and the start itself.
-    private const int StartTimeoutMs = 45000;
+    internal int StartTimeoutMs { get; set; } = 45000;
+    internal Action? AfterFirstReportForTest { get; set; }
 
     /// <summary>The radio can be changed (<see cref="IIqSource.Serial"/>): a new helper is started for the one chosen.
     /// So it is for the window's own receiver; one started for a further radio keeps it.</summary>
@@ -175,11 +176,12 @@ public sealed class RemoteReceiver : IReceiver
         StartHeartbeat();
     }
 
-    private void StartReading(Stream from, ManualResetEventSlim first)
+    private int StartReading(Stream from, ManualResetEventSlim first)
     {
         var reader = new StreamReader(from, new UTF8Encoding(false));
         int gen = Interlocked.Increment(ref _gen);
         new Thread(() => Read(reader, first, gen)) { IsBackground = true, Name = "receiver helper" }.Start();
+        return gen;
     }
 
     /// <summary>Wait for the helper's first report (so that what is read is the helper's, not blanks).</summary>
@@ -1057,7 +1059,14 @@ public sealed class RemoteReceiver : IReceiver
                 lock (_gate) running = _wantRunning;
                 if (running)
                 {
-                    var started = Ask("start", StartTimeoutMs);
+                    WireMessage started;
+                    try { started = Ask("start", StartTimeoutMs); }
+                    catch (HelperTimeoutException)
+                    {
+                        if (!_gone) Send("stop");
+                        lock (_gate) MarkHelperLostLocked(clearStatus: true);
+                        throw;
+                    }
                     AdoptActualSerial(started.Status);
                     // Switched off, or put to other work, while the new helper was being started: what is wanted now.
                     lock (_gate) (scan, trunk, running) = (_scan, _trunk, _wantRunning);
@@ -1175,7 +1184,7 @@ public sealed class RemoteReceiver : IReceiver
                 _heardAny = false;
                 _pingId = 0;
             }
-            StartReading(made.From, first);
+            int myGen = StartReading(made.From, first);
             bool answered = false;
             var clock = Stopwatch.StartNew();
             while (!_disposed && clock.ElapsedMilliseconds < 10000)
@@ -1192,24 +1201,30 @@ public sealed class RemoteReceiver : IReceiver
                 RetireHelperLocked();
                 throw new InvalidOperationException("The new helper program did not answer.");
             }
-            List<(string Name, object? Value, Type Type)> sets;
-            ModeArg? mode;
-            bool closedNow = false;
+            AfterFirstReportForTest?.Invoke();
+            bool closedNow = false, deadNow = false, lost = false;
             lock (_gate)
             {
                 if (_disposed)
                 {
                     closedNow = true;
-                    sets = [];
-                    mode = null;
+                }
+                else if (_state != HelperState.Connecting || _gen != myGen)
+                {
+                    deadNow = true;
                 }
                 else
                 {
                     _gone = false;
                     _ready = true;
                     _state = HelperState.Ready;
-                    sets = [.. _sets.Select(kv => (kv.Key, kv.Value.Value, kv.Value.Type))];
-                    mode = _mode;
+                    foreach (var kv in _sets)
+                    {
+                        SendLocked("set", kv.Key, kv.Value.Value, kv.Value.Type, null, out bool wLost);
+                        if (wLost) { lost = true; break; }
+                    }
+                    if (!lost && _mode is not null)
+                        SendLocked("setMode", null, _mode, typeof(ModeArg), null, out lost);
                 }
             }
             if (closedNow)
@@ -1217,8 +1232,11 @@ public sealed class RemoteReceiver : IReceiver
                 RetireHelperLocked();
                 return false;
             }
-            foreach (var (setName, value, type) in sets) Send("set", setName, value, type);
-            if (mode is not null) Send("setMode", arg: mode, argType: typeof(ModeArg));
+            if (deadNow || lost)
+            {
+                RetireHelperLocked();
+                throw new InvalidOperationException("The new helper program stopped before it was ready.");
+            }
             return true;
         }
     }

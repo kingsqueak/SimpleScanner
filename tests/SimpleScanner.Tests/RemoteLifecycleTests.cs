@@ -492,4 +492,190 @@ public class RemoteLifecycleTests
             foreach (var h in helpers.Started) h.Up.Dispose();
         }
     }
+
+    [Fact]
+    public void AHelperThatExitsAfterItsFirstReportIsNotMarkedReady()
+    {
+        var helpers = new Helpers();
+        var helperDone = new ManualResetEventSlim();
+        int launchCount = 0;
+        (Stream, Stream, Action?) Launch(HelperSpec spec)
+        {
+            if (Interlocked.Increment(ref launchCount) == 1)
+                return helpers.Launch(spec);
+
+            var down = new AnonymousPipeServerStream(PipeDirection.Out);
+            var up = new AnonymousPipeServerStream(PipeDirection.Out);
+            var upEnd = new AnonymousPipeClientStream(PipeDirection.In, up.ClientSafePipeHandle);
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    using var writer = new StreamWriter(up, new UTF8Encoding(false)) { AutoFlush = true };
+                    writer.WriteLine(JsonSerializer.Serialize(new WireMessage
+                    {
+                        Op = "status",
+                        Status = new ReceiverStatus { IsRunning = false, RadioModel = "fake", RadioSerial = spec.Serial ?? "X" },
+                    }, WireMessage.Json));
+                }
+                catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+                finally { helperDone.Set(); }
+            }) { IsBackground = true };
+            t.Start();
+            return (down, upEnd, () => t.Join(2000));
+        }
+
+        try
+        {
+            using var rx = new RemoteReceiver(Launch, () => [], new HelperSpec("X", RadioFamily.SdrPlay, null), false, _ => { });
+            Assert.True(rx.WaitForFirstReport(5000));
+            // Drop the first helper so the next Start() calls Connect() for the exiting second helper.
+            helpers.Started[0].Up.Dispose();
+            Assert.True(Wait(() => rx.HelperStateForTest == "None", 2));
+
+            rx.AfterFirstReportForTest = () =>
+            {
+                Assert.True(helperDone.Wait(2000));
+                Assert.True(Wait(() => rx.HelperStateForTest == "None", 2), "Read did not process EOF in time");
+            };
+            var ex = Assert.Throws<InvalidOperationException>(() => rx.Start());
+            Assert.Contains("stopped before it was ready", ex.Message);
+            Assert.Equal("None", rx.HelperStateForTest);
+        }
+        finally
+        {
+            foreach (var h in helpers.Started) h.Up.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ConnectReplaysSettingsAndModeBeforeAConcurrentStartSendsStart()
+    {
+        var ops = new List<string>();
+        var firstSeen = new ManualResetEventSlim();
+        var allowConnect = new ManualResetEventSlim();
+        var helpers = new Helpers();
+        int launchCount = 0;
+
+        (Stream, Stream, Action?) Launch(HelperSpec spec)
+        {
+            if (Interlocked.Increment(ref launchCount) == 1)
+                return helpers.Launch(spec);
+
+            var down = new AnonymousPipeServerStream(PipeDirection.Out);
+            var downEnd = new AnonymousPipeClientStream(PipeDirection.In, down.ClientSafePipeHandle);
+            var up = new AnonymousPipeServerStream(PipeDirection.Out);
+            var upEnd = new AnonymousPipeClientStream(PipeDirection.In, up.ClientSafePipeHandle);
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    using var writer = new StreamWriter(up, new UTF8Encoding(false)) { AutoFlush = true };
+                    writer.WriteLine(JsonSerializer.Serialize(new WireMessage
+                    {
+                        Op = "status",
+                        Status = new ReceiverStatus { IsRunning = false, RadioModel = "fake", RadioSerial = spec.Serial ?? "R" },
+                    }, WireMessage.Json));
+                    using var reader = new StreamReader(downEnd, new UTF8Encoding(false));
+                    while (reader.ReadLine() is { } raw)
+                    {
+                        var msg = JsonSerializer.Deserialize<WireMessage>(raw, WireMessage.Json);
+                        if (msg is null) continue;
+                        lock (ops) ops.Add(msg.Op == "set" ? $"set:{msg.Name}" : msg.Op ?? "");
+                        if (msg.Op == "start")
+                            writer.WriteLine(JsonSerializer.Serialize(new WireMessage
+                            {
+                                Id = msg.Id,
+                                Op = "reply",
+                                Status = new ReceiverStatus { IsRunning = true, RadioModel = "fake", RadioSerial = spec.Serial ?? "R" },
+                            }, WireMessage.Json));
+                    }
+                }
+                catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+            }) { IsBackground = true };
+            thread.Start();
+            return (down, upEnd, () => thread.Join(2000));
+        }
+
+        try
+        {
+            using var rx = new RemoteReceiver(Launch, () => [], new HelperSpec("R", RadioFamily.SdrPlay, null), false, _ => { });
+            Assert.True(rx.WaitForFirstReport(5000));
+            rx.SetMode(Dsp.Mode.Nfm, 12500);
+            rx.Volume = 0.42;
+
+            rx.AfterFirstReportForTest = () =>
+            {
+                firstSeen.Set();
+                Assert.True(allowConnect.Wait(5000));
+            };
+
+            // Trigger replacement after helper loss.
+            helpers.AskForNewOne(0);
+            Assert.True(firstSeen.Wait(5000), "Connect did not reach AfterFirstReportForTest");
+
+            // A concurrent Start() arriving right after the first report must wait until replay completes.
+            Exception? startError = null;
+            var startThread = new Thread(() =>
+            {
+                try { rx.Start(); } catch (Exception e) { startError = e; }
+            }) { IsBackground = true };
+            startThread.Start();
+            Thread.Sleep(100);
+            allowConnect.Set();
+            Assert.True(startThread.Join(5000));
+            Assert.Null(startError);
+
+            lock (ops)
+            {
+                int startIdx = ops.IndexOf("start");
+                int volIdx = ops.IndexOf("set:Volume");
+                int modeIdx = ops.IndexOf("setMode");
+                Assert.True(startIdx >= 0, $"missing start in [{string.Join(", ", ops)}]");
+                Assert.True(volIdx >= 0 && volIdx < startIdx, $"Volume not replayed before start: [{string.Join(", ", ops)}]");
+                Assert.True(modeIdx >= 0 && modeIdx < startIdx, $"setMode not replayed before start: [{string.Join(", ", ops)}]");
+            }
+        }
+        finally
+        {
+            foreach (var h in helpers.Started) h.Up.Dispose();
+        }
+    }
+
+    [Fact]
+    public void RestartMarksNewHelperLostWhenStartTimesOut()
+    {
+        var helpers = new Helpers();
+        int launches = 0;
+        (Stream, Stream, Action?) Launch(HelperSpec spec)
+        {
+            int n = Interlocked.Increment(ref launches);
+            if (n == 2) return WedgedHelper(spec.Serial ?? "T", keepReporting: true, running: false);
+            return helpers.Launch(spec);
+        }
+        try
+        {
+            using var rx = new RemoteReceiver(Launch, () => [], new HelperSpec("T", RadioFamily.SdrPlay, null), false, _ => { });
+            rx.StartTimeoutMs = 300;
+            string? told = null;
+            rx.Failed += why => told = why;
+            Assert.True(rx.WaitForFirstReport(5000));
+            rx.Start();
+            Assert.True(Wait(() => helpers.Started.Count == 1 && helpers.Started[0].Real.IsRunning, 2));
+
+            helpers.AskForNewOne(0);
+            Assert.True(Wait(() => told is not null, 5), "Restart timeout did not report failure");
+            Assert.Equal("None", rx.HelperStateForTest);
+
+            // Next Start() must replace the wedged helper rather than reusing it.
+            rx.Start();
+            Assert.True(Wait(() => launches == 3 && helpers.Started.Count == 2 && helpers.Started[1].Real.IsRunning, 5),
+                "wedged replacement helper was not replaced on next Start");
+            Assert.True(rx.IsRunning);
+        }
+        finally
+        {
+            foreach (var h in helpers.Started) h.Up.Dispose();
+        }
+    }
 }

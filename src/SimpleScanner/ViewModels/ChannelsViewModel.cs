@@ -637,11 +637,13 @@ public sealed partial class ChannelsViewModel : ObservableObject
             GroupFilter = there;
             return;
         }
+        bool wasDirty = _dirty;
         _store.KeptGroups.Add(name);
         _dirty = true;
         if (!Flush())
         {
-            GroupToMake = "";
+            _store.KeptGroups.Remove(name);
+            _dirty = wasDirty;
             RefreshTicks();
             return;
         }
@@ -971,6 +973,16 @@ public sealed partial class ChannelsViewModel : ObservableObject
             }
             LastBackup = backup;
         }
+        int channelCount = 0;
+        List<List<string>>? oldGroups = null;
+        List<string>? oldKept = null;
+        bool wasDirty = _dirty;
+        if (!replace)
+        {
+            channelCount = _store.Channels.Count;
+            oldGroups = _store.Channels.Select(c => c.Groups.ToList()).ToList();
+            oldKept = _store.KeptGroups.ToList();
+        }
         ChannelsFile.Result result;
         try { result = pending.File.Import(_store, _trunks, replace); }
         catch (FormatException e)
@@ -1008,12 +1020,27 @@ public sealed partial class ChannelsViewModel : ObservableObject
             Status = $"{pending.FileName}: {result}" + (backup is null ? "" : $". What was stored before is in \"{backup}\"");
             return;
         }
-        PendingFile = null;
         _dirty = true;
         bool saved = Flush();
+        if (!saved)
+        {
+            if (_store.Channels.Count > channelCount)
+                _store.Channels.RemoveRange(channelCount, _store.Channels.Count - channelCount);
+            for (int i = 0; i < oldGroups!.Count && i < _store.Channels.Count; i++)
+            {
+                _store.Channels[i].Groups.Clear();
+                _store.Channels[i].Groups.AddRange(oldGroups[i]);
+            }
+            _store.KeptGroups.Clear();
+            _store.KeptGroups.AddRange(oldKept!);
+            _dirty = wasDirty;
+            SetSelection([]);
+            Reload();
+            return;
+        }
+        PendingFile = null;
         SetSelection([]);
         Reload();
-        if (!saved) return;
         Status = $"{pending.FileName}: {result}" + (backup is null ? "" : $". What was stored before is in \"{backup}\"");
     }
 }

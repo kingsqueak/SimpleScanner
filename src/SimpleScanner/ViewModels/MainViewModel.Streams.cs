@@ -413,9 +413,19 @@ public sealed partial class MainViewModel
         if (matches.Count == 0)
             return JsonReply(404, new { ok = false, message = "Frequency not in this radio's groups" });
 
+        var previous = matches
+            .Select(c => (Channel: c, c.Scan, RadioScan: c.RadioScan is null ? null : new Dictionary<string, bool>(c.RadioScan)))
+            .ToList();
         foreach (var c in matches) SetScanFor(radio, c, scan);
         if (!SaveMemories())
+        {
+            foreach (var p in previous)
+            {
+                p.Channel.Scan = p.Scan;
+                p.Channel.RadioScan = p.RadioScan;
+            }
             return JsonReply(500, new { ok = false, message = StoreError });
+        }
         Rescan();
         if (radio == Radio) RefreshMemories();
         int activeCount = _memories.Channels

@@ -333,4 +333,83 @@ public class PersistenceTests : IDisposable
         Assert.Empty(backend.Items);
         Assert.Equal(0, backend.Deletes);
     }
+
+    [Fact]
+    public void MakeGroupRollsBackWhenSaveFails()
+    {
+        string db = PathOf("makegroup.db");
+        var seed = new MemoryStore(db);
+        seed.Channels.Add(new MemoryChannel { Name = "Existing", FrequencyHz = 154.1e6 });
+        Assert.True(seed.Save());
+        Directory.CreateDirectory(db + ".bak");
+
+        var store = MemoryStore.Load(db);
+        var vm = new ChannelsViewModel(store);
+        vm.GroupToMake = "NewGroup";
+        vm.MakeGroupCommand.Execute(null);
+
+        Assert.DoesNotContain("NewGroup", store.KeptGroups);
+        Assert.Equal("NewGroup", vm.GroupToMake);
+        Assert.NotEmpty(vm.PersistenceError);
+
+        Directory.Delete(db + ".bak");
+        vm.MakeGroupCommand.Execute(null);
+        Assert.Contains("NewGroup", store.KeptGroups);
+        Assert.Equal("", vm.GroupToMake);
+        Assert.Contains("NewGroup", MemoryStore.Load(db).KeptGroups);
+    }
+
+    [Fact]
+    public void AddFileRollsBackAndKeepsPendingFileWhenSaveFails()
+    {
+        string db = PathOf("addfile.db"), exportDb = PathOf("export.db");
+        var seed = new MemoryStore(db);
+        seed.Channels.Add(new MemoryChannel { Name = "Existing", FrequencyHz = 154.1e6, Groups = ["Base"] });
+        Assert.True(seed.Save());
+
+        var other = new MemoryStore(exportDb);
+        other.Channels.Add(new MemoryChannel { Name = "Existing", FrequencyHz = 154.1e6, Groups = ["Extra"] });
+        other.Channels.Add(new MemoryChannel { Name = "Added", FrequencyHz = 155.2e6, Groups = ["Extra"] });
+        other.KeptGroups.Add("Extra");
+        Assert.True(other.Save());
+        string json = ChannelsFile.Export(other, null);
+
+        Directory.CreateDirectory(db + ".bak");
+        var store = MemoryStore.Load(db);
+        var vm = new ChannelsViewModel(store);
+        var offer = typeof(ChannelsViewModel).GetMethod("OfferFile", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        offer.Invoke(vm, ["export.json", json]);
+        Assert.NotNull(vm.PendingFile);
+
+        vm.AddFileCommand.Execute(null);
+        Assert.NotNull(vm.PendingFile);
+        Assert.NotEmpty(vm.PersistenceError);
+        Assert.Equal(["Existing"], store.Channels.Select(c => c.Name));
+        Assert.Equal(["Base"], store.Channels[0].Groups);
+        Assert.DoesNotContain("Extra", store.KeptGroups);
+
+        Directory.Delete(db + ".bak");
+        vm.AddFileCommand.Execute(null);
+        Assert.Null(vm.PendingFile);
+        Assert.Equal(["Existing", "Added"], MemoryStore.Load(db).Channels.Select(c => c.Name));
+        Assert.Contains("Extra", MemoryStore.Load(db).Channels[0].Groups);
+        Assert.Contains("Extra", MemoryStore.Load(db).KeptGroups);
+    }
+
+    [Fact]
+    public void AddFileRefusesAFaultedChannelStore()
+    {
+        string db = PathOf("faulted-add.db"), exportDb = PathOf("export-fault.db");
+        File.WriteAllText(db, "not a sqlite database");
+        var other = new MemoryStore(exportDb);
+        other.Channels.Add(new MemoryChannel { Name = "Added", FrequencyHz = 155.2e6, Groups = ["Extra"] });
+        Assert.True(other.Save());
+        var parsed = ChannelsFile.Parse(ChannelsFile.Export(other, null));
+
+        var store = MemoryStore.Load(db);
+        Assert.True(store.LoadFailed);
+        var result = parsed.Import(store, null, replace: false);
+        Assert.True(result.Failed);
+        Assert.Empty(store.Channels);
+    }
 }

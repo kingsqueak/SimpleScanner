@@ -633,7 +633,32 @@ public class SlotMixerTests
         output.Add(mixer.Mix([voice.Sound], 1, 0));
         Assert.All(output.Left, x => Assert.Equal(0, x));
         Assert.All(output.Right, x => Assert.Equal(0, x));
+        Assert.Equal(0, output.Count);
+        Assert.False(mixer.AnyOpen);
         Assert.Equal(0, voice.Sound.Pending);
         Assert.Equal(0f, voice.Sound.Gain);
+    }
+
+    [Fact]
+    public void ClearingOneOfTwoSlotsAfterGiveKeepsTheOtherCenteredAndUpdatesAnyOpen()
+    {
+        var first = new Voice(_ => 0.4f) { Open = false };
+        var second = new Voice(_ => 0.4f) { Open = true };
+        first.Sound.Take(0);
+        second.Sound.Take(1);
+        first.Give(480);
+        second.Give(480);
+        second.Sound.Clear();
+
+        var mixer = new SlotMixer();
+        var output = new Output();
+        output.Add(mixer.Mix([first.Sound, second.Sound], 1, 0));
+
+        Assert.False(mixer.AnyOpen);
+        Assert.Equal(480, output.Count);
+        Assert.Equal(0, second.Sound.Pending);
+        // The sole remaining slot plays in the centre, not panned to seat 0 (-0.33).
+        Assert.Equal(0, first.Sound.Position, 6);
+        Assert.Equal(output.Left, output.Right);
     }
 }

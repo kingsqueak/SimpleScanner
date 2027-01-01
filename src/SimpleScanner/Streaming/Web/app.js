@@ -428,6 +428,7 @@ async function sendAction(c, number, payload) {
   if (!pending) {
     c.pending = null;
     c.busy = false;
+    updateButtons(c);
   }
   refreshNow();
 }

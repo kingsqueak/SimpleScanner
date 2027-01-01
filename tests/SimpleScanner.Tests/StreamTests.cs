@@ -1144,6 +1144,58 @@ public class StreamTests
         finally { Remove(path, db); }
     }
 
+    [Fact]
+    public async Task FreqScanRollsBackInMemoryStateWhenSaveFails()
+    {
+        var (path, db) = Files();
+        try
+        {
+            var settings = Settings.Load(path);
+            settings.StreamPort = FreePort();
+            var store = new MemoryStore(db);
+            store.Channels.Add(new MemoryChannel { Name = "Fire 1", FrequencyHz = 154.25e6, Groups = ["NH"], Scan = true });
+            Assert.True(store.Save());
+            Directory.CreateDirectory(db + ".bak");
+
+            using var rx1 = new Receiver(new FakeSource { Serial = "R1" }, playAudio: false, sampleRate: 2.4e6);
+            var main = new MainViewModel(settings, [rx1], store, streamLogins: new MemoryLogins());
+            main.StreamServerOn = true;
+            var server = (StreamServer)typeof(MainViewModel).GetField("_server", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(main)!;
+            server.Api = main.StreamApiAsync;
+
+            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{main.StreamServerPort}/"), Timeout = TimeSpan.FromSeconds(5) };
+            var req = new HttpRequestMessage(HttpMethod.Post, "/api/radio/1/freq-scan")
+            {
+                Content = new StringContent("{\"place\":1542500,\"scan\":false}", Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add(StreamServer.ControlHeader, "1");
+            req.Headers.Add(StreamServer.TokenHeader, server.Token);
+            var res = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.InternalServerError, res.StatusCode);
+            Assert.True(store.Channels[0].Scan);
+            Assert.True(store.Channels[0].ScannedBy("R1"));
+            main.Shutdown();
+        }
+        finally
+        {
+            if (Directory.Exists(db + ".bak")) Directory.Delete(db + ".bak", true);
+            Remove(path, db);
+        }
+    }
+
+    [Fact]
+    public async Task MalformedPercentEscapeReturnsBadRequest()
+    {
+        using var s = new Served();
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(IPAddress.Loopback, s.Server.Port);
+        var net = tcp.GetStream();
+        await net.WriteAsync(Encoding.ASCII.GetBytes($"GET /%ZZ HTTP/1.1\r\nHost: 127.0.0.1:{s.Server.Port}\r\n\r\n"));
+        var buf = new byte[256];
+        int n = await net.ReadAsync(buf);
+        Assert.StartsWith("HTTP/1.1 400", Encoding.ASCII.GetString(buf, 0, n));
+    }
+
     private static (string path, string db) Files() =>
         (Path.Combine(Path.GetTempPath(), $"ss-stream-settings-{Guid.NewGuid():N}.json"), Path.Combine(Path.GetTempPath(), $"ss-stream-{Guid.NewGuid():N}.db"));
 

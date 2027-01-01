@@ -561,7 +561,15 @@ public sealed class StreamServer : IDisposable
         int q = rawTarget.IndexOf('?');
         string rawPath = q >= 0 ? rawTarget[..q] : rawTarget;
         string query = q >= 0 ? rawTarget[(q + 1)..] : "";
-        return new Request(first[0].ToUpperInvariant(), Uri.UnescapeDataString(rawPath), query, headers, body);
+        for (int i = 0; i < rawPath.Length; i++)
+        {
+            if (rawPath[i] == '%' && (i + 2 >= rawPath.Length || !Uri.IsHexDigit(rawPath[i + 1]) || !Uri.IsHexDigit(rawPath[i + 2])))
+                return null;
+        }
+        string path;
+        try { path = Uri.UnescapeDataString(rawPath); }
+        catch (UriFormatException) { return null; }
+        return new Request(first[0].ToUpperInvariant(), path, query, headers, body);
     }
 
     private static async Task SendAsync(NetworkStream net, int code, string reason, string type, byte[] body, bool head, string extra = "")

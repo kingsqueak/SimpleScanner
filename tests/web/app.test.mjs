@@ -516,6 +516,37 @@ test("an older status poll cannot overwrite a newer one", async () => {
   assert.equal(app.state.radios[0].on, true);
 });
 
+test("card action buttons re-enable immediately even when the following poll fails", async () => {
+  const app = createApp();
+  await app.startup([radio(1, true, { scanning: false, canSkip: true, canAvoid: true })]);
+  const card = app.state.cards.get("/radio1");
+  assert.ok(card);
+  const act = card.scan.onclick();
+  await app.flush();
+  assert.equal(card.busy, true);
+  assert.equal(card.scan.disabled, true);
+  assert.equal(card.skip.disabled, true);
+
+  app.take("/api/radio/1/action", "POST").settle.resolve({
+    ok: true, on: true, scanning: true, multiMonitor: false, trunking: false,
+  });
+  await act;
+  // Re-enabled immediately before /status?brief=1 responds.
+  assert.equal(card.busy, false);
+  assert.equal(card.scan.disabled, false);
+  assert.equal(card.skip.disabled, false);
+
+  // Even if the follow-up poll rejects, buttons stay enabled.
+  const poll = app.pending.find((p) => p.url === "/status?brief=1");
+  if (poll) {
+    poll.settle.reject(new Error("offline"));
+    await app.flush();
+  }
+  assert.equal(card.busy, false);
+  assert.equal(card.scan.disabled, false);
+  assert.equal(card.skip.disabled, false);
+});
+
 let failed = 0;
 for (const { name, fn } of tests) {
   try {

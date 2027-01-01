@@ -58,7 +58,7 @@ internal sealed class SlotSound
     /// </summary>
     public void Clear() => Interlocked.Increment(ref _clears);
 
-    private void ApplyClears()
+    internal void ApplyClears()
     {
         int clears = Volatile.Read(ref _clears);
         if (clears == _appliedClears) return;
@@ -67,6 +67,8 @@ internal sealed class SlotSound
         InStep = false;
         Gain = 0;
         Open = false;
+        Given = false;
+        _mixHolding = false;
         Position = 0;
     }
 
@@ -269,6 +271,7 @@ internal sealed class SlotMixer
         bool anyOpen = false;
         foreach (var s in slots)
         {
+            s.ApplyClears();
             if (!s.Given)
             {
                 s.Drop();

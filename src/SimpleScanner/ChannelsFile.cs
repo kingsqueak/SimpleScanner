@@ -286,6 +286,8 @@ public sealed class ChannelsFile
             else take.Add(c);
         }
         if (replace) return ImportReplace(channels, trunks, take, skipped);
+        if (channels.LoadFailed)
+            return Failed(skipped, channels.LoadError ?? "The stored channels could not be read, so the database is not being overwritten.");
 
         int groupsBefore = channels.KeptGroups.Count;
         if (channels.Channels.Count == 0)

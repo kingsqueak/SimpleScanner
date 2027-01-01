@@ -1363,7 +1363,6 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 Failed?.Invoke($"{giveUp} again. Unplug it, plug it back in, then switch it on.");
                 return;
             }
-            if (trouble == Trouble.Stalled && HandingOver(what)) return;
             // Leave the API alone until the service has let go of the radio. Called while the service was
             // still sorting itself out after a jammed RSP1 (its stop timed out after 5 s), the API's
             // GetDevices crashed the program (2026-11-25 11:11). macOS says when the radio is free.

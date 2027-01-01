@@ -366,7 +366,7 @@ public sealed partial class RadioViewModel : ObservableObject
         _rx.Source.Hdr = Hdr;
         _rx.Source.HdrWidthKhz = HdrWidthKhz;
         if (_rx is Remote.RemoteReceiver remote) remote.SampleRateWanted = SampleRate > 0 ? SampleRate : null;
-        _rx.Volume = Volume / 100;
+        _rx.Volume = IsMuted ? 0 : Volume / 100;
         _rx.Pan = Pan;
         _rx.ShapingOn = ShapingOn;
         _rx.SquelchDb = SquelchDb;
